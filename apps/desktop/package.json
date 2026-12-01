@@ -54,7 +54,7 @@
     "vite": "8.4.0",
     "vitest": "5.1.2"
   },
-  "homepage": "https://github.com/OWNER/azizpos",
+  "homepage": "https://github.com/adrianazizx/azizpos",
   "optionalDependencies": {
     "@node-rs/argon2-win32-x64-msvc": "2.2.2"
   }
