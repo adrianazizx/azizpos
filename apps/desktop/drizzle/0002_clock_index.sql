@@ -1,0 +1,1 @@
+CREATE INDEX `documents_origin_posted_idx` ON `documents` (`origin_device_id`,`posted_at`);

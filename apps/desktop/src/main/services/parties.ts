@@ -1,0 +1,178 @@
+/**
+ * Customers and suppliers (spec §4). Balances are kept per currency and derived from the
+ * journal (receivable/payable lines with the party). Customer debts are USD (D10).
+ */
+import { z } from 'zod';
+import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { accounts, documents, journalLines, parties } from '@azizpos/db/sqlite';
+import { normalizeArabic } from '@azizpos/core';
+import type { AppContext } from './context';
+import { AppError } from './errors';
+
+export const partyInput = z.object({
+  id: z.string().nullable().optional(),
+  code: z.string().trim().min(1).max(40),
+  nameAr: z.string().trim().min(1).max(200),
+  nameEn: z.string().trim().max(200).nullable().optional(),
+  kind: z.enum(['customer', 'supplier', 'both']),
+  phone: z.string().trim().max(40).nullable().optional(),
+  address: z.string().trim().max(400).nullable().optional(),
+  creditLimitUsd: z.number().int().nonnegative().nullable().optional(),
+  defaultPriceLevelId: z.string().nullable().optional(),
+  defaultCurrency: z.enum(['USD', 'SYP']).nullable().optional(),
+  notes: z.string().max(2000).nullable().optional(),
+  active: z.boolean().default(true),
+});
+
+export function savePartyRow(ctx: AppContext, raw: unknown): string {
+  const input = partyInput.parse(raw);
+  const clash = ctx.db
+    .select({ id: parties.id })
+    .from(parties)
+    .where(and(eq(parties.code, input.code), isNull(parties.deletedAt)))
+    .all()
+    .find((r) => r.id !== input.id);
+  if (clash) throw new AppError('errors.party_code_taken', { code: input.code });
+  const values = {
+    code: input.code,
+    nameAr: input.nameAr,
+    nameEn: input.nameEn ?? null,
+    kind: input.kind,
+    phone: input.phone ?? null,
+    address: input.address ?? null,
+    creditLimitUsd: input.creditLimitUsd ?? null,
+    defaultPriceLevelId: input.defaultPriceLevelId ?? null,
+    defaultCurrency: input.defaultCurrency ?? null,
+    notes: input.notes ?? null,
+    active: input.active,
+  };
+  if (input.id) {
+    ctx.repo.update('parties', input.id, values);
+    return input.id;
+  }
+  return ctx.repo.insert('parties', values).id;
+}
+
+export function saveParty(ctx: AppContext, raw: unknown): string {
+  ctx.require('party.edit');
+  return ctx.repo.tx(() => {
+    const id = savePartyRow(ctx, raw);
+    ctx.audit('party.save', { entity: 'parties', entityId: id });
+    return id;
+  });
+}
+
+export interface PartyBalance {
+  readonly currency: 'USD' | 'SYP';
+  readonly ledger: 'receivable' | 'payable';
+  /** Signed, debit positive: positive receivable = they owe us; negative payable = we owe them. */
+  readonly amount: number;
+  readonly usd: number;
+}
+
+/** Balances per ledger and currency for many parties at once. */
+export function balancesFor(ctx: AppContext, partyIds: readonly string[]): Map<string, PartyBalance[]> {
+  const out = new Map<string, PartyBalance[]>();
+  if (partyIds.length === 0) return out;
+  const rows = ctx.db
+    .select({
+      partyId: journalLines.partyId,
+      role: accounts.role,
+      currency: journalLines.currency,
+      amount: sql<number>`sum(${journalLines.amount})`,
+      usd: sql<number>`sum(${journalLines.usd})`,
+    })
+    .from(journalLines)
+    .innerJoin(accounts, eq(accounts.id, journalLines.accountId))
+    .where(and(inArray(journalLines.partyId, [...partyIds]), inArray(accounts.role, ['receivable', 'payable'])))
+    .groupBy(journalLines.partyId, accounts.role, journalLines.currency)
+    .all();
+  for (const r of rows) {
+    if (!r.partyId) continue;
+    const list = out.get(r.partyId) ?? [];
+    list.push({ currency: r.currency, ledger: r.role as 'receivable' | 'payable', amount: r.amount, usd: r.usd });
+    out.set(r.partyId, list);
+  }
+  return out;
+}
+
+export function listParties(ctx: AppContext, input: { query?: string; kind?: 'customer' | 'supplier' | null; limit?: number; includeInactive?: boolean } = {}) {
+  const q = normalizeArabic(input.query ?? '');
+  const rows = ctx.db
+    .select()
+    .from(parties)
+    .where(
+      and(
+        isNull(parties.deletedAt),
+        input.includeInactive ? undefined : eq(parties.active, true),
+        input.kind === 'customer' ? inArray(parties.kind, ['customer', 'both']) : input.kind === 'supplier' ? inArray(parties.kind, ['supplier', 'both']) : undefined,
+      ),
+    )
+    .orderBy(asc(parties.nameAr))
+    .all()
+    .filter((p) => !q || normalizeArabic(`${p.code} ${p.nameAr} ${p.nameEn ?? ''} ${p.phone ?? ''}`).includes(q))
+    .slice(0, Math.min(input.limit ?? 100, 1000));
+  const balances = balancesFor(ctx, rows.map((r) => r.id));
+  return rows.map((p) => ({ ...p, balances: balances.get(p.id) ?? [] }));
+}
+
+export function getParty(ctx: AppContext, id: string) {
+  const p = ctx.db.select().from(parties).where(eq(parties.id, id)).get();
+  if (!p) throw new AppError('errors.not_found');
+  return { ...p, balances: balancesFor(ctx, [id]).get(id) ?? [] };
+}
+
+/** USD receivable balance (customer debt) — for credit-limit checks. */
+export function customerDebtUsd(ctx: AppContext, partyId: string): number {
+  return (balancesFor(ctx, [partyId]).get(partyId) ?? []).filter((b) => b.ledger === 'receivable').reduce((a, b) => a + b.usd, 0);
+}
+
+export interface StatementLine {
+  date: number;
+  documentId: string | null;
+  number: string | null;
+  type: string | null;
+  memo: string | null;
+  debit: number;
+  credit: number;
+  balance: number;
+  usd: number;
+}
+
+/** Party statement for one ledger and currency, with a running balance. */
+export function partyStatement(ctx: AppContext, input: { partyId: string; currency: 'USD' | 'SYP'; ledger?: 'receivable' | 'payable' | null; from?: number | null; to?: number | null }) {
+  const rows = ctx.sqlite
+    .prepare(
+      `SELECT jl.entry_date AS date, je.document_id AS documentId, d.number AS number, d.type AS type, COALESCE(jl.memo, je.memo) AS memo,
+              jl.amount AS amount, jl.usd AS usd
+         FROM journal_lines jl
+         JOIN journal_entries je ON je.id = jl.entry_id
+         JOIN accounts a ON a.id = jl.account_id
+         LEFT JOIN documents d ON d.id = je.document_id
+        WHERE jl.party_id = ? AND jl.currency = ? AND a.role IN (${input.ledger ? '?' : "'receivable','payable'"})
+        ORDER BY jl.entry_date, jl.rowid`,
+    )
+    .all(...[input.partyId, input.currency, ...(input.ledger ? [input.ledger] : [])]) as { date: number; documentId: string | null; number: string | null; type: string | null; memo: string | null; amount: number; usd: number }[];
+  let balance = 0;
+  let opening = 0;
+  const lines: StatementLine[] = [];
+  for (const r of rows) {
+    balance += r.amount;
+    if (input.from && r.date < input.from) {
+      opening = balance;
+      continue;
+    }
+    if (input.to && r.date > input.to) continue;
+    lines.push({ date: r.date, documentId: r.documentId, number: r.number, type: r.type, memo: r.memo, debit: r.amount > 0 ? r.amount : 0, credit: r.amount < 0 ? -r.amount : 0, balance, usd: r.usd });
+  }
+  return { opening, lines, closing: balance };
+}
+
+/** Open sales invoices on credit for a customer (for returns and receipts). */
+export function openCreditInvoices(ctx: AppContext, partyId: string) {
+  return ctx.db
+    .select()
+    .from(documents)
+    .where(and(eq(documents.partyId, partyId), eq(documents.type, 'sales_invoice'), sql`${documents.debtAmount} <> 0`))
+    .all();
+}

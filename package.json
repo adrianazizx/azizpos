@@ -1,0 +1,37 @@
+{
+  "name": "azizpos",
+  "private": true,
+  "version": "0.1.0",
+  "description": "AzizPOS \u2014 offline-first point of sale and accounting for a retail shop (USD + SYP).",
+  "packageManager": "pnpm@12.23.0",
+  "engines": {
+    "node": ">=24.11 <25"
+  },
+  "type": "module",
+  "scripts": {
+    "build": "pnpm -r --workspace-concurrency=1 run build",
+    "typecheck": "pnpm -r run typecheck",
+    "lint": "eslint . --max-warnings=0",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage",
+    "check": "node scripts/check-secrets.mjs && pnpm lint && pnpm -r --workspace-concurrency=1 typecheck && pnpm test:all",
+    "dev:desktop": "pnpm --filter @azizpos/desktop dev",
+    "dev:cloud": "pnpm --filter @azizpos/cloud dev",
+    "test:all": "pnpm test && pnpm --filter @azizpos/desktop test"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/node": "24.19.4",
+    "@vitest/coverage-v8": "5.1.2",
+    "eslint": "10.16.0",
+    "fast-check": "4.11.0",
+    "globals": "17.14.0",
+    "prettier": "3.10.1",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.74.0",
+    "vitest": "5.1.2"
+  }
+}

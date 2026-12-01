@@ -1,0 +1,61 @@
+# Decision log
+
+Newest last. Each entry: date, decision, why, and what it affects.
+
+## 2026-11-30 — Owner decisions from the kickoff
+
+| # | Decision | Why / notes |
+|---|---|---|
+| D1 | Hosting on **free tiers**, **public GitHub repo** | Owner's choice. Vercel's Hobby plan is meant for non-commercial use: move to Pro before the shop relies on the dashboard or sync (pilot checklist item). Public repo: no secrets may ever be committed; CI scans for them. |
+| D2 | Region **Frankfurt**: Neon `aws-eu-central-1`, Vercel functions `fra1` | Closest well-supported region to Syria; database and API side by side. |
+| D3 | Installers tested by the owner on a **real shop-like PC** (Windows 10, 4 GB, HDD) | The developer machine is a Mac. |
+| D4 | Product name **AzizPOS**, app ID **com.azizpos.desktop** | Fixed forever once installed (updates depend on it). |
+| D5 | SYP **price rounding step 1.00 new pound** (100 minor), mode nearest | Matches example E1. |
+| D6 | SYP **cash rounding step 10.00 new pounds** (1,000 minor), **nearest** | Smallest practical cash amount. USD cash step stays 1 cent. |
+| D7 | SYP shown and typed in **new pounds** by default | Old-pound mode is a setting; storage is identical. |
+| D8 | **Items are priced in USD.** Per-price currency kept in the data model, default USD | SYP pricing, the repricing tool and the price-impact report stay available but are secondary. |
+| D9 | **Invoices are in USD by default**; SYP total shown alongside; cashier can switch a whole invoice to SYP | No per-line rounding drift; sales and USD debts stay exact. |
+| D10 | **Customer debts are always kept in USD** at the sale day's rate | Protects against devaluation. Changes example E3 (see CURRENCY_RULES.md). Assumption: supplier balances stay in the purchase document's currency — owner to confirm. |
+| D11 | Price-impact flag when USD margin falls **below 10% of cost** | Note: with 10%, example E6 (15.2% margin after the change) is **not** flagged. The test shows both 10% and 20%. |
+| D12 | **Two-rate mode deferred.** `exchange_rates.kind` column kept | Owner does not use separate buy/sell rates today. |
+| D13 | **One-shot build**: build everything, stop only when blocked (accounts, secrets, decisions) | Owner's choice; replaces the per-milestone stops in the spec. Milestone gates (tests green, no stubs) still apply internally. |
+
+## 2026-11-30 — Technical decisions
+
+| # | Decision | Why |
+|---|---|---|
+| T1 | **Node 24 LTS** everywhere (local, CI, Vercel) | Electron 45.5 bundles Node 24.22; keeping one major avoids native-module and API surprises. |
+| T2 | **TypeScript 6.0.x**, not 7.0 | typescript-eslint 8.74 supports `>=4.8.4 <6.1.0`. Revisit when it supports TS 7. |
+| T3 | pnpm 12.23 pinned via `packageManager`; build scripts approved in `pnpm-workspace.yaml` (`allowBuilds`) | Latest stable; pnpm 12 ignores the old `onlyBuiltDependencies`. |
+| T4 | Quantities are **integers in thousandths of the base unit** (`qtyE3`) | The spec bans floating point for money only; cartons, dozens and future scale weights need the same safety. |
+| T5 | Rounding mode `half-up` means **half away from zero** | A return then rounds exactly like the sale it reverses. |
+| T6 | Inventory kept as **total value (USD cents) + quantity** per item; average cost derived | Stock valuation always equals the Inventory account to the cent. |
+| T7 | Negative stock: oversold units costed at the last average; a later receipt trues up the difference to COGS | Keeps value at exactly zero when quantity returns to zero. |
+| T8 | Settlement arithmetic in exact **"fine" units** (1/10,000 of an SYP minor unit) | USD minor × rate and SYP minor × 10,000 are both exact; one rounding per output. |
+| T9 | A payment is **settled** when the remaining balance rounds to zero in SYP cash | SYP is always available in the till; avoids demanding coins that do not exist. |
+| T10 | Every journal entry is balanced by construction; any USD residue from converting lines goes to **Rounding Differences** | Spec §7. Property-tested: residue stays within one cash step plus one cent per line. |
+| T11 | Customer debts in USD: a SYP sale on credit converts the unpaid balance to USD at the sale rate | D10. |
+| T12 | Tax is **price-inclusive**, per-line rate in basis points, default 0 | Retail convention; no tax today. |
+| T13 | Document numbers are assigned **at posting**, inside the posting transaction; drafts are unnumbered | Keeps numbering gapless with parked/discarded drafts. |
+| T14 | Clock guard also catches clocks set **ahead**: blocked when, at the last sync, the PC clock differed from the server by > 15 min | One future-dated document would otherwise block all later posting. |
+| T15 | Master-data sync changes carry **only changed fields** (patches) | Required for last-writer-wins per field. |
+| T16 | A parity test keeps the SQLite and Postgres table definitions for synced tables identical | Two Drizzle schemas otherwise drift. |
+
+## 2026-12-01 — Decisions taken while building
+
+| # | Decision | Why |
+|---|---|---|
+| T17 | **Drafts and parked invoices are local-only** (`drafts` table, JSON) and never sync | Synced documents are then purely insert-only; a parked cart belongs to its till. |
+| T18 | **Insert-only is enforced three times**: in code, by SQLite triggers (only `server_seq` may change), and by both sync reducers | Defence in depth for "posted history is never changed". |
+| T19 | **Spec change — pull and field protection.** Push returns the server sequence of every change; the till keeps it in its outbox and never lets a pulled change overwrite a field it changed later (pending, or ordered after the pulled change) | Excluding the caller's own changes from pull (spec §12) is safe only with this rule; without it a till could overwrite its own newer edit with an older remote one and diverge. Proven by the sync simulation. |
+| T20 | Shop-wide seed rows (branch, chart of accounts, roles, price levels, warehouse, settings) use **deterministic UUIDv5 ids** | Two tills set up offline merge instead of duplicating. |
+| T21 | A server-side rejection is kept as a `sync_conflicts` row (with the change) and acknowledged, so one bad change never blocks a till's queue | "Never drop data" without blocking. |
+| T22 | Settings are stored wrapped (`{ v: value }`) | A null setting (e.g. clearing the lock date) must be storable. |
+| T23 | Desktop tests run **inside Electron's Node** (`ELECTRON_RUN_AS_NODE=1`) | One better-sqlite3 build for both tests and the app; no rebuild juggling. |
+| T24 | Relative imports are **extensionless** | Next.js/Turbopack cannot map `.js` imports to `.ts` sources in workspace packages. |
+| T25 | The start-up `quick_check` runs in a **worker thread**; only a cheap schema probe blocks start-up | A 700 MB database took 7.7 s to check on an SSD; on the shop's hard disk it would break the 5-second cold-start target. A damaged database switches the app to the recovery screen. |
+| T26 | Index `documents(origin_device_id, posted_at)` for the clock guard | Posting was 592 ms at 500k lines because of a full scan; now 15 ms. |
+| T27 | Receipts print as HTML through the Windows driver; the ESC/POS driver prints the same HTML as a raster bitmap and pulses the drawer; raw bytes go through winspool via PowerShell | Correct Arabic shaping on both paths without a native printing module. |
+| T28 | Dashboard auth: Better Auth (email + password, sessions in Postgres, sign-up disabled, owner created by script); login and sync rate limits are fixed windows in Postgres | Maintained library, no third-party identity provider, works across Vercel instances. |
+| T29 | Customer statements and ageing are per currency; ageing matches the balance to the newest charges (first-in-first-out payments) | Standard ageing without per-invoice allocation documents. |
+| T30 | `@node-rs/argon2` (N-API, prebuilt) for password and PIN hashing, Argon2id 19 MiB / 2 iterations | Memory-hard (spec §9) with no rebuild for Electron. |

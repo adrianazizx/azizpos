@@ -1,0 +1,27 @@
+{
+  "name": "@azizpos/sync",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Sync client and the change reducer shared by desktop and cloud.",
+  "exports": {
+    ".": "./src/index.ts",
+    "./server": "./src/server.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@azizpos/core": "workspace:*",
+    "@azizpos/schema": "workspace:*",
+    "@azizpos/db": "workspace:*",
+    "drizzle-orm": "0.45.4"
+  },
+  "peerDependencies": {
+    "pg": "*"
+  },
+  "devDependencies": {
+    "@types/pg": "8.23.1",
+    "pg": "8.23.1"
+  }
+}

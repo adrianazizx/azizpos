@@ -1,0 +1,504 @@
+/**
+ * Selling (spec §8): pricing a cart, parking and resuming drafts, posting sales with tenders
+ * in two currencies, credit sales (debts in USD), discounts capped by role, price overrides,
+ * and returns against the original invoice.
+ *
+ * Prices are always computed HERE from the catalog and the current rate; the screen sends
+ * only items, units, quantities and discounts.
+ */
+import { and, desc, eq, inArray } from 'drizzle-orm';
+import { documentLines, documents, drafts, itemUnits, items } from '@azizpos/db/sqlite';
+import {
+  BPS,
+  cashRound,
+  computeInvoice,
+  convert,
+  issueForSale,
+  postSale,
+  receiveForReturn,
+  sellingUnitPrice,
+  settle,
+  type InvoiceLineTotals,
+  type InvoiceTotals,
+  type Money,
+  type SettlementResult,
+  type UnitAmount,
+} from '@azizpos/core';
+import { cartSchema, paymentSchema, returnSchema, type Cart, type Payment } from '../../shared/sales';
+import type { AppContext, Approval } from './context';
+import { AppError, assert } from './errors';
+import { findPrice, stockOnHand } from './catalog';
+import { customerDebtUsd } from './parties';
+import { persistPosted, getCostState } from './posting';
+import { requireRate } from './rates';
+import { getShopSetting } from './settings';
+import { requireOpenShift, tillBoxes } from './shifts';
+import { WAREHOUSE_MAIN_ID } from './setup';
+import { newId } from './ids';
+
+export interface PricedLine {
+  itemId: string;
+  unitId: string;
+  code: string;
+  nameAr: string;
+  nameEn: string | null;
+  unitNameAr: string;
+  unitNameEn: string | null;
+  factorE3: number;
+  qtyE3: number;
+  baseQtyE3: number;
+  priceCurrency: 'USD' | 'SYP';
+  originalPriceE4: number;
+  unitPriceE4: number;
+  overridden: boolean;
+  taxBps: number;
+  discount: Cart['lines'][number]['discount'];
+  totals: InvoiceLineTotals;
+  stockQtyE3: number;
+}
+
+export interface PricedCart {
+  currency: 'USD' | 'SYP';
+  rateE4: number;
+  lines: PricedLine[];
+  totals: InvoiceTotals;
+  /** Total in the other currency (display; SYP is cash-rounded). */
+  otherTotal: Money;
+  /** All discounts as a share of gross, basis points. */
+  discountBps: number;
+  priceLevelId: string;
+}
+
+function warehouseOf(ctx: AppContext): string {
+  const dev = ctx.repo.getById('devices', ctx.identity().deviceId);
+  return dev?.defaultWarehouseId ?? WAREHOUSE_MAIN_ID;
+}
+
+/** Price every line of a cart at the current rate. Throws if an item has no price. */
+export function priceCart(ctx: AppContext, raw: unknown): PricedCart {
+  const cart = cartSchema.parse(raw);
+  const rate = requireRate(ctx).rateE4;
+  const retail = getShopSetting(ctx, 'sales.defaultPriceLevelId');
+  const party = cart.partyId ? ctx.repo.getById('parties', cart.partyId) : undefined;
+  const priceLevelId = cart.priceLevelId ?? party?.defaultPriceLevelId ?? retail;
+  const priceRounding = getShopSetting(ctx, 'currency.priceRounding');
+  const cashRounding = getShopSetting(ctx, 'currency.cashRounding');
+
+  const itemIds = [...new Set(cart.lines.map((l) => l.itemId))];
+  const itemRows = itemIds.length ? ctx.db.select().from(items).where(inArray(items.id, itemIds)).all() : [];
+  const unitRows = cart.lines.length ? ctx.db.select().from(itemUnits).where(inArray(itemUnits.id, [...new Set(cart.lines.map((l) => l.unitId))])).all() : [];
+  const stock = stockOnHand(ctx, itemIds);
+
+  const lines = cart.lines.map((l) => {
+    const item = itemRows.find((i) => i.id === l.itemId);
+    const unit = unitRows.find((u) => u.id === l.unitId && u.itemId === l.itemId);
+    if (!item || !unit) throw new AppError('errors.not_found');
+    if (!item.active) throw new AppError('errors.item_inactive', { code: item.code });
+    const price = findPrice(ctx, l.itemId, l.unitId, priceLevelId, retail);
+    const overridden = l.priceOverrideE4 !== null && l.priceOverrideE4 !== undefined;
+    if (!price && !overridden) throw new AppError('errors.no_price', { code: item.code });
+    const original: UnitAmount = price ? { currency: price.currency, e4: price.priceE4 } : { currency: cart.currency, e4: 0 };
+    const unitPrice: UnitAmount = overridden ? { currency: cart.currency, e4: l.priceOverrideE4 as number } : sellingUnitPrice(original, cart.currency, rate, priceRounding);
+    return {
+      item,
+      unit,
+      input: l,
+      original,
+      unitPrice,
+      overridden,
+      baseQtyE3: Number((BigInt(l.qtyE3) * BigInt(unit.factorE3)) / 1000n),
+    };
+  });
+
+  const totals = computeInvoice({
+    currency: cart.currency,
+    lines: lines.map((x) => ({ qtyE3: x.input.qtyE3, unitPrice: x.unitPrice, discount: x.input.discount ?? null, taxBps: x.item.taxBps })),
+    discount: cart.discount ?? null,
+    cashRounding,
+  });
+
+  const other = cart.currency === 'USD' ? 'SYP' : 'USD';
+  const otherExact = convert(totals.total, other, rate);
+  const otherTotal = other === 'SYP' ? cashRound(otherExact, cashRounding, 'in') : otherExact;
+  const discounts = totals.lineDiscounts.minor + totals.invoiceDiscount.minor;
+  const discountBps = totals.gross.minor === 0 ? 0 : Number((BigInt(discounts) * BPS) / BigInt(totals.gross.minor));
+
+  return {
+    currency: cart.currency,
+    rateE4: rate,
+    priceLevelId,
+    lines: lines.map((x, i) => ({
+      itemId: x.item.id,
+      unitId: x.unit.id,
+      code: x.item.code,
+      nameAr: x.item.nameAr,
+      nameEn: x.item.nameEn,
+      unitNameAr: x.unit.nameAr,
+      unitNameEn: x.unit.nameEn,
+      factorE3: x.unit.factorE3,
+      qtyE3: x.input.qtyE3,
+      baseQtyE3: x.baseQtyE3,
+      priceCurrency: x.original.currency,
+      originalPriceE4: x.original.e4,
+      unitPriceE4: x.unitPrice.e4,
+      overridden: x.overridden,
+      taxBps: x.item.taxBps,
+      discount: x.input.discount ?? null,
+      totals: totals.lines[i] as InvoiceLineTotals,
+      stockQtyE3: stock.get(x.item.id) ?? 0,
+    })),
+    totals,
+    otherTotal,
+    discountBps,
+  };
+}
+
+/** Preview the payment dialog: change, remaining due in each currency, rounding. */
+export function previewPayment(ctx: AppContext, rawCart: unknown, rawPayment: unknown): { priced: PricedCart; settlement: SettlementResult } {
+  const priced = priceCart(ctx, rawCart);
+  const payment = paymentSchema.parse(rawPayment);
+  const settlement = settle({
+    total: priced.totals.total,
+    rate: priced.rateE4,
+    tenders: payment.tenders.filter((t) => t.minor > 0),
+    changeCurrency: payment.changeCurrency,
+    cashRounding: getShopSetting(ctx, 'currency.cashRounding'),
+    creditCurrency: payment.credit ? 'USD' : null,
+  });
+  return { priced, settlement };
+}
+
+export interface Approvals {
+  readonly discount?: Approval | null;
+  readonly priceOverride?: Approval | null;
+  readonly credit?: Approval | null;
+  readonly creditOverLimit?: Approval | null;
+  readonly negativeStock?: Approval | null;
+}
+
+/** Post a sale. Everything (document, stock, journal, outbox) is saved in one transaction. */
+export function postSaleDocument(ctx: AppContext, rawCart: unknown, rawPayment: unknown, approvals: Approvals = {}) {
+  ctx.require('sale.create');
+  const session = ctx.requireSession();
+  const cart: Cart = cartSchema.parse(rawCart);
+  const payment: Payment = paymentSchema.parse(rawPayment);
+  assert(cart.lines.length > 0, 'errors.empty_cart');
+  requireOpenShift(ctx);
+  const { priced, settlement } = previewPayment(ctx, cart, payment);
+
+  if (priced.lines.some((l) => l.overridden)) ctx.require('sale.price_override', approvals.priceOverride);
+  if (priced.discountBps > session.maxDiscountBps) ctx.require('sale.discount_above_limit', approvals.discount);
+  if (payment.credit) {
+    assert(cart.partyId, 'errors.credit_needs_customer');
+    ctx.require('sale.credit', approvals.credit);
+    const party = ctx.repo.getById('parties', cart.partyId);
+    assert(party && party.kind !== 'supplier', 'errors.not_a_customer');
+    if (party.creditLimitUsd !== null && settlement.debt) {
+      const after = customerDebtUsd(ctx, party.id) + settlement.debt.usd.minor;
+      if (after > party.creditLimitUsd) ctx.require('sale.credit_over_limit', approvals.creditOverLimit);
+    }
+  }
+  if (!settlement.settled) throw new AppError('errors.not_paid');
+
+  const warehouseId = warehouseOf(ctx);
+  if (!getShopSetting(ctx, 'sales.allowNegativeStock')) {
+    const need = new Map<string, number>();
+    for (const l of priced.lines) need.set(l.itemId, (need.get(l.itemId) ?? 0) + l.baseQtyE3);
+    for (const [itemId, q] of need) {
+      const have = priced.lines.find((l) => l.itemId === itemId)?.stockQtyE3 ?? 0;
+      if (have < q) ctx.require('stock.adjust', approvals.negativeStock);
+    }
+  }
+
+  const boxes = tillBoxes(ctx);
+  const cashBoxes = { USD: boxes.USD.id, SYP: boxes.SYP.id };
+
+  return ctx.repo.tx(() => {
+    const stock = issueForSale(
+      priced.lines.map((l) => ({ itemId: l.itemId, baseQtyE3: l.baseQtyE3 })),
+      warehouseId,
+      (id) => getCostState(ctx, id),
+    );
+    const journal = postSale({ kind: 'sale', totals: priced.totals, settlement, partyId: cart.partyId ?? null, cashBoxes, lineCosts: stock.lineCosts });
+    const t = priced.totals;
+    const posted = persistPosted(ctx, {
+      type: 'sales_invoice',
+      ...(cart.draftId ? { id: cart.draftId } : {}),
+      header: {
+        partyId: cart.partyId ?? null,
+        warehouseId,
+        cashBoxId: boxes[priced.currency].id,
+        priceLevelId: priced.priceLevelId,
+        currency: priced.currency,
+        rateE4: priced.rateE4,
+        gross: t.gross.minor,
+        lineDiscounts: t.lineDiscounts.minor,
+        invoiceDiscount: t.invoiceDiscount.minor,
+        net: t.net.minor,
+        tax: t.tax.minor,
+        roundingAdjustment: t.roundingAdjustment.minor,
+        total: t.total.minor,
+        totalUsd: settlement.total.usd.minor,
+        settlementRounding: settlement.rounding.minor,
+        settlementRoundingUsd: settlement.roundingUsd.minor,
+        debtCurrency: settlement.debt?.money.currency ?? null,
+        debtAmount: settlement.debt?.money.minor ?? 0,
+        debtUsd: settlement.debt?.usd.minor ?? 0,
+        notes: cart.notes ?? null,
+        data: cart.discount ? { invoiceDiscount: cart.discount } : null,
+      },
+      lines: priced.lines.map((l, i) => ({
+        itemId: l.itemId,
+        unitId: l.unitId,
+        qtyE3: l.qtyE3,
+        factorE3: l.factorE3,
+        baseQtyE3: l.baseQtyE3,
+        priceCurrency: l.priceCurrency,
+        originalPriceE4: l.originalPriceE4,
+        unitPriceE4: l.unitPriceE4,
+        discountKind: l.discount?.kind ?? null,
+        discountValue: l.discount ? (l.discount.kind === 'percent' ? l.discount.bps : l.discount.minor) : null,
+        lineDiscount: l.totals.lineDiscount.minor,
+        invoiceDiscountShare: l.totals.invoiceDiscountShare.minor,
+        net: l.totals.net.minor,
+        taxBps: l.taxBps,
+        tax: l.totals.tax.minor,
+        costUsd: stock.lineCosts[i]?.minor ?? 0,
+        currency: priced.currency,
+        amount: l.totals.net.minor,
+      })),
+      payments: [
+        ...settlement.tenders.map((p) => ({ kind: 'tender' as const, cashBoxId: cashBoxes[p.money.currency], currency: p.money.currency, amount: p.money.minor, rateE4: priced.rateE4, usd: p.usd.minor })),
+        ...(settlement.change
+          ? [{ kind: 'change' as const, cashBoxId: cashBoxes[settlement.change.money.currency], currency: settlement.change.money.currency, amount: settlement.change.money.minor, rateE4: priced.rateE4, usd: settlement.change.usd.minor }]
+          : []),
+      ],
+      movements: stock.movements,
+      costStates: stock.costStates,
+      journal,
+    });
+    if (priced.discountBps > 0) ctx.audit('sale.discount', { entity: 'documents', entityId: posted.id, approval: approvals.discount ?? null, details: { discountBps: priced.discountBps } });
+    if (priced.lines.some((l) => l.overridden)) {
+      ctx.audit('sale.price_override', { entity: 'documents', entityId: posted.id, approval: approvals.priceOverride ?? null, details: { lines: priced.lines.filter((l) => l.overridden).map((l) => ({ itemId: l.itemId, from: l.originalPriceE4, to: l.unitPriceE4 })) } });
+    }
+    if (cart.draftId) ctx.db.delete(drafts).where(eq(drafts.id, cart.draftId)).run();
+    return { ...posted, settlement, priced };
+  });
+}
+
+/* ---------------- Drafts (parked invoices) ---------------- */
+
+export function parkCart(ctx: AppContext, rawCart: unknown, label?: string | null): string {
+  ctx.require('sale.create');
+  const cart = cartSchema.parse(rawCart);
+  const session = ctx.requireSession();
+  const id = cart.draftId ?? newId();
+  const rate = requireRate(ctx).rateE4;
+  const data = { cart: { ...cart, draftId: id }, rateE4: rate };
+  const now = ctx.now();
+  ctx.db
+    .insert(drafts)
+    .values({ id, type: 'sales_invoice', userId: session.userId, label: label ?? null, data, createdAt: now, updatedAt: now })
+    .onConflictDoUpdate({ target: drafts.id, set: { data, label: label ?? null, updatedAt: now } })
+    .run();
+  return id;
+}
+
+export function listParked(ctx: AppContext) {
+  return ctx.db
+    .select()
+    .from(drafts)
+    .where(eq(drafts.type, 'sales_invoice'))
+    .orderBy(desc(drafts.updatedAt))
+    .all()
+    .map((d) => {
+      const data = d.data as { cart: Cart; rateE4: number };
+      return { id: d.id, label: d.label, userId: d.userId, updatedAt: d.updatedAt, lineCount: data.cart.lines.length, currency: data.cart.currency };
+    });
+}
+
+/** Resume a parked cart. It is re-priced at today's rate; the cashier is told if the rate changed. */
+export function resumeParked(ctx: AppContext, id: string): { cart: Cart; parkedRateE4: number; currentRateE4: number; rateChanged: boolean } {
+  const d = ctx.db.select().from(drafts).where(eq(drafts.id, id)).get();
+  if (!d) throw new AppError('errors.not_found');
+  const data = d.data as { cart: Cart; rateE4: number };
+  const current = requireRate(ctx).rateE4;
+  return { cart: data.cart, parkedRateE4: data.rateE4, currentRateE4: current, rateChanged: data.rateE4 !== current };
+}
+
+export function voidDraft(ctx: AppContext, id: string, approval?: Approval | null): void {
+  const d = ctx.db.select().from(drafts).where(eq(drafts.id, id)).get();
+  if (!d) return;
+  const data = d.data as { cart: Cart };
+  if (data.cart.lines.length > 0) ctx.require('sale.void_draft', approval);
+  ctx.repo.tx(() => {
+    ctx.db.delete(drafts).where(eq(drafts.id, id)).run();
+    ctx.audit('sale.void_draft', { details: { draftId: id, lines: data.cart.lines.length }, approval: approval ?? null });
+  });
+}
+
+/* ---------------- Returns ---------------- */
+
+export function findInvoice(ctx: AppContext, idOrNumber: string) {
+  const doc =
+    ctx.db.select().from(documents).where(eq(documents.id, idOrNumber)).get() ??
+    ctx.db
+      .select()
+      .from(documents)
+      .where(and(eq(documents.number, idOrNumber.trim().toUpperCase()), eq(documents.type, 'sales_invoice')))
+      .get();
+  if (!doc || doc.type !== 'sales_invoice') throw new AppError('errors.not_found');
+  const lines = ctx.db.select().from(documentLines).where(eq(documentLines.documentId, doc.id)).orderBy(documentLines.lineNo).all();
+  const returned = ctx.sqlite
+    .prepare(
+      `SELECT dl.original_line_id AS lineId, SUM(dl.qty_e3) AS qty FROM document_lines dl JOIN documents d ON d.id = dl.document_id
+        WHERE d.type = 'sales_return' AND d.original_document_id = ? GROUP BY dl.original_line_id`,
+    )
+    .all(doc.id) as { lineId: string; qty: number }[];
+  const itemRows = lines.length ? ctx.db.select().from(items).where(inArray(items.id, lines.map((l) => l.itemId as string))).all() : [];
+  const unitRows = lines.length ? ctx.db.select().from(itemUnits).where(inArray(itemUnits.id, lines.map((l) => l.unitId as string))).all() : [];
+  return {
+    document: doc,
+    lines: lines.map((l) => {
+      const it = itemRows.find((i) => i.id === l.itemId);
+      const un = unitRows.find((u) => u.id === l.unitId);
+      return { ...l, nameAr: it?.nameAr ?? '', nameEn: it?.nameEn ?? null, code: it?.code ?? '', unitNameAr: un?.nameAr ?? '', returnedQtyE3: returned.find((r) => r.lineId === l.id)?.qty ?? 0 };
+    }),
+  };
+}
+
+const share = (value: number, part: number, whole: number) => Number((BigInt(value) * BigInt(part) * 2n + BigInt(whole)) / (2n * BigInt(whole)));
+
+export function postReturnDocument(ctx: AppContext, raw: unknown, approval?: Approval | null) {
+  ctx.require('sale.return', approval);
+  requireOpenShift(ctx);
+  const input = returnSchema.parse(raw);
+  const original = findInvoice(ctx, input.originalId);
+  const doc = original.document;
+  const rate = requireRate(ctx).rateE4;
+  const cashRounding = getShopSetting(ctx, 'currency.cashRounding');
+  if (input.refund.toAccount) assert(doc.partyId, 'errors.credit_needs_customer');
+
+  const picked = input.lines.map((r) => {
+    const line = original.lines.find((l) => l.id === r.originalLineId);
+    assert(line, 'errors.not_found');
+    assert(r.qtyE3 <= line.qtyE3 - line.returnedQtyE3, 'errors.return_exceeds_sold');
+    return { line, qtyE3: r.qtyE3 };
+  });
+
+  // Return values are the original line values, pro rata. Each piece is rounded once.
+  const c = doc.currency;
+  const m = (minor: number): Money => ({ currency: c, minor });
+  const lineTotals: InvoiceLineTotals[] = picked.map(({ line, qtyE3 }) => {
+    const gross = share(Number((BigInt(line.qtyE3) * BigInt(line.unitPriceE4) + 50_000n) / 100_000n), qtyE3, line.qtyE3);
+    const net = share(line.net, qtyE3, line.qtyE3);
+    const ids = share(line.invoiceDiscountShare, qtyE3, line.qtyE3);
+    return { gross: m(gross), lineDiscount: m(gross - net - ids), invoiceDiscountShare: m(ids), net: m(net), tax: m(share(line.tax, qtyE3, line.qtyE3)) };
+  });
+  const sum = (f: (l: InvoiceLineTotals) => Money) => lineTotals.reduce((a, l) => a + f(l).minor, 0);
+  const net = sum((l) => l.net);
+  const total = c === 'SYP' ? cashRound(m(net), cashRounding, 'out').minor : net;
+  const totals: InvoiceTotals = {
+    currency: c,
+    lines: lineTotals,
+    gross: m(sum((l) => l.gross)),
+    lineDiscounts: m(sum((l) => l.lineDiscount)),
+    invoiceDiscount: m(sum((l) => l.invoiceDiscountShare)),
+    net: m(net),
+    tax: m(sum((l) => l.tax)),
+    roundingAdjustment: m(total - net),
+    total: m(total),
+  };
+
+  const settlement = settle({
+    total: totals.total,
+    rate,
+    tenders: input.refund.tenders.filter((t) => t.minor > 0),
+    changeCurrency: input.refund.changeCurrency,
+    cashRounding,
+    flow: 'out',
+    creditCurrency: input.refund.toAccount ? 'USD' : null,
+  });
+  if (!settlement.settled) throw new AppError('errors.refund_incomplete');
+
+  const boxes = tillBoxes(ctx);
+  const cashBoxes = { USD: boxes.USD.id, SYP: boxes.SYP.id };
+  const warehouseId = doc.warehouseId ?? warehouseOf(ctx);
+
+  return ctx.repo.tx(() => {
+    const stock = receiveForReturn(
+      picked.map(({ line, qtyE3 }) => ({ itemId: line.itemId as string, baseQtyE3: Number((BigInt(qtyE3) * BigInt(line.factorE3)) / 1000n), costUsd: share(line.costUsd, qtyE3, line.qtyE3) })),
+      warehouseId,
+      (id) => getCostState(ctx, id),
+    );
+    // Goods returned into negative stock true up their cost (see costing.receive): inventory
+    // rises by cost - adjustment, so COGS is reversed by the same amount.
+    const returnedCost = stock.lineCosts.reduce((a, l) => a + l.minor, 0) - stock.cogsAdjustment;
+    const journal = postSale({ kind: 'return', totals, settlement, partyId: doc.partyId, cashBoxes, lineCosts: [{ currency: 'USD', minor: returnedCost }] });
+    const posted = persistPosted(ctx, {
+      type: 'sales_return',
+      header: {
+        partyId: doc.partyId,
+        warehouseId,
+        cashBoxId: boxes[c].id,
+        originalDocumentId: doc.id,
+        currency: c,
+        rateE4: rate,
+        gross: totals.gross.minor,
+        lineDiscounts: totals.lineDiscounts.minor,
+        invoiceDiscount: totals.invoiceDiscount.minor,
+        net: totals.net.minor,
+        tax: totals.tax.minor,
+        roundingAdjustment: totals.roundingAdjustment.minor,
+        total: totals.total.minor,
+        totalUsd: settlement.total.usd.minor,
+        settlementRounding: settlement.rounding.minor,
+        settlementRoundingUsd: settlement.roundingUsd.minor,
+        debtCurrency: settlement.debt?.money.currency ?? null,
+        debtAmount: settlement.debt ? -settlement.debt.money.minor : 0,
+        debtUsd: settlement.debt ? -settlement.debt.usd.minor : 0,
+        notes: input.reason ?? null,
+      },
+      lines: picked.map(({ line, qtyE3 }, i) => ({
+        itemId: line.itemId,
+        unitId: line.unitId,
+        qtyE3,
+        factorE3: line.factorE3,
+        baseQtyE3: Number((BigInt(qtyE3) * BigInt(line.factorE3)) / 1000n),
+        priceCurrency: line.priceCurrency,
+        originalPriceE4: line.originalPriceE4,
+        unitPriceE4: line.unitPriceE4,
+        lineDiscount: lineTotals[i]!.lineDiscount.minor,
+        invoiceDiscountShare: lineTotals[i]!.invoiceDiscountShare.minor,
+        net: lineTotals[i]!.net.minor,
+        taxBps: line.taxBps,
+        tax: lineTotals[i]!.tax.minor,
+        costUsd: stock.lineCosts[i]?.minor ?? 0,
+        currency: c,
+        amount: lineTotals[i]!.net.minor,
+        originalLineId: line.id,
+      })),
+      payments: [
+        ...settlement.tenders.map((p) => ({ kind: 'tender' as const, cashBoxId: cashBoxes[p.money.currency], currency: p.money.currency, amount: -p.money.minor, rateE4: rate, usd: -p.usd.minor })),
+        ...(settlement.change ? [{ kind: 'change' as const, cashBoxId: cashBoxes[settlement.change.money.currency], currency: settlement.change.money.currency, amount: -settlement.change.money.minor, rateE4: rate, usd: -settlement.change.usd.minor }] : []),
+      ],
+      movements: stock.movements,
+      costStates: stock.costStates,
+      journal,
+    });
+    ctx.audit('sale.return', { entity: 'documents', entityId: posted.id, approval: approval ?? null, details: { originalId: doc.id, number: doc.number, totalUsd: settlement.total.usd.minor } });
+    return { ...posted, settlement, totals };
+  });
+}
+
+/** Recent sales for the history screen. */
+export function recentSales(ctx: AppContext, limit = 50) {
+  return ctx.db
+    .select()
+    .from(documents)
+    .where(inArray(documents.type, ['sales_invoice', 'sales_return']))
+    .orderBy(desc(documents.docDate))
+    .limit(limit)
+    .all();
+}
+

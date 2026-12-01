@@ -1,0 +1,36 @@
+# Windows installer (spec §3): NSIS, x64, updates from GitHub Releases.
+appId: com.azizpos.desktop
+productName: AzizPOS
+copyright: Copyright © AzizPOS
+directories:
+  output: release
+  buildResources: build
+files:
+  - out/**
+  - package.json
+asar: true
+asarUnpack:
+  - '**/*.node'
+npmRebuild: true
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+  artifactName: AzizPOS-Setup-${version}.${ext}
+  # Code signing is an open decision (docs/DECISIONS.md, M8). Unsigned builds show a
+  # SmartScreen warning the first time they run.
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: always
+  createStartMenuShortcut: true
+  shortcutName: AzizPOS
+  deleteAppDataOnUninstall: false
+mac:
+  target: dir
+publish:
+  provider: github
+  owner: ${env.GITHUB_REPOSITORY_OWNER}
+  repo: azizpos
+  releaseType: draft
