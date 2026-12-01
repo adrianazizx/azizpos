@@ -47,6 +47,19 @@ function stamp(t: number): string {
   return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
 }
 
+/**
+ * Flush a file to disk. Opened read-write: on Windows, FlushFileBuffers (behind fsync) is
+ * refused with EPERM on a read-only handle.
+ */
+export function fsyncFile(file: string): void {
+  const fd = fs.openSync(file, 'r+');
+  try {
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 export async function sha256File(file: string): Promise<string> {
   const hash = crypto.createHash('sha256');
   await pipeline(fs.createReadStream(file), hash);
@@ -69,9 +82,7 @@ export async function backupSqlite(
     await sqlite.backup(tmp);
     await pipeline(fs.createReadStream(tmp), zlib.createGzip({ level: 6 }), fs.createWriteStream(gz));
     // fsync the backup so it survives a power cut right after.
-    const fd = fs.openSync(gz, 'r');
-    fs.fsyncSync(fd);
-    fs.closeSync(fd);
+    fsyncFile(gz);
   } finally {
     fs.rmSync(tmp, { force: true });
   }
@@ -178,9 +189,7 @@ export function swapInDatabase(verified: VerifiedBackup, dbFile: string): void {
   fs.rmSync(verified.tempDbFile + '-shm', { force: true });
   const staging = dbFile + '.restoring';
   fs.copyFileSync(verified.tempDbFile, staging);
-  const fd = fs.openSync(staging, 'r');
-  fs.fsyncSync(fd);
-  fs.closeSync(fd);
+  fsyncFile(staging);
   fs.renameSync(staging, dbFile);
   fs.rmSync(verified.tempDbFile, { force: true });
 }
