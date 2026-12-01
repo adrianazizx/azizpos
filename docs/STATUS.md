@@ -23,9 +23,8 @@ _A new session resumes from this file. Keep it current._
 - CI and release workflows written.
 
 ## Not yet verified (needs the owner or a real environment)
-- GitHub Actions have never run (no remote yet) — expect small fixes on the first run
-  (Linux Electron libraries, Windows paths).
-- The Windows installer has not been built or installed on a real Windows 10 PC.
+- The Windows installer is built by CI (artifact "AzizPOS-installer") but has not been installed on
+  a real Windows 10 PC yet.
 - Vercel + Neon deployment, the Neon–Vercel integration variable names, Neon PITR window.
 - Real receipt printer, cash drawer and barcode scanner.
 - Performance on the shop's hard-disk PC (numbers above are from an SSD).
@@ -40,6 +39,12 @@ _A new session resumes from this file. Keep it current._
 - The old copy also holds a worktree from another session
   (`.claude/worktrees/appliances-dollar-store-fit-6306a9`, branch
   `pomidor/appliances-dollar-store-fit-6306a9` at `ae9cbe7`, no extra commits); it was not copied.
+
+## GitHub and CI (2026-12-01)
+- Repository: https://github.com/adrianazizx/azizpos (public), branch `main`.
+- CI is green on Linux (lint, typecheck, all tests incl. sync simulation on Postgres, migrations,
+  builds, Playwright e2e under xvfb) and on Windows (desktop tests incl. power-cut, NSIS installer).
+- The first Windows run found that backups failed on Windows (fsync on a read-only handle); fixed.
 
 ## Done since the last status
 - Bulk SYP repricing (by percent, or to restore a USD margin over cost) with preview, applied with
