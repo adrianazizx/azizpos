@@ -1,0 +1,183 @@
+/**
+ * UI tour: seeds a small shop through the app's own API, then visits every screen and saves a
+ * screenshot of each (test-results/tour/*.png). It doubles as a smoke test: every screen must render
+ * without a renderer error. Run with `pnpm --filter @azizpos/desktop e2e tour`.
+ */
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
+
+let app: ElectronApplication;
+let page: Page;
+const errors: string[] = [];
+const outDir = process.env.TOUR_DIR ?? path.join(import.meta.dirname, '..', 'test-results', 'tour');
+
+type Invoke = (method: string, args?: unknown) => Promise<{ ok: true; value: unknown } | { ok: false; error: { code: string } }>;
+
+async function inv<T>(method: string, args?: unknown): Promise<T> {
+  return page.evaluate(
+    async ([m, a]) => {
+      const r = await (window as unknown as { azizpos: { invoke: Invoke } }).azizpos.invoke(m as string, a);
+      if (!r.ok) throw new Error(`${m as string}: ${JSON.stringify(r.error)}`);
+      return r.value;
+    },
+    [method, args] as const,
+  ) as Promise<T>;
+}
+
+async function shot(name: string) {
+  await page.waitForTimeout(250);
+  await page.screenshot({ path: path.join(outDir, `${name}.png`) });
+}
+
+test.beforeAll(async () => {
+  fs.mkdirSync(outDir, { recursive: true });
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'azizpos-tour-'));
+  app = await electron.launch({ args: [path.join(import.meta.dirname, '..')], env: { ...process.env, AZIZPOS_DATA_DIR: dataDir } });
+  page = await app.firstWindow();
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+});
+
+test.afterAll(async () => {
+  await app?.close();
+});
+
+/** usd in cents, syp in new pounds, cost in US cents per piece. */
+const ITEMS: { code: string; ar: string; en: string; cat: number; usd?: number; syp?: number; barcode: string; stock: number; cost: number /* cents */ }[] = [
+  { code: 'S1', ar: 'صابون غار حلبي', en: 'Aleppo laurel soap', cat: 0, usd: 250, barcode: '6211000000017', stock: 120, cost: 140 },
+  { code: 'S2', ar: 'شامبو ٤٠٠ مل', en: 'Shampoo 400 ml', cat: 0, usd: 475, barcode: '6211000000024', stock: 36, cost: 310 },
+  { code: 'S3', ar: 'معجون أسنان', en: 'Toothpaste', cat: 0, usd: 180, barcode: '6211000000031', stock: 60, cost: 105 },
+  { code: 'F1', ar: 'زيت زيتون ١ لتر', en: 'Olive oil 1 L', cat: 1, usd: 600, barcode: '6211000000048', stock: 24, cost: 420 },
+  { code: 'F2', ar: 'رز بسمتي ٥ كغ', en: 'Basmati rice 5 kg', cat: 1, usd: 850, barcode: '6211000000055', stock: 18, cost: 630 },
+  { code: 'F3', ar: 'سكر ١ كغ', en: 'Sugar 1 kg', cat: 1, syp: 140, barcode: '6211000000062', stock: 80, cost: 90 },
+  { code: 'F4', ar: 'شاي ٤٥٠ غ', en: 'Tea 450 g', cat: 1, usd: 325, barcode: '6211000000079', stock: 40, cost: 220 },
+  { code: 'F5', ar: 'قهوة مع هال ٢٥٠ غ', en: 'Coffee with cardamom 250 g', cat: 1, syp: 520, barcode: '6211000000086', stock: 30, cost: 340 },
+  { code: 'H1', ar: 'طقم كاسات زجاج ٦', en: 'Glass set of 6', cat: 2, usd: 550, barcode: '6211000000093', stock: 12, cost: 360 },
+  { code: 'E1', ar: 'بطارية AA (٤ قطع)', en: 'AA batteries (4)', cat: 3, usd: 150, barcode: '6211000000109', stock: 3, cost: 80 },
+  { code: 'E2', ar: 'لمبة LED ١٢ واط', en: 'LED bulb 12 W', cat: 3, usd: 220, barcode: '6211000000116', stock: 50, cost: 130 },
+];
+
+test('tour every screen', async () => {
+  await expect(page.getByText('إعداد المتجر')).toBeVisible();
+  // The app maximises itself when shown; screenshot at a common shop-PC size instead.
+  await app.evaluate(({ BrowserWindow }) => {
+    const w = BrowserWindow.getAllWindows()[0];
+    w?.unmaximize();
+    w?.setContentSize(1366, 768);
+  });
+  await shot('01-setup');
+
+  // Seed through the same API the screens use.
+  await inv('setup.newShop', {
+    shopNameAr: 'بقالية العزيز',
+    shopNameEn: 'Al-Aziz Grocery',
+    ownerUsername: 'owner',
+    ownerDisplayName: 'أبو سامر',
+    ownerPassword: 'secret123',
+    ownerPin: '1234',
+    deviceCode: 'T1',
+    deviceName: 'الصندوق ١',
+    initialRateE4: 1_150_000,
+  });
+  await inv('auth.login', { username: 'owner', secret: 'secret123', kind: 'password' });
+  await inv('settings.setDevice', { autoPrint: false });
+  const levels = await inv<{ id: string }[]>('priceLevels.list');
+  const retail = levels[0]?.id as string;
+  const cats: string[] = [];
+  for (const name of ['منظفات', 'مواد غذائية', 'أدوات منزلية', 'كهربائيات']) cats.push(await inv<string>('categories.save', { nameAr: name, parentId: null }));
+  const ids: Record<string, { itemId: string; unitId: string }> = {};
+  for (const it of ITEMS) {
+    const itemId = await inv<string>('catalog.save', {
+      item: {
+        id: null, code: it.code, nameAr: it.ar, nameEn: it.en, categoryId: cats[it.cat], taxBps: 0, minQtyE3: 10_000, maxQtyE3: null, active: true, trackBatches: false, trackSerials: false, notes: null,
+        units: [{ id: null, nameAr: 'قطعة', nameEn: 'Piece', factorE3: 1000, isBase: true, barcodes: [it.barcode] }],
+        prices: [{ unitIndex: 0, priceLevelId: retail, currency: it.usd ? 'USD' : 'SYP', priceE4: it.usd ? it.usd * 100 : (it.syp ?? 0) * 10_000 }],
+      },
+      approvalToken: null,
+    });
+    const d = await inv<{ units: { id: string }[] }>('catalog.get', { id: itemId });
+    ids[it.code] = { itemId, unitId: d.units[0]?.id as string };
+  }
+  await inv('stock.adjust', { input: { kind: 'opening', warehouseId: null, notes: null, lines: ITEMS.map((it) => ({ itemId: ids[it.code]?.itemId, deltaQtyE3: it.stock * 1000, costUsd: it.cost * it.stock })) }, approvalToken: null });
+  const customers: string[] = [];
+  for (const [code, ar, phone] of [['C1', 'أبو أحمد الحلبي', '0944 123 456'], ['C2', 'مطعم الياسمين', '0933 765 432'], ['C3', 'أم خالد', '0955 222 111']] as const) {
+    customers.push(await inv<string>('parties.save', { id: null, code, nameAr: ar, nameEn: null, kind: 'customer', phone, address: null, creditLimitUsd: 50_000 }));
+  }
+  await inv('parties.save', { id: null, code: 'V1', nameAr: 'شركة النور للتوزيع', nameEn: null, kind: 'supplier', phone: '011 444 5566', address: null, creditLimitUsd: null });
+  await inv('shifts.open', { counts: { USD: 10_000, SYP: 500_000 }, confirmedRateE4: 1_150_000 });
+  const line = (code: string, qty: number) => ({ ...ids[code], qtyE3: qty * 1000 });
+  const sale = (lines: ReturnType<typeof line>[], currency: 'USD' | 'SYP', tenders: { currency: 'USD' | 'SYP'; minor: number }[], partyId: string | null = null, credit = false) =>
+    inv('sales.post', { cart: { currency, partyId, priceLevelId: null, lines, discount: null, draftId: null }, payment: { tenders, changeCurrency: 'SYP', credit }, approvals: {} });
+  await sale([line('S1', 3), line('F4', 1)], 'USD', [{ currency: 'USD', minor: 2_000 }]);
+  await sale([line('F2', 1), line('F1', 2)], 'SYP', [{ currency: 'SYP', minor: 300_000 }]);
+  await sale([line('E2', 4), line('E1', 2)], 'USD', [], customers[1], true);
+  await inv('sales.park', { cart: { currency: 'USD', partyId: null, priceLevelId: null, lines: [line('H1', 1), line('S2', 2)], discount: null, draftId: null }, label: 'أم خالد' });
+  await inv('auth.logout');
+
+  // Login.
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'تسجيل الدخول' })).toBeVisible();
+  await shot('02-login');
+  await page.getByPlaceholder('رمز PIN').fill('1234');
+  await page.keyboard.press('Enter');
+  await expect(page.getByPlaceholder('امسح الباركود أو ابحث باسم المادة أو رمزها')).toBeVisible();
+  await shot('03-sale-empty');
+
+  // A cart.
+  const scan = page.getByPlaceholder('امسح الباركود أو ابحث باسم المادة أو رمزها');
+  for (const b of ['6211000000017', '6211000000017', '6211000000048', '6211000000062', '6211000000086']) {
+    await scan.fill(b);
+    await scan.press('Enter');
+    await page.waitForTimeout(120);
+  }
+  await scan.fill('شا');
+  await page.waitForTimeout(400);
+  await shot('04-sale-search');
+  await scan.fill('');
+  await page.waitForTimeout(200);
+  await shot('05-sale-cart');
+  await page.keyboard.press('F12');
+  await page.waitForTimeout(300);
+  await shot('06-payment');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('F6');
+  await shot('07-parked');
+  await page.keyboard.press('Escape');
+
+  const nav = async (label: string, name: string) => {
+    await page.getByRole('button', { name: label, exact: true }).first().click();
+    await shot(name);
+  };
+  await nav('الوردية', '08-shift');
+  await nav('المواد', '09-catalog');
+  await page.getByText('زيت زيتون ١ لتر').first().click();
+  await shot('10-item-editor');
+  await page.keyboard.press('Escape');
+  await nav('العملاء والموردون', '11-parties');
+  await nav('المشتريات', '12-purchases');
+  await nav('المخزون', '13-stock');
+  await nav('السندات', '14-vouchers');
+  await nav('سعر الصرف', '15-rates');
+  await nav('التقارير', '16-reports');
+  await page.getByRole('button', { name: 'عرض', exact: true }).first().click();
+  await shot('17-report-result');
+  await nav('الإعدادات', '18-settings');
+
+  // The same screens left to right, in English.
+  await inv('settings.setDevice', { language: 'en' });
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('dir', 'ltr');
+  await page.getByRole('button', { name: 'Sale', exact: true }).click();
+  await page.getByPlaceholder('Scan a barcode or search by item name or code').fill('6211000000048');
+  await page.keyboard.press('Enter');
+  await shot('19-en-sale');
+  await page.keyboard.press('F12');
+  await shot('20-en-payment');
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Items', exact: true }).click();
+  await shot('21-en-catalog');
+
+  expect(errors).toEqual([]);
+});

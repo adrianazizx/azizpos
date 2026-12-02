@@ -4,7 +4,8 @@ import { parseDecimal } from '@azizpos/core';
 import { call } from '../api';
 import { useApp } from '../state';
 import { parseQty, parseUnitPrice, qty as fmtQty, unitPrice, unitPriceInput } from '../lib/format';
-import { Check, Dialog, Empty, Field, useAction, useWithApproval } from '../components/ui';
+import { Badge, Check, Dialog, Empty, Field, SearchInput, Segmented, Toolbar, currencyMark, useAction, useWithApproval } from '../components/ui';
+import { Icon } from '../components/icons';
 import { forgetItem, itemDetail, type ItemDetail, type ItemHit } from '../components/pickers';
 
 interface Category {
@@ -40,32 +41,61 @@ export function Catalog() {
     return () => clearTimeout(h);
   }, [load]);
 
+  const toggle = (id: string, on: boolean) => {
+    const s = new Set(selected);
+    if (on) s.add(id);
+    else s.delete(id);
+    setSelected(s);
+  };
+  const allSelected = rows.length > 0 && rows.every((r) => selected.has(r.id));
+
   return (
-    <div className="space-y-3">
-      <div className="flex items-center gap-2">
-        <input className="input max-w-md" placeholder={t('common.search')} value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
-        <span className="text-sm text-slate-500">{t('catalog.count', { n: count })}</span>
-        <div className="ms-auto flex gap-2">
-          {selected.size > 0 && <button className="btn" onClick={() => setLabels([...selected])}>{t('catalog.labels')} ({selected.size})</button>}
-          {can('catalog.edit') && <button className="btn" onClick={() => setCats(true)}>{t('catalog.categories')}</button>}
-          {can('catalog.edit') && <button className="btn btn-primary" onClick={() => setEditing('new')}>{t('catalog.newItem')}</button>}
+    <div className="mx-auto max-w-7xl">
+      <Toolbar>
+        <SearchInput className="w-96" value={q} onChange={setQ} placeholder={t('catalog.searchPlaceholder')} autoFocus />
+        <Badge>{t('catalog.count', { n: count })}</Badge>
+        <div className="ms-auto flex items-center gap-2">
+          {selected.size > 0 && (
+            <>
+              <span className="text-[13px] text-ink-500">{t('catalog.selected', { n: selected.size })}</span>
+              <button className="btn" onClick={() => setLabels([...selected])}><Icon name="printer" />{t('catalog.labels')}</button>
+            </>
+          )}
+          {can('catalog.edit') && <button className="btn" onClick={() => setCats(true)}><Icon name="grid" />{t('catalog.categories')}</button>}
+          {can('catalog.edit') && <button className="btn btn-primary" onClick={() => setEditing('new')}><Icon name="plus" />{t('catalog.newItem')}</button>}
         </div>
-      </div>
-      <div className="card p-0">
+      </Toolbar>
+      <div className="card-flush">
         {rows.length === 0 ? (
-          <Empty text={t('common.none')} />
+          q ? <Empty icon="search" text={t('common.none')} /> : <Empty icon="box" text={t('catalog.empty')} hint={t('catalog.emptyHint')} action={can('catalog.edit') && <button className="btn btn-primary" onClick={() => setEditing('new')}><Icon name="plus" />{t('catalog.newItem')}</button>} />
         ) : (
           <table className="tbl">
-            <thead><tr><th /><th>{t('common.code')}</th><th>{t('common.name')}</th><th className="text-end">{t('catalog.stock')}</th><th className="text-end">{t('common.price')}</th><th>{t('common.status')}</th></tr></thead>
+            <thead>
+              <tr>
+                <th className="w-10"><input type="checkbox" className="size-4 accent-brand-600" checked={allSelected} onChange={(e) => setSelected(e.target.checked ? new Set(rows.map((r) => r.id)) : new Set())} /></th>
+                <th className="w-28">{t('common.code')}</th>
+                <th>{t('common.name')}</th>
+                <th className="w-32 text-end">{t('catalog.stock')}</th>
+                <th className="w-36 text-end">{t('common.price')}</th>
+                <th className="w-28">{t('common.status')}</th>
+                <th className="w-10" />
+              </tr>
+            </thead>
             <tbody>
               {rows.map((r) => (
-                <tr key={r.id} className="cursor-pointer hover:bg-slate-50" onDoubleClick={() => setEditing(r.id)}>
-                  <td onClick={(e) => e.stopPropagation()}><input type="checkbox" checked={selected.has(r.id)} onChange={(e) => { const s = new Set(selected); if (e.target.checked) s.add(r.id); else s.delete(r.id); setSelected(s); }} /></td>
-                  <td className="num">{r.code}</td>
-                  <td>{r.nameAr}{r.nameEn ? <span className="ms-2 text-xs text-slate-400">{r.nameEn}</span> : null}</td>
-                  <td className={`num text-end ${r.stockQtyE3 < 0 ? 'text-red-600' : ''}`}>{fmtQty(r.stockQtyE3, fmt)}</td>
-                  <td className="num text-end">{r.basePrice ? unitPrice(r.basePrice.currency, r.basePrice.priceE4, fmt) : '—'}</td>
-                  <td>{r.active ? '' : <span className="text-xs text-slate-400">{t('common.inactive')}</span>}</td>
+                <tr key={r.id} className={`row-link group ${selected.has(r.id) ? 'sel' : ''}`} onClick={() => setEditing(r.id)}>
+                  <td onClick={(e) => e.stopPropagation()}><input type="checkbox" className="size-4 accent-brand-600" checked={selected.has(r.id)} onChange={(e) => toggle(r.id, e.target.checked)} /></td>
+                  <td className="num text-ink-500">{r.code}</td>
+                  <td>
+                    <span className="font-semibold text-ink-900">{r.nameAr}</span>
+                    {r.nameEn && <span className="ms-2 text-xs text-ink-400">{r.nameEn}</span>}
+                  </td>
+                  <td className="text-end">
+                    <span className={`num font-semibold ${r.stockQtyE3 < 0 ? 'text-red-600' : r.stockQtyE3 === 0 ? 'text-ink-400' : 'text-ink-800'}`}>{fmtQty(r.stockQtyE3, fmt)}</span>
+                  </td>
+                  <td className="num text-end font-semibold">{r.basePrice ? unitPrice(r.basePrice.currency, r.basePrice.priceE4, fmt) : <span className="text-ink-300">—</span>}</td>
+                  <td>{r.active ? <Badge tone="green" dot>{t('common.active')}</Badge> : <Badge>{t('common.inactive')}</Badge>}</td>
+                  <td><Icon name="chevronLeft" className="size-4 text-ink-300 opacity-0 group-hover:opacity-100" /></td>
                 </tr>
               ))}
             </tbody>
@@ -99,6 +129,7 @@ function ItemEditor({ id, onClose, onSaved }: { id: string | null; onClose: () =
   const [units, setUnits] = useState<UnitDraft[]>([{ nameAr: 'قطعة', nameEn: 'Piece', factor: '1', isBase: true, barcodes: '' }]);
   // prices[unitIndex][levelId] = { currency, text }
   const [prices, setPrices] = useState<Record<number, Record<string, { currency: 'USD' | 'SYP'; text: string }>>>({});
+  const [stock, setStock] = useState<number | null>(null);
   const showBatch = !!settings?.shop['catalog.showBatchFields'];
   const showSerial = !!settings?.shop['catalog.showSerialFields'];
 
@@ -116,6 +147,7 @@ function ItemEditor({ id, onClose, onSaved }: { id: string | null; onClose: () =
         for (const pr of d.prices.filter((x) => x.unitId === u.id)) (p[i] as Record<string, { currency: 'USD' | 'SYP'; text: string }>)[pr.priceLevelId] = { currency: pr.currency, text: unitPriceInput(pr.currency, pr.priceE4, fmt) };
       });
       setPrices(p);
+      setStock(d.stockQtyE3);
     });
   }, [id, fmt]);
 
@@ -156,77 +188,124 @@ function ItemEditor({ id, onClose, onSaved }: { id: string | null; onClose: () =
 
   const setPrice = (ui: number, levelId: string, patch: Partial<{ currency: 'USD' | 'SYP'; text: string }>) =>
     setPrices((p) => ({ ...p, [ui]: { ...(p[ui] ?? {}), [levelId]: { currency: 'USD', text: '', ...(p[ui]?.[levelId] ?? {}), ...patch } } }));
+  const setUnit = (i: number, patch: Partial<UnitDraft>) => setUnits(units.map((x, j) => (j === i ? { ...x, ...patch } : x)));
+  const levelName = (l: Level) => (fmt.lang === 'en' ? l.nameEn : l.nameAr);
 
   const editable = can('catalog.edit');
   return (
     <Dialog
-      title={id ? f.nameAr : t('catalog.newItem')}
+      title={id ? f.nameAr || '…' : t('catalog.newItem')}
+      subtitle={id && stock !== null ? <>{t('catalog.stock')}: <b className="num text-ink-800">{fmtQty(stock, fmt)}</b></> : undefined}
+      icon="box"
       onClose={onClose}
-      wide="xl"
+      size="xl"
       footer={
         editable && (
           <>
-            {id && <button className="btn btn-danger me-auto" onClick={() => void remove()}>{t('common.delete')}</button>}
+            {id && <button className="btn btn-ghost me-auto !text-red-600 hover:!bg-red-50" onClick={() => void remove()}><Icon name="trash" />{t('common.delete')}</button>}
             <button className="btn" onClick={onClose}>{t('common.cancel')}</button>
-            <button className="btn btn-primary" onClick={() => void save()}>{t('common.save')}</button>
+            <button className="btn btn-primary min-w-28" onClick={() => void save()}><Icon name="check" />{t('common.save')}</button>
           </>
         )
       }
     >
-      <div className="grid grid-cols-4 gap-3">
-        <Field label={t('common.code')}><input className="input num" value={f.code} onChange={(e) => setF({ ...f, code: e.target.value })} autoFocus /></Field>
-        <Field label={t('common.nameAr')} className="col-span-2"><input className="input" value={f.nameAr} onChange={(e) => setF({ ...f, nameAr: e.target.value })} /></Field>
-        <Field label={t('common.nameEn')}><input className="input" dir="ltr" value={f.nameEn} onChange={(e) => setF({ ...f, nameEn: e.target.value })} /></Field>
-        <Field label={t('catalog.category')}>
-          <select className="input" value={f.categoryId} onChange={(e) => setF({ ...f, categoryId: e.target.value })}>
-            <option value="" />
-            {cats.map((c) => <option key={c.id} value={c.id}>{c.nameAr}</option>)}
-          </select>
-        </Field>
-        <Field label={t('catalog.tax')}><input className="input num" value={f.tax} onChange={(e) => setF({ ...f, tax: e.target.value })} /></Field>
-        <Field label={t('catalog.minQty')}><input className="input num" value={f.minQty} onChange={(e) => setF({ ...f, minQty: e.target.value })} /></Field>
-        <Field label={t('catalog.maxQty')}><input className="input num" value={f.maxQty} onChange={(e) => setF({ ...f, maxQty: e.target.value })} /></Field>
-        <div className="col-span-4 flex gap-6">
-          <Check label={t('common.active')} checked={f.active} onChange={(v) => setF({ ...f, active: v })} />
-          {showBatch && <Check label={t('catalog.batch')} checked={f.trackBatches} onChange={(v) => setF({ ...f, trackBatches: v })} />}
-          {showSerial && <Check label={t('catalog.serial')} checked={f.trackSerials} onChange={(v) => setF({ ...f, trackSerials: v })} />}
-        </div>
-      </div>
+      <div className="space-y-6">
+        <section>
+          <h3 className="mb-3 text-[13px] font-bold text-ink-700">{t('catalog.basics')}</h3>
+          <div className="grid grid-cols-6 gap-3">
+            <Field label={t('common.code')}><input className="input num" value={f.code} onChange={(e) => setF({ ...f, code: e.target.value })} autoFocus /></Field>
+            <Field label={t('common.nameAr')} className="col-span-3"><input className="input" value={f.nameAr} onChange={(e) => setF({ ...f, nameAr: e.target.value })} /></Field>
+            <Field label={t('common.nameEn')} className="col-span-2"><input className="input" dir="ltr" value={f.nameEn} onChange={(e) => setF({ ...f, nameEn: e.target.value })} /></Field>
+            <Field label={t('catalog.category')} className="col-span-2">
+              <select className="input" value={f.categoryId} onChange={(e) => setF({ ...f, categoryId: e.target.value })}>
+                <option value="">{t('common.none')}</option>
+                {cats.map((c) => <option key={c.id} value={c.id}>{c.nameAr}</option>)}
+              </select>
+            </Field>
+            <div className="col-span-4 flex items-end gap-6 pb-2">
+              <Check label={t('common.active')} checked={f.active} onChange={(v) => setF({ ...f, active: v })} />
+              {showBatch && <Check label={t('catalog.batch')} checked={f.trackBatches} onChange={(v) => setF({ ...f, trackBatches: v })} />}
+              {showSerial && <Check label={t('catalog.serial')} checked={f.trackSerials} onChange={(v) => setF({ ...f, trackSerials: v })} />}
+            </div>
+          </div>
+        </section>
 
-      <h3 className="mb-2 mt-5 font-semibold">{t('catalog.units')} / {t('catalog.prices')}</h3>
-      <table className="tbl">
-        <thead>
-          <tr>
-            <th>{t('catalog.base')}</th><th>{t('common.unit')}</th><th>{t('catalog.factor')}</th><th>{t('catalog.barcodes')}</th>
-            {levels.map((l) => <th key={l.id}>{fmt.lang === 'en' ? l.nameEn : l.nameAr}</th>)}
-            <th />
-          </tr>
-        </thead>
-        <tbody>
-          {units.map((u, i) => (
-            <tr key={i}>
-              <td><input type="radio" checked={u.isBase} onChange={() => setUnits(units.map((x, j) => ({ ...x, isBase: j === i, factor: j === i ? '1' : x.factor })))} /></td>
-              <td><input className="input py-0.5" value={u.nameAr} onChange={(e) => setUnits(units.map((x, j) => (j === i ? { ...x, nameAr: e.target.value } : x)))} /></td>
-              <td><input className="input num w-20 py-0.5" disabled={u.isBase} value={u.factor} onChange={(e) => setUnits(units.map((x, j) => (j === i ? { ...x, factor: e.target.value } : x)))} /></td>
-              <td><input className="input num py-0.5" value={u.barcodes} onChange={(e) => setUnits(units.map((x, j) => (j === i ? { ...x, barcodes: e.target.value } : x)))} /></td>
-              {levels.map((l) => {
-                const p = prices[i]?.[l.id] ?? { currency: 'USD' as const, text: '' };
-                return (
-                  <td key={l.id}>
-                    <div className="flex gap-1">
-                      <input className="input num w-24 py-0.5" value={p.text} onChange={(e) => setPrice(i, l.id, { text: e.target.value })} />
-                      <select className="input w-16 py-0.5" value={p.currency} onChange={(e) => setPrice(i, l.id, { currency: e.target.value as 'USD' | 'SYP' })}><option value="USD">$</option><option value="SYP">ل.س</option></select>
-                    </div>
-                  </td>
-                );
-              })}
-              <td>{!u.isBase && <button className="text-slate-400 hover:text-red-600" onClick={() => setUnits(units.filter((_, j) => j !== i))}>✕</button>}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      <button className="btn mt-2" onClick={() => setUnits([...units, { nameAr: 'كرتونة', nameEn: 'Carton', factor: '12', isBase: false, barcodes: '' }])}>{t('catalog.addUnit')}</button>
-      <Field label={t('common.notes')} className="mt-3"><textarea className="input" rows={2} value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} /></Field>
+        <section>
+          <div className="mb-3 flex items-end justify-between gap-4">
+            <div>
+              <h3 className="text-[13px] font-bold text-ink-700">{t('catalog.units')}</h3>
+              <p className="mt-0.5 text-xs text-ink-500">{t('catalog.unitsHint')}</p>
+            </div>
+            <button className="btn btn-sm" onClick={() => setUnits([...units, { nameAr: 'كرتونة', nameEn: 'Carton', factor: '12', isBase: false, barcodes: '' }])}><Icon name="plus" />{t('catalog.addUnit')}</button>
+          </div>
+          <div className="card-flush">
+            <table className="tbl">
+              <thead><tr><th className="w-20 text-center">{t('catalog.base')}</th><th>{t('catalog.unitName')}</th><th className="w-32">{t('catalog.factor')}</th><th>{t('catalog.barcodes')}</th><th className="w-12" /></tr></thead>
+              <tbody>
+                {units.map((u, i) => (
+                  <tr key={i}>
+                    <td className="text-center"><input type="radio" className="size-4 accent-brand-600" aria-label={t('catalog.base')} checked={u.isBase} onChange={() => setUnits(units.map((x, j) => ({ ...x, isBase: j === i, factor: j === i ? '1' : x.factor })))} /></td>
+                    <td><input className="input input-sm" aria-label={t('catalog.unitName')} value={u.nameAr} onChange={(e) => setUnit(i, { nameAr: e.target.value })} /></td>
+                    <td><input className="input input-sm num text-center" aria-label={t('catalog.factor')} disabled={u.isBase} value={u.factor} onChange={(e) => setUnit(i, { factor: e.target.value })} /></td>
+                    <td>
+                      <div className="relative">
+                        <Icon name="scan" className="pointer-events-none absolute inset-y-0 start-2.5 my-auto size-4 text-ink-400" />
+                        <input className="input input-sm num ps-8" aria-label={t('catalog.barcode')} value={u.barcodes} onChange={(e) => setUnit(i, { barcodes: e.target.value })} />
+                      </div>
+                    </td>
+                    <td>{!u.isBase && <button className="btn btn-ghost btn-sm btn-icon hover:!text-red-600" aria-label={t('common.delete')} onClick={() => setUnits(units.filter((_, j) => j !== i))}><Icon name="trash" /></button>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section>
+          <h3 className="text-[13px] font-bold text-ink-700">{t('catalog.prices')}</h3>
+          <p className="mt-0.5 mb-3 text-xs text-ink-500">{t('catalog.pricesHint')}</p>
+          <div className="card-flush">
+            <table className="tbl">
+              <thead><tr><th className="w-40">{t('common.unit')}</th>{levels.map((l) => <th key={l.id}>{levelName(l)}</th>)}</tr></thead>
+              <tbody>
+                {units.map((u, i) => (
+                  <tr key={i}>
+                    <td className="font-semibold">{u.nameAr || '—'}{!u.isBase && <span className="num ms-1.5 text-xs font-normal text-ink-400">×{u.factor}</span>}</td>
+                    {levels.map((l) => {
+                      const p = prices[i]?.[l.id] ?? { currency: 'USD' as const, text: '' };
+                      return (
+                        <td key={l.id}>
+                          <div className="flex max-w-56">
+                            <input className="input input-sm num min-w-0 flex-1 rounded-e-none" aria-label={`${levelName(l)} — ${u.nameAr}`} placeholder="—" value={p.text} onChange={(e) => setPrice(i, l.id, { text: e.target.value })} />
+                            <select className="h-8 rounded-e-md border border-s-0 border-ink-200 bg-ink-50 px-2 text-[12px] font-semibold text-ink-600" aria-label={t('common.currency')} value={p.currency} onChange={(e) => setPrice(i, l.id, { currency: e.target.value as 'USD' | 'SYP' })}>
+                              <option value="USD">{currencyMark('USD')}</option>
+                              <option value="SYP">{currencyMark('SYP')}</option>
+                            </select>
+                          </div>
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <details className="group rounded-xl border border-ink-150">
+          <summary className="flex cursor-pointer list-none items-center gap-3 px-4 py-3">
+            <Icon name="chevronLeft" className="size-4 text-ink-400 transition group-open:-rotate-90" />
+            <span className="text-[13px] font-bold text-ink-700">{t('catalog.moreOptions')}</span>
+            <span className="text-xs text-ink-500">{t('catalog.moreHint')}</span>
+          </summary>
+          <div className="grid grid-cols-3 gap-3 border-t border-ink-100 px-4 py-4">
+            <Field label={t('catalog.tax')}><input className="input num" value={f.tax} onChange={(e) => setF({ ...f, tax: e.target.value })} /></Field>
+            <Field label={t('catalog.minQty')}><input className="input num" value={f.minQty} onChange={(e) => setF({ ...f, minQty: e.target.value })} /></Field>
+            <Field label={t('catalog.maxQty')}><input className="input num" value={f.maxQty} onChange={(e) => setF({ ...f, maxQty: e.target.value })} /></Field>
+            <Field label={t('common.notes')} className="col-span-3"><textarea className="input" rows={2} value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} /></Field>
+          </div>
+        </details>
+      </div>
     </Dialog>
   );
 }
@@ -239,27 +318,32 @@ function CategoriesDialog({ onClose }: { onClose: () => void }) {
   const [parent, setParent] = useState('');
   const load = () => void call<Category[]>('categories.list').then(setRows);
   useEffect(load, []);
+  const add = () => void act(async () => { await call('categories.save', { nameAr: name, parentId: parent || null }); setName(''); load(); });
   return (
-    <Dialog title={t('catalog.categories')} onClose={onClose} wide>
-      <div className="mb-3 flex gap-2">
-        <input className="input" placeholder={t('catalog.newCategory')} value={name} onChange={(e) => setName(e.target.value)} />
+    <Dialog title={t('catalog.categories')} icon="grid" onClose={onClose} size="md">
+      <div className="mb-4 flex gap-2">
+        <input className="input" placeholder={t('catalog.newCategory')} value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && name && add()} />
         <select className="input w-48" value={parent} onChange={(e) => setParent(e.target.value)}>
           <option value="">{t('catalog.parent')}</option>
           {rows.map((c) => <option key={c.id} value={c.id}>{c.nameAr}</option>)}
         </select>
-        <button className="btn btn-primary" onClick={() => void act(async () => { await call('categories.save', { nameAr: name, parentId: parent || null }); setName(''); load(); })}>{t('common.add')}</button>
+        <button className="btn btn-primary" disabled={!name} onClick={add}><Icon name="plus" />{t('common.add')}</button>
       </div>
-      <table className="tbl">
-        <tbody>
-          {rows.map((c) => (
-            <tr key={c.id}>
-              <td>{c.nameAr}</td>
-              <td className="text-slate-500">{rows.find((p) => p.id === c.parentId)?.nameAr}</td>
-              <td className="text-end"><button className="btn" onClick={() => void act(async () => { await call('categories.delete', { id: c.id }); load(); })}>{t('common.delete')}</button></td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      {rows.length === 0 ? <Empty icon="grid" text={t('common.none')} /> : (
+        <div className="card-flush">
+          <table className="tbl">
+            <tbody>
+              {rows.map((c) => (
+                <tr key={c.id} className="group">
+                  <td className="font-semibold">{c.nameAr}</td>
+                  <td className="text-ink-500">{rows.find((p) => p.id === c.parentId)?.nameAr}</td>
+                  <td className="w-12 text-end"><button className="btn btn-ghost btn-sm btn-icon opacity-0 group-hover:opacity-100 hover:!text-red-600" aria-label={t('common.delete')} onClick={() => void act(async () => { await call('categories.delete', { id: c.id }); load(); })}><Icon name="trash" /></button></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </Dialog>
   );
 }
@@ -272,16 +356,18 @@ function LabelsDialog({ itemIds, priceLevelId, onClose }: { itemIds: string[]; p
   return (
     <Dialog
       title={t('catalog.labels')}
+      subtitle={t('catalog.selected', { n: itemIds.length })}
+      icon="printer"
       onClose={onClose}
-      footer={<button className="btn btn-primary" onClick={() => void act(async () => { await call('print.labels', { items: itemIds.map((itemId) => ({ itemId, copies: Number(copies) || 1 })), layout, priceLevelId }); onClose(); }, t('common.done'))}>{t('common.print')}</button>}
+      footer={<><button className="btn" onClick={onClose}>{t('common.cancel')}</button><button className="btn btn-primary" onClick={() => void act(async () => { await call('print.labels', { items: itemIds.map((itemId) => ({ itemId, copies: Number(copies) || 1 })), layout, priceLevelId }); onClose(); }, t('common.done'))}><Icon name="printer" />{t('common.print')}</button></>}
     >
-      <Field label={t('catalog.copies')}><input className="input num" value={copies} onChange={(e) => setCopies(e.target.value)} /></Field>
-      <Field label={t('catalog.layout')} className="mt-2">
-        <select className="input" value={layout} onChange={(e) => setLayout(e.target.value as typeof layout)}>
-          <option value="a4-3x8">A4 (3 × 8)</option>
-          <option value="roll-50x30">50 × 30 mm</option>
-        </select>
-      </Field>
+      <div className="space-y-3">
+        <div>
+          <span className="label">{t('catalog.layout')}</span>
+          <Segmented className="w-full" value={layout} onChange={setLayout} options={[['a4-3x8', 'A4 (3 × 8)'], ['roll-50x30', '50 × 30 mm']]} />
+        </div>
+        <Field label={t('catalog.copies')}><input className="input num" value={copies} onChange={(e) => setCopies(e.target.value)} /></Field>
+      </div>
     </Dialog>
   );
 }

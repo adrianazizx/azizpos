@@ -59,3 +59,14 @@ Newest last. Each entry: date, decision, why, and what it affects.
 | T28 | Dashboard auth: Better Auth (email + password, sessions in Postgres, sign-up disabled, owner created by script); login and sync rate limits are fixed windows in Postgres | Maintained library, no third-party identity provider, works across Vercel instances. |
 | T29 | Customer statements and ageing are per currency; ageing matches the balance to the newest charges (first-in-first-out payments) | Standard ageing without per-invoice allocation documents. |
 | T30 | `@node-rs/argon2` (N-API, prebuilt) for password and PIN hashing, Argon2id 19 MiB / 2 iterations | Memory-hard (spec §9) with no rebuild for Electron. |
+
+## 2026-12-02 — Interface redesign
+
+| # | Decision | Why |
+|---|---|---|
+| T31 | **One design system for the renderer**: colour, radius and shadow tokens in `styles.css` (`brand-*`, `ink-*`), component classes in `@layer components`, shared pieces in `components/ui.tsx` (`Section`, `Segmented`, `SideNav`, `MoneyInput`, `PickerButton`, `Badge`, `Stat`, `Callout`, `Empty`) | Screens look and behave the same; utilities can override component classes (they could not before, so e.g. `py-4` on a `.btn` had no effect). |
+| T32 | **Icons are drawn in-house** (`components/icons.tsx`, stroke SVG on a 24×24 grid), no icon package | No new dependency, nothing fetched at run time; directional icons mirror in right-to-left. |
+| T33 | **Navigation grouped by task** (Selling, Goods, Money, Management) in a dark, collapsible sidebar; the top bar shows only the screen title, the rate, the shift and a sync icon (details in its tooltip) | The flat list of ten text links and the technical status line were the main reasons the app felt hard to use. |
+| T34 | Amounts in inputs read left to right with the currency mark at the physical right in both languages (`MoneyInput`) | Matches how amounts are printed ("12.50 $"); a logical `end` placement split the number from its mark in Arabic. |
+| T35 | `e2e/tour.spec.ts` seeds a small shop through the app's own API and screenshots every screen (Arabic and English) to `test-results/tour/` | A smoke test that every screen renders without errors, and a before/after record for design work. |
+

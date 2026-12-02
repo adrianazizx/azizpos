@@ -4,17 +4,19 @@
  *   F9 quantity · F10 currency · F12 pay · ↑/↓ select line · + / − quantity · Del remove line
  * Prices and totals always come from the main process (sales.price), never from here.
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Money } from '@azizpos/core';
 import type { Cart, CartLine } from '../../../shared/sales';
 import { call, ApiError } from '../api';
 import { useApp } from '../state';
-import { money, qty as fmtQty, unitPrice, parseQty, parseUnitPrice, parseAmount, rate as fmtRate, dateTime } from '../lib/format';
-import { Dialog, Empty, Field, useAction, useErrorText, useToast, useWithApproval } from '../components/ui';
-import { ItemSearch, PartyPicker, itemDetail, type ItemDetail, type PartyRow } from '../components/pickers';
+import { bps as fmtBps, money, qty as fmtQty, unitPrice, parseQty, parseUnitPrice, parseAmount, rate as fmtRate, dateTime } from '../lib/format';
+import { Badge, Callout, Dialog, Empty, Field, Kbd, Segmented, currencyMark, initials, useAction, useErrorText, useToast, useWithApproval } from '../components/ui';
+import { Icon, type IconName } from '../components/icons';
+import { ItemSearch, PartyPicker, itemDetail, useBalanceText, type ItemDetail, type PartyRow } from '../components/pickers';
 import { PaymentDialog } from './PaymentDialog';
 import { ReturnDialog } from './ReturnDialog';
+import { useNav } from '../nav';
 
 interface PricedLine {
   itemId: string;
@@ -43,10 +45,12 @@ const emptyCart = (currency: 'USD' | 'SYP', priceLevelId: string | null): Cart =
 
 export function Sale() {
   const { t } = useTranslation();
-  const { settings, shift, fmt, refresh } = useApp();
+  const { settings, shift, fmt, refresh, can } = useApp();
+  const nav = useNav();
   const act = useAction();
   const toast = useToast();
   const errText = useErrorText();
+  const balanceText = useBalanceText();
   const defaultCurrency = settings?.shop['currency.defaultInvoiceCurrency'] ?? 'USD';
   const [cart, setCart] = useState<Cart>(() => emptyCart(defaultCurrency, null));
   const [priced, setPriced] = useState<PricedCart | null>(null);
@@ -100,12 +104,19 @@ export function Sale() {
     setCart((c) => ({ ...c, lines: c.lines.filter((_, j) => j !== i) }));
     setSel((s) => Math.max(0, Math.min(s, cart.lines.length - 2)));
   };
+  const stepQty = (i: number, delta: number) => {
+    const l = cart.lines[i];
+    if (!l) return;
+    const next = l.qtyE3 + delta;
+    if (next > 0) updateLine(i, { qtyE3: next });
+  };
   const clear = () => {
     setCart(emptyCart(defaultCurrency, null));
     setParty(null);
     setSel(0);
     focusSearch();
   };
+  const canPay = cart.lines.length > 0 && !!priced && !pricingError;
 
   // Keyboard shortcuts.
   useEffect(() => {
@@ -132,112 +143,190 @@ export function Sale() {
       if (e.key === 'ArrowDown') setSel((s) => Math.min(s + 1, cart.lines.length - 1));
       else if (e.key === 'ArrowUp') setSel((s) => Math.max(s - 1, 0));
       else if (e.key === 'Delete' && cart.lines[sel]) removeLine(sel);
-      else if ((e.key === '+' || e.key === '-') && e.target !== searchRef.current && cart.lines[sel]) {
-        const l = cart.lines[sel] as CartLine;
-        const next = l.qtyE3 + (e.key === '+' ? 1000 : -1000);
-        if (next > 0) updateLine(sel, { qtyE3: next });
-      }
+      else if ((e.key === '+' || e.key === '-') && e.target !== searchRef.current && cart.lines[sel]) stepQty(sel, e.key === '+' ? 1000 : -1000);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   });
 
-  if (!shift) return <Empty text={t('sale.openShiftFirst')} />;
+  if (!shift) {
+    return (
+      <div className="grid h-full place-items-center">
+        <div className="card w-full max-w-md">
+          <Empty
+            icon="clock"
+            text={t('sale.noShiftTitle')}
+            hint={can('shift.manage') ? t('sale.noShiftHint') : t('sale.noShiftAsk')}
+            action={can('shift.manage') && <button className="btn btn-primary btn-lg" onClick={() => nav('shift')}><Icon name="clock" />{t('shift.open')}</button>}
+          />
+        </div>
+      </div>
+    );
+  }
 
   const L = priced?.lines ?? [];
   const name = (l: { nameAr: string; nameEn: string | null }) => (fmt.lang === 'en' && l.nameEn ? l.nameEn : l.nameAr);
+  const unitName = (u: { nameAr: string; nameEn: string | null }) => (fmt.lang === 'en' && u.nameEn ? u.nameEn : u.nameAr);
   const selLine = cart.lines[sel];
+  const discounts = priced ? priced.totals.lineDiscounts.minor + priced.totals.invoiceDiscount.minor : 0;
 
   return (
     <div className="flex h-full gap-4">
-      <div className="flex min-w-0 flex-1 flex-col gap-3">
-        <div className="flex gap-2">
-          <div className="flex-1">
-            <ItemSearch inputRef={searchRef} autoFocus placeholder={t('sale.scan')} onPick={(h) => void act(() => addItem(h))} priceLevelId={cart.priceLevelId ?? null} />
+      {/* Cart */}
+      <section className="flex min-w-0 flex-1 flex-col gap-3">
+        <div className="flex items-center gap-2">
+          <div className="min-w-0 flex-1">
+            <ItemSearch inputRef={searchRef} autoFocus size="lg" shortcut="F2" placeholder={t('sale.scan')} onPick={(h) => void act(() => addItem(h))} priceLevelId={cart.priceLevelId ?? null} />
           </div>
-          <button className="btn" onClick={() => setDialog('party')}>
-            {t('sale.customer')}: <b>{party ? party.nameAr : t('sale.walkIn')}</b> <span className="kbd">F3</span>
-          </button>
-          <select className="input w-36" value={cart.priceLevelId ?? ''} onChange={(e) => setCart({ ...cart, priceLevelId: e.target.value || null })}>
-            <option value="">{t('sale.priceLevel')}</option>
-            {levels.map((l) => <option key={l.id} value={l.id}>{fmt.lang === 'en' ? l.nameEn : l.nameAr}</option>)}
-          </select>
-          <div className="flex overflow-hidden rounded-lg border border-slate-300">
-            {(['USD', 'SYP'] as const).map((c) => (
-              <button key={c} onClick={() => setCart({ ...cart, currency: c })} className={`px-3 text-sm font-semibold ${cart.currency === c ? 'bg-emerald-600 text-white' : 'bg-white'}`}>{c === 'USD' ? '$' : 'ل.س'}</button>
-            ))}
-          </div>
+          <Segmented
+            size="lg"
+            label={t('sale.currency')}
+            value={cart.currency}
+            onChange={(c) => setCart({ ...cart, currency: c })}
+            options={[['USD', <><span className="num">$</span><span className="text-xs font-medium text-ink-400">{t('common.usd')}</span></>], ['SYP', <><span>{currencyMark('SYP')}</span>{fmt.lang !== 'en' && <span className="text-xs font-medium text-ink-400">{t('common.syp')}</span>}</>]]}
+          />
         </div>
 
-        <div className="card min-h-0 flex-1 overflow-auto p-0">
+        <div className="card-flush flex min-h-0 flex-1 flex-col">
           {cart.lines.length === 0 ? (
-            <Empty text={t('sale.empty')} />
+            <div className="grid flex-1 place-items-center">
+              <Empty
+                icon="scan"
+                text={t('sale.emptyTitle')}
+                hint={t('sale.emptyHint')}
+                action={
+                  <div className="flex flex-wrap justify-center gap-x-4 gap-y-2 text-xs text-ink-500">
+                    {[['F3', t('sale.customer')], ['F6', t('sale.parked')], ['F7', t('sale.returns')], ['F10', t('sale.currency')]].map(([k, l]) => <span key={k} className="flex items-center gap-1.5"><Kbd>{k}</Kbd>{l}</span>)}
+                  </div>
+                }
+              />
+            </div>
           ) : (
-            <table className="tbl">
-              <thead>
-                <tr><th>#</th><th>{t('sale.item')}</th><th>{t('common.unit')}</th><th className="text-end">{t('common.qty')}</th><th className="text-end">{t('sale.unitPrice')}</th><th className="text-end">{t('sale.discount')}</th><th className="text-end">{t('sale.lineTotal')}</th><th /></tr>
-              </thead>
-              <tbody>
-                {cart.lines.map((cl, i) => {
-                  const p = L[i];
-                  const us = units[cl.itemId] ?? [];
-                  return (
-                    <tr key={i} className={i === sel ? 'sel' : ''} onClick={() => setSel(i)}>
-                      <td className="text-slate-400">{i + 1}</td>
-                      <td>
-                        <div className="font-medium">{p ? name(p) : '…'}</div>
-                        <div className="text-xs text-slate-400">{p?.code} · {t('sale.stock')}: <span className="num">{p ? fmtQty(p.stockQtyE3, fmt) : ''}</span></div>
-                      </td>
-                      <td>
-                        <select className="input py-0.5" value={cl.unitId} onChange={(e) => updateLine(i, { unitId: e.target.value, priceOverrideE4: null })}>
-                          {us.map((u) => <option key={u.id} value={u.id}>{fmt.lang === 'en' && u.nameEn ? u.nameEn : u.nameAr}</option>)}
-                        </select>
-                      </td>
-                      <td className="num text-end">
-                        <input className="input w-20 py-0.5 text-end" value={fmtQty(cl.qtyE3)} onChange={(e) => { const q = parseQty(e.target.value); if (q) updateLine(i, { qtyE3: q }); }} />
-                      </td>
-                      <td className={`num text-end ${p?.overridden ? 'text-amber-700' : ''}`} onDoubleClick={() => { setSel(i); setDialog('price'); }}>{p ? unitPrice(cart.currency, p.unitPriceE4, fmt) : ''}</td>
-                      <td className="num cursor-pointer text-end text-slate-500" onDoubleClick={() => { setSel(i); setDialog('lineDiscount'); }}>{p && p.totals.lineDiscount.minor ? money(p.totals.lineDiscount, fmt) : '—'}</td>
-                      <td className="num text-end font-semibold">{p ? money(p.totals.net, fmt) : ''}</td>
-                      <td><button className="text-slate-400 hover:text-red-600" onClick={() => removeLine(i)}>✕</button></td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+            <div className="min-h-0 flex-1 overflow-auto">
+              <table className="tbl">
+                <thead>
+                  <tr>
+                    <th className="w-10 text-center">#</th>
+                    <th>{t('sale.item')}</th>
+                    <th className="w-36 text-center">{t('common.qty')}</th>
+                    <th className="w-28 text-end">{t('sale.unitPrice')}</th>
+                    <th className="w-32 text-end">{t('sale.lineTotal')}</th>
+                    <th className="w-24" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {cart.lines.map((cl, i) => {
+                    const p = L[i];
+                    const us = units[cl.itemId] ?? [];
+                    const active = i === sel;
+                    return (
+                      <tr key={i} className={`group ${active ? 'sel' : ''}`} onClick={() => setSel(i)}>
+                        <td className="relative text-center text-xs text-ink-400">
+                          {active && <span className="absolute inset-y-1.5 start-0 w-[3px] rounded-full bg-brand-500" />}
+                          <span className="num">{i + 1}</span>
+                        </td>
+                        <td>
+                          <div className="text-[14.5px] font-semibold text-ink-900">{p ? name(p) : '…'}</div>
+                          <div className="mt-0.5 flex items-center gap-2 text-xs text-ink-500">
+                            <span className="num">{p?.code}</span>
+                            {us.length > 1 ? (
+                              <select className="h-6 rounded border border-ink-200 bg-white px-1 text-xs text-ink-700" value={cl.unitId} onClick={(e) => e.stopPropagation()} onChange={(e) => updateLine(i, { unitId: e.target.value, priceOverrideE4: null })}>
+                                {us.map((u) => <option key={u.id} value={u.id}>{unitName(u)}</option>)}
+                              </select>
+                            ) : (
+                              us[0] && <span>· {unitName(us[0])}</span>
+                            )}
+                            {p && <span className={p.stockQtyE3 < 0 ? 'font-semibold text-red-600' : ''}>· {t('sale.stock')} <span className="num">{fmtQty(p.stockQtyE3, fmt)}</span></span>}
+                          </div>
+                        </td>
+                        <td>
+                          <div className="mx-auto flex w-32 items-center rounded-lg border border-ink-200 bg-white" onClick={(e) => e.stopPropagation()}>
+                            <button className="grid size-8 place-items-center text-ink-500 hover:text-ink-900 disabled:opacity-30" disabled={cl.qtyE3 <= 1000} onClick={() => stepQty(i, -1000)} aria-label="−"><Icon name="minus" /></button>
+                            <input className="num h-8 w-0 flex-1 border-x border-ink-100 bg-transparent text-center text-[14px] font-semibold outline-none focus:bg-brand-50" value={fmtQty(cl.qtyE3)} onFocus={(e) => { setSel(i); e.target.select(); }} onChange={(e) => { const q = parseQty(e.target.value); if (q) updateLine(i, { qtyE3: q }); }} />
+                            <button className="grid size-8 place-items-center text-ink-500 hover:text-ink-900" onClick={() => stepQty(i, 1000)} aria-label="+"><Icon name="plus" /></button>
+                          </div>
+                        </td>
+                        <td className={`num text-end ${p?.overridden ? 'font-semibold text-amber-700' : 'text-ink-700'}`} onDoubleClick={() => { setSel(i); setDialog('price'); }}>{p ? unitPrice(cart.currency, p.unitPriceE4, fmt) : ''}</td>
+                        <td className="text-end">
+                          <div className="num text-[14.5px] font-bold text-ink-900">{p ? money(p.totals.net, fmt) : ''}</div>
+                          {p && p.totals.lineDiscount.minor > 0 && <div className="num text-xs font-medium text-emerald-700">−{money(p.totals.lineDiscount, fmt)}</div>}
+                        </td>
+                        <td>
+                          <div className={`flex justify-end gap-0.5 transition ${active ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`}>
+                            <button className="btn btn-ghost btn-sm btn-icon" title={t('sale.lineDiscount')} onClick={(e) => { e.stopPropagation(); setSel(i); setDialog('lineDiscount'); }}><Icon name="percent" /></button>
+                            <button className="btn btn-ghost btn-sm btn-icon" title={t('sale.priceOverride')} onClick={(e) => { e.stopPropagation(); setSel(i); setDialog('price'); }}><Icon name="tag" /></button>
+                            <button className="btn btn-ghost btn-sm btn-icon hover:!bg-red-50 hover:!text-red-600" title={t('sale.removeLine')} onClick={(e) => { e.stopPropagation(); removeLine(i); }}><Icon name="trash" /></button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           )}
-        </div>
-        {pricingError && <div className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{pricingError}</div>}
-        <div className="flex flex-wrap gap-2 text-xs text-slate-500">
-          {[['F2', t('common.search')], ['F3', t('sale.customer')], ['F5', t('sale.park')], ['F6', t('sale.parked')], ['F7', t('sale.returns')], ['F8', t('sale.invoiceDiscount')], ['F9', t('sale.qty')], ['F10', t('sale.currency')], ['F12', t('sale.pay')], ['Del', t('sale.removeLine')]].map(([k, l]) => (
-            <span key={k}><span className="kbd">{k}</span> {l}</span>
-          ))}
-        </div>
-      </div>
-
-      <aside className="flex w-80 shrink-0 flex-col gap-3">
-        <div className="card space-y-1.5 text-sm">
-          <Row label={t('sale.subtotal')} value={priced ? money(priced.totals.gross, fmt) : '—'} />
-          {priced && priced.totals.lineDiscounts.minor + priced.totals.invoiceDiscount.minor > 0 && (
-            <Row label={t('sale.discounts')} value={`-${money({ currency: priced.currency, minor: priced.totals.lineDiscounts.minor + priced.totals.invoiceDiscount.minor }, fmt)}`} />
-          )}
-          {priced && priced.totals.tax.minor > 0 && <Row label={t('sale.tax')} value={money(priced.totals.tax, fmt)} />}
-          <div className="border-t border-slate-200 pt-2">
-            <div className="text-xs text-slate-500">{t('sale.total')}</div>
-            <div className="num text-3xl font-bold text-emerald-700">{priced ? money(priced.totals.total, fmt) : '—'}</div>
-            <div className="num mt-1 text-lg text-slate-600">{priced ? money(priced.otherTotal, fmt) : ''}</div>
-            {priced && <div className="text-xs text-slate-400">{t('header.rate')} {fmtRate(priced.rateE4, fmt)}</div>}
+          <div className="flex items-center gap-3 border-t border-ink-100 bg-ink-25 px-4 py-2 text-xs text-ink-500">
+            <span>{t('sale.linesCount', { n: cart.lines.length })}</span>
+            {levels.length > 1 && (
+              <label className="flex items-center gap-1.5">
+                <Icon name="tag" className="size-3.5" />
+                <select className="h-7 rounded-md border border-ink-200 bg-white px-1.5 text-xs text-ink-700" value={cart.priceLevelId ?? ''} onChange={(e) => setCart({ ...cart, priceLevelId: e.target.value || null })}>
+                  <option value="">{t('sale.defaultLevel')}</option>
+                  {levels.map((l) => <option key={l.id} value={l.id}>{fmt.lang === 'en' ? l.nameEn : l.nameAr}</option>)}
+                </select>
+              </label>
+            )}
+            <span className="ms-auto hidden items-center gap-3 xl:flex">
+              {[['↑↓', t('sale.select')], ['+ −', t('common.qty')], ['F9', t('sale.qty')], ['Del', t('sale.removeLine')]].map(([k, l]) => <span key={k} className="flex items-center gap-1"><Kbd>{k}</Kbd>{l}</span>)}
+            </span>
           </div>
         </div>
-        <button className="btn btn-primary py-4 text-lg" disabled={!priced || !!pricingError} onClick={() => setDialog('pay')}>{t('sale.pay')}</button>
-        <div className="grid grid-cols-2 gap-2">
-          <button className="btn" disabled={!cart.lines.length} onClick={() => setDialog('park')}>{t('sale.park')}</button>
-          <button className="btn" onClick={() => setDialog('parked')}>{t('sale.parked')}</button>
-          <button className="btn" onClick={() => setDialog('return')}>{t('sale.returns')}</button>
-          <button className="btn" disabled={!cart.lines.length} onClick={() => setDialog('discount')}>{t('sale.invoiceDiscount')}</button>
-          <button className="btn" onClick={() => setDialog('recent')}>{t('sale.recent')}</button>
-          <button className="btn" onClick={clear}>{t('sale.clear')}</button>
+        {pricingError && <Callout tone="red">{pricingError}</Callout>}
+      </section>
+
+      {/* Summary */}
+      <aside className="flex w-[360px] shrink-0 flex-col gap-3">
+        <button className="card flex items-center gap-3 p-3.5 text-start transition hover:border-ink-300" onClick={() => setDialog('party')}>
+          <span className={`grid size-10 shrink-0 place-items-center rounded-full text-[14px] font-bold ${party ? 'bg-brand-100 text-brand-800' : 'bg-ink-100 text-ink-500'}`}>{party ? initials(party.nameAr) : <Icon name="user" className="size-5" />}</span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-xs text-ink-500">{t('sale.customer')}</span>
+            <span className="block truncate text-[14.5px] font-bold text-ink-900">{party ? party.nameAr : t('sale.walkIn')}</span>
+            {party && balanceText(party) && <span className="num block text-xs text-ink-500">{t('parties.balances')}: {balanceText(party)}</span>}
+          </span>
+          <Kbd>F3</Kbd>
+        </button>
+
+        <div className="card-flush">
+          <div className="space-y-2 px-5 pt-4 pb-3 text-[13.5px]">
+            <Row label={t('sale.subtotal')} value={priced ? money(priced.totals.gross, fmt) : '—'} />
+            {discounts > 0 && priced && <Row label={t('sale.discounts')} value={`−${money({ currency: priced.currency, minor: discounts }, fmt)}`} tone="text-emerald-700" />}
+            {priced && priced.totals.tax.minor > 0 && <Row label={t('sale.tax')} value={money(priced.totals.tax, fmt)} />}
+          </div>
+          <div className="bg-ink-950 px-5 py-4 text-white">
+            <div className="flex items-baseline justify-between text-xs text-ink-400">
+              <span>{t('sale.total')}</span>
+              {priced && <span>{t('header.rate')} <span className="num">{fmtRate(priced.rateE4, fmt)}</span></span>}
+            </div>
+            <div data-testid="sale-total" className="num mt-1 text-start text-[38px] font-bold leading-tight tracking-tight">{priced ? money(priced.totals.total, fmt) : money({ currency: cart.currency, minor: 0 }, fmt)}</div>
+            <div className="num text-start text-[17px] text-ink-300">{priced ? money(priced.otherTotal, fmt) : ' '}</div>
+          </div>
         </div>
+
+        <button className="btn btn-primary h-16 rounded-xl text-[18px]" disabled={!canPay} onClick={() => setDialog('pay')}>
+          <Icon name="banknote" className="!size-6" />
+          {t('sale.pay')}
+          <kbd className="ms-1 rounded border border-white/30 bg-white/15 px-1.5 py-0.5 text-[11px] font-semibold">F12</kbd>
+        </button>
+
+        <div className="grid grid-cols-3 gap-2">
+          <Action icon="percent" label={t('sale.invoiceDiscount')} k="F8" disabled={!cart.lines.length} onClick={() => setDialog('discount')} />
+          <Action icon="pause" label={t('sale.park')} k="F5" disabled={!cart.lines.length} onClick={() => setDialog('park')} />
+          <Action icon="inbox" label={t('sale.parked')} k="F6" onClick={() => setDialog('parked')} />
+          <Action icon="undo" label={t('sale.returns')} k="F7" onClick={() => setDialog('return')} />
+          <Action icon="receipt" label={t('sale.recent')} onClick={() => setDialog('recent')} />
+          <Action icon="eraser" label={t('sale.clear')} disabled={!cart.lines.length && !party} onClick={clear} danger />
+        </div>
+        {cart.discount && <div className="flex justify-center"><Badge tone="green" icon="percent">{t('sale.invoiceDiscount')}: <span className="num">{cart.discount.kind === 'percent' ? fmtBps(cart.discount.bps) : money({ currency: cart.currency, minor: cart.discount.minor }, fmt)}</span></Badge></div>}
       </aside>
 
       {dialog === 'pay' && priced && (
@@ -270,16 +359,17 @@ export function Sale() {
         />
       )}
       {dialog === 'park' && (
-        <PromptDialog title={t('sale.park')} label={t('parkedDlg.label')} onClose={() => setDialog(null)} onOk={(label) => void act(async () => { await call('sales.park', { cart, label: label || null }); clear(); setDialog(null); }, t('common.saved'))} />
+        <PromptDialog title={t('sale.park')} icon="pause" label={t('parkedDlg.label')} numeric={false} onClose={() => setDialog(null)} onOk={(label) => void act(async () => { await call('sales.park', { cart, label: label || null }); clear(); setDialog(null); }, t('common.saved'))} />
       )}
       {dialog === 'qty' && selLine && (
         <PromptDialog title={t('sale.qty')} label={t('common.qty')} initial={fmtQty(selLine.qtyE3)} onClose={() => setDialog(null)} onOk={(v) => { const q = parseQty(v); if (q) updateLine(sel, { qtyE3: q }); setDialog(null); focusSearch(); }} />
       )}
       {dialog === 'price' && selLine && (
-        <PromptDialog title={t('sale.priceOverride')} label={t('sale.unitPrice')} onClose={() => setDialog(null)} onOk={(v) => { const e4 = parseUnitPrice(v, cart.currency, fmt); updateLine(sel, { priceOverrideE4: v.trim() === '' ? null : e4 }); setDialog(null); }} />
+        <PromptDialog title={t('sale.priceOverride')} icon="tag" label={t('sale.unitPrice')} hint={t('sale.priceOverrideHint')} onClose={() => setDialog(null)} onOk={(v) => { const e4 = parseUnitPrice(v, cart.currency, fmt); updateLine(sel, { priceOverrideE4: v.trim() === '' ? null : e4 }); setDialog(null); }} />
       )}
       {(dialog === 'discount' || dialog === 'lineDiscount') && (
         <DiscountDialog
+          title={dialog === 'discount' ? t('sale.invoiceDiscount') : t('sale.lineDiscount')}
           currency={cart.currency}
           onClose={() => setDialog(null)}
           onOk={(d) => {
@@ -296,28 +386,38 @@ export function Sale() {
   );
 }
 
-function Row({ label, value }: { label: string; value: string }) {
+function Action({ icon, label, k, onClick, disabled, danger }: { icon: IconName; label: string; k?: string; onClick: () => void; disabled?: boolean; danger?: boolean }) {
   return (
-    <div className="flex justify-between">
-      <span className="text-slate-500">{label}</span>
-      <span className="num font-medium">{value}</span>
+    <button className={`btn h-[68px] flex-col gap-1 rounded-xl px-1 text-[12px] ${danger ? 'hover:!border-red-200 hover:!bg-red-50 hover:!text-red-700' : ''}`} disabled={disabled} onClick={onClick}>
+      <Icon name={icon} className="!size-[18px] text-ink-500" />
+      <span className="max-w-full truncate">{label}</span>
+      {k && <span className="text-[10px] font-semibold text-ink-400">{k}</span>}
+    </button>
+  );
+}
+
+function Row({ label, value, tone }: { label: string; value: string; tone?: string }) {
+  return (
+    <div className="flex items-center justify-between">
+      <span className="text-ink-500">{label}</span>
+      <span className={`num font-semibold ${tone ?? 'text-ink-800'}`}>{value}</span>
     </div>
   );
 }
 
-export function PromptDialog({ title, label, initial, onOk, onClose }: { title: string; label: string; initial?: string; onOk: (v: string) => void; onClose: () => void }) {
+export function PromptDialog({ title, label, initial, onOk, onClose, icon, hint, numeric = true }: { title: string; label: string; initial?: string; onOk: (v: string) => void; onClose: () => void; icon?: IconName; hint?: ReactNode; numeric?: boolean }) {
   const { t } = useTranslation();
   const [v, setV] = useState(initial ?? '');
   return (
-    <Dialog title={title} onClose={onClose} footer={<><button className="btn" onClick={onClose}>{t('common.cancel')}</button><button className="btn btn-primary" onClick={() => onOk(v)}>{t('common.ok')}</button></>}>
-      <Field label={label}>
-        <input className="input num" autoFocus value={v} onFocus={(e) => e.target.select()} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && onOk(v)} />
+    <Dialog title={title} icon={icon} onClose={onClose} footer={<><button className="btn" onClick={onClose}>{t('common.cancel')}</button><button className="btn btn-primary" onClick={() => onOk(v)}>{t('common.ok')}</button></>}>
+      <Field label={label} hint={hint}>
+        <input className={`input input-lg ${numeric ? 'num text-center text-xl font-semibold' : ''}`} autoFocus value={v} onFocus={(e) => e.target.select()} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && onOk(v)} />
       </Field>
     </Dialog>
   );
 }
 
-function DiscountDialog({ currency, onOk, onClose }: { currency: 'USD' | 'SYP'; onOk: (d: Cart['discount']) => void; onClose: () => void }) {
+function DiscountDialog({ title, currency, onOk, onClose }: { title: string; currency: 'USD' | 'SYP'; onOk: (d: Cart['discount']) => void; onClose: () => void }) {
   const { t } = useTranslation();
   const { fmt } = useApp();
   const [kind, setKind] = useState<'percent' | 'amount'>('percent');
@@ -333,12 +433,12 @@ function DiscountDialog({ currency, onOk, onClose }: { currency: 'USD' | 'SYP'; 
     }
   };
   return (
-    <Dialog title={t('sale.discount')} onClose={onClose} footer={<><button className="btn" onClick={onClose}>{t('common.cancel')}</button><button className="btn btn-primary" onClick={ok}>{t('common.ok')}</button></>}>
-      <div className="mb-2 flex gap-2">
-        <button className={`btn flex-1 ${kind === 'percent' ? 'btn-primary' : ''}`} onClick={() => setKind('percent')}>{t('sale.percent')}</button>
-        <button className={`btn flex-1 ${kind === 'amount' ? 'btn-primary' : ''}`} onClick={() => setKind('amount')}>{t('sale.fixed')}</button>
+    <Dialog title={title} icon="percent" subtitle={t('sale.discountHint')} onClose={onClose} footer={<><button className="btn" onClick={onClose}>{t('common.cancel')}</button><button className="btn btn-primary" onClick={ok}>{t('common.apply')}</button></>}>
+      <Segmented className="mb-3 w-full" value={kind} onChange={setKind} options={[['percent', t('sale.percent')], ['amount', t('sale.fixed')]]} />
+      <div className="relative">
+        <input className="input input-lg num px-12 text-center text-xl font-semibold" autoFocus value={v} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && ok()} />
+        <span className="pointer-events-none absolute inset-y-0 right-4 flex items-center text-sm font-semibold text-ink-400">{kind === 'percent' ? '%' : currencyMark(currency)}</span>
       </div>
-      <input className="input num" autoFocus value={v} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && ok()} />
     </Dialog>
   );
 }
@@ -352,23 +452,21 @@ function ParkedDialog({ onResume, onClose }: { onResume: (id: string) => Promise
   const load = useCallback(() => void call<typeof rows>('sales.parked').then(setRows), []);
   useEffect(load, [load]);
   return (
-    <Dialog title={t('parkedDlg.title')} onClose={onClose} wide>
-      {rows.length === 0 && <Empty text={t('common.none')} />}
-      <table className="tbl">
-        <tbody>
-          {rows.map((r) => (
-            <tr key={r.id}>
-              <td>{r.label ?? '—'}</td>
-              <td className="text-slate-500">{dateTime(r.updatedAt, fmt.lang)}</td>
-              <td>{t('parkedDlg.lines', { n: r.lineCount })}</td>
-              <td className="text-end">
-                <button className="btn btn-primary me-2" onClick={() => void act(() => onResume(r.id))}>{t('parkedDlg.resume')}</button>
-                <button className="btn" onClick={() => void act(async () => { await withApproval((tok) => call('sales.voidDraft', { id: r.id, approvalToken: tok.approvalToken ?? null })); load(); })}>{t('parkedDlg.void')}</button>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+    <Dialog title={t('parkedDlg.title')} icon="inbox" onClose={onClose} size="md">
+      {rows.length === 0 && <Empty icon="inbox" text={t('parkedDlg.empty')} />}
+      <div className="space-y-2">
+        {rows.map((r) => (
+          <div key={r.id} className="flex items-center gap-3 rounded-xl border border-ink-150 px-4 py-3">
+            <span className="grid size-10 place-items-center rounded-xl bg-amber-50 text-amber-700"><Icon name="pause" /></span>
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-[14px] font-semibold">{r.label ?? t('parkedDlg.unnamed')}</div>
+              <div className="flex gap-1.5 text-xs text-ink-500"><span>{t('parkedDlg.lines', { n: r.lineCount })}</span>·<span className="num">{r.currency}</span>·<span>{dateTime(r.updatedAt, fmt.lang)}</span></div>
+            </div>
+            <button className="btn btn-ghost btn-sm" onClick={() => void act(async () => { await withApproval((tok) => call('sales.voidDraft', { id: r.id, approvalToken: tok.approvalToken ?? null })); load(); })}>{t('parkedDlg.void')}</button>
+            <button className="btn btn-primary btn-sm" onClick={() => void act(() => onResume(r.id))}>{t('parkedDlg.resume')}</button>
+          </div>
+        ))}
+      </div>
     </Dialog>
   );
 }
@@ -380,20 +478,25 @@ function RecentDialog({ onClose }: { onClose: () => void }) {
   const [rows, setRows] = useState<{ id: string; number: string; type: string; docDate: number; currency: 'USD' | 'SYP'; total: number }[]>([]);
   useEffect(() => void call<typeof rows>('sales.recent').then(setRows), []);
   return (
-    <Dialog title={t('sale.recent')} onClose={onClose} wide>
-      <table className="tbl">
-        <tbody>
-          {rows.map((r) => (
-            <tr key={r.id}>
-              <td className="num">{r.number}</td>
-              <td>{t(`documents.types.${r.type}`)}</td>
-              <td className="text-slate-500">{dateTime(r.docDate, fmt.lang)}</td>
-              <td className="num text-end">{money({ currency: r.currency, minor: r.total }, fmt)}</td>
-              <td className="text-end"><button className="btn" onClick={() => void act(() => call('print.document', { id: r.id, format: 'receipt', copy: true }), t('common.done'))}>{t('sale.reprint')}</button></td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+    <Dialog title={t('sale.recent')} icon="receipt" onClose={onClose} wide>
+      {rows.length === 0 ? <Empty icon="receipt" text={t('common.none')} /> : (
+        <div className="card-flush">
+          <table className="tbl">
+            <thead><tr><th>{t('reports.col.number')}</th><th>{t('common.type')}</th><th>{t('common.date')}</th><th className="text-end">{t('common.total')}</th><th /></tr></thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.id}>
+                  <td className="num font-semibold">{r.number}</td>
+                  <td><Badge tone={r.type === 'sales_return' ? 'amber' : 'neutral'}>{t(`documents.types.${r.type}`)}</Badge></td>
+                  <td className="text-ink-500">{dateTime(r.docDate, fmt.lang)}</td>
+                  <td className="num text-end font-semibold">{money({ currency: r.currency, minor: r.total }, fmt)}</td>
+                  <td className="text-end"><button className="btn btn-sm" onClick={() => void act(() => call('print.document', { id: r.id, format: 'receipt', copy: true }), t('common.done'))}><Icon name="printer" />{t('sale.reprint')}</button></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </Dialog>
   );
 }

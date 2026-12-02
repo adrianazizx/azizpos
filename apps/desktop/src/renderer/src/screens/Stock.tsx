@@ -3,7 +3,8 @@ import { useTranslation } from 'react-i18next';
 import { call } from '../api';
 import { useApp } from '../state';
 import { money, parseAmount, parseQty, qty as fmtQty } from '../lib/format';
-import { Field, Tabs, useAction, useWithApproval } from '../components/ui';
+import { Callout, Empty, Field, Section, Segmented, Toolbar, useAction, useWithApproval } from '../components/ui';
+import { Icon } from '../components/icons';
 import { ItemLines, type ItemLine } from '../components/lines';
 
 type Tab = 'adjustment' | 'opening' | 'transfer' | 'stocktake';
@@ -18,21 +19,35 @@ export function StockScreen() {
   const [tab, setTab] = useState<Tab>('adjustment');
   const [whs, setWhs] = useState<Warehouse[]>([]);
   useEffect(() => void call<Warehouse[]>('warehouses.list').then(setWhs), []);
+  const hint = { adjustment: t('stock.adjustmentHint'), opening: t('stock.openingHint'), transfer: t('stock.transferHint'), stocktake: t('stock.stocktakeHint') }[tab];
   return (
-    <div className="max-w-5xl">
-      <Tabs value={tab} onChange={setTab} tabs={[['adjustment', t('stock.adjustment')], ['opening', t('stock.opening')], ['transfer', t('stock.transfer')], ['stocktake', t('stock.stocktake')]]} />
-      {(tab === 'adjustment' || tab === 'opening') && <Adjustment kind={tab} warehouses={whs} />}
+    <div className="mx-auto max-w-7xl">
+      <Toolbar>
+        <Segmented
+          value={tab}
+          onChange={setTab}
+          options={[
+            ['adjustment', <><Icon name="edit" />{t('stock.adjustment')}</>],
+            ['opening', <><Icon name="package" />{t('stock.opening')}</>],
+            ['transfer', <><Icon name="exchange" />{t('stock.transfer')}</>],
+            ['stocktake', <><Icon name="hash" />{t('stock.stocktake')}</>],
+          ]}
+        />
+      </Toolbar>
+      <div className="mb-4"><Callout tone="blue" icon="info">{hint}</Callout></div>
+      {(tab === 'adjustment' || tab === 'opening') && <Adjustment key={tab} kind={tab} warehouses={whs} />}
       {tab === 'transfer' && <Transfer warehouses={whs} />}
       {tab === 'stocktake' && <Stocktake warehouses={whs} />}
     </div>
   );
 }
 
-function WarehouseSelect({ warehouses, value, onChange, label }: { warehouses: Warehouse[]; value: string; onChange: (v: string) => void; label: string }) {
+function WarehouseSelect({ warehouses, value, onChange, label, allowDefault = true }: { warehouses: Warehouse[]; value: string; onChange: (v: string) => void; label: string; allowDefault?: boolean }) {
+  const { t } = useTranslation();
   return (
     <Field label={label}>
       <select className="input" value={value} onChange={(e) => onChange(e.target.value)}>
-        <option value="" />
+        <option value="">{allowDefault ? t('stock.defaultWh') : '—'}</option>
         {warehouses.map((w) => <option key={w.id} value={w.id}>{w.code} — {w.nameAr}</option>)}
       </select>
     </Field>
@@ -65,14 +80,17 @@ function Adjustment({ kind, warehouses }: { kind: 'adjustment' | 'opening'; ware
     setLines([]);
   }, t('common.saved'));
   return (
-    <div className="space-y-3">
-      <div className="card grid grid-cols-3 gap-3">
-        <WarehouseSelect warehouses={warehouses} value={wh} onChange={setWh} label={t('common.warehouse')} />
-        <Field label={t('common.notes')} className="col-span-2"><input className="input" value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
-      </div>
-      <div className="card"><ItemLines lines={lines} onChange={setLines} valueLabel={t('stock.cost')} /></div>
-      <p className="text-xs text-slate-500">{t('stock.delta')}: −5 / 5</p>
-      <button className="btn btn-primary" disabled={!lines.length} onClick={() => void post()}>{t('stock.post')}</button>
+    <div className="grid grid-cols-3 items-start gap-5">
+      <Section flush title={t('purchases.items')} icon="box" className="col-span-2">
+        <ItemLines lines={lines} onChange={setLines} valueLabel={t('stock.cost')} />
+      </Section>
+      <Section title={kind === 'opening' ? t('stock.opening') : t('stock.adjustment')} icon="file">
+        <div className="space-y-3">
+          <WarehouseSelect warehouses={warehouses} value={wh} onChange={setWh} label={t('common.warehouse')} />
+          <Field label={t('common.notes')}><textarea className="input" rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
+          <button className="btn btn-primary btn-lg w-full" disabled={!lines.length} onClick={() => void post()}><Icon name="check" />{t('stock.post')}</button>
+        </div>
+      </Section>
     </div>
   );
 }
@@ -88,13 +106,18 @@ function Transfer({ warehouses }: { warehouses: Warehouse[] }) {
     setLines([]);
   }, t('common.saved'));
   return (
-    <div className="space-y-3">
-      <div className="card grid grid-cols-2 gap-3">
-        <WarehouseSelect warehouses={warehouses} value={from} onChange={setFrom} label={t('stock.fromWh')} />
-        <WarehouseSelect warehouses={warehouses} value={to} onChange={setTo} label={t('stock.toWh')} />
-      </div>
-      <div className="card"><ItemLines lines={lines} onChange={setLines} valueLabel="" showValue={false} /></div>
-      <button className="btn btn-primary" disabled={!lines.length || !from || !to} onClick={() => void post()}>{t('stock.post')}</button>
+    <div className="grid grid-cols-3 items-start gap-5">
+      <Section flush title={t('purchases.items')} icon="box" className="col-span-2">
+        <ItemLines lines={lines} onChange={setLines} valueLabel="" showValue={false} />
+      </Section>
+      <Section title={t('stock.transfer')} icon="exchange">
+        <div className="space-y-3">
+          <WarehouseSelect warehouses={warehouses} value={from} onChange={setFrom} label={t('stock.fromWh')} allowDefault={false} />
+          <div className="grid place-items-center text-ink-300"><Icon name="chevronDown" className="size-5" /></div>
+          <WarehouseSelect warehouses={warehouses} value={to} onChange={setTo} label={t('stock.toWh')} allowDefault={false} />
+          <button className="btn btn-primary btn-lg w-full" disabled={!lines.length || !from || !to} onClick={() => void post()}><Icon name="check" />{t('stock.post')}</button>
+        </div>
+      </Section>
     </div>
   );
 }
@@ -109,31 +132,37 @@ function Stocktake({ warehouses }: { warehouses: Warehouse[] }) {
   const [counts, setCounts] = useState<Record<string, string>>({});
   const [preview, setPreview] = useState<{ lines: { itemId: string; systemQtyE3: number; countedQtyE3: number; deltaQtyE3: number; valueUsd: number }[] } | null>(null);
   const countsInput = () => ({ warehouseId: wh || null, counts: Object.entries(counts).map(([itemId, v]) => ({ itemId, countedQtyE3: parseQty(v) ?? 0 })).filter((c) => counts[c.itemId]?.trim() !== '') });
+  const counted = Object.values(counts).filter((v) => v.trim() !== '').length;
   return (
-    <div className="space-y-3">
-      <div className="card flex items-end gap-3">
-        <WarehouseSelect warehouses={warehouses} value={wh} onChange={setWh} label={t('common.warehouse')} />
-        <button className="btn" onClick={() => void act(async () => setSheet((await call<{ lines: typeof sheet }>('stocktake.sheet', { warehouseId: wh || null })).lines))}>{t('stock.loadSheet')}</button>
-        <button className="btn" disabled={!Object.keys(counts).length} onClick={() => void act(async () => setPreview(await call<NonNullable<typeof preview>>('stocktake.preview', countsInput())))}>{t('stock.preview')}</button>
-        <button className="btn btn-primary" disabled={!preview} onClick={() => void act(async () => { await withApproval((tok) => call('stocktake.post', { input: countsInput(), approvalToken: tok.approvalToken ?? null })); setCounts({}); setPreview(null); setSheet([]); }, t('common.saved'))}>{t('stock.post')}</button>
+    <div className="space-y-4">
+      <div className="card flex flex-wrap items-end gap-3 p-4">
+        <div className="w-72"><WarehouseSelect warehouses={warehouses} value={wh} onChange={setWh} label={t('common.warehouse')} /></div>
+        <button className="btn" onClick={() => void act(async () => setSheet((await call<{ lines: typeof sheet }>('stocktake.sheet', { warehouseId: wh || null })).lines))}><Icon name="download" />{t('stock.loadSheet')}</button>
+        <div className="ms-auto flex items-center gap-2">
+          {sheet.length > 0 && <span className="text-[13px] text-ink-500"><span className="num">{counted}</span> / <span className="num">{sheet.length}</span></span>}
+          <button className="btn" disabled={!counted} onClick={() => void act(async () => setPreview(await call<NonNullable<typeof preview>>('stocktake.preview', countsInput())))}><Icon name="search" />{t('stock.preview')}</button>
+          <button className="btn btn-primary" disabled={!preview} onClick={() => void act(async () => { await withApproval((tok) => call('stocktake.post', { input: countsInput(), approvalToken: tok.approvalToken ?? null })); setCounts({}); setPreview(null); setSheet([]); }, t('common.saved'))}><Icon name="check" />{t('stock.post')}</button>
+        </div>
       </div>
-      <div className="card max-h-[65vh] overflow-auto p-0">
-        <table className="tbl">
-          <thead><tr><th>{t('common.code')}</th><th>{t('common.name')}</th><th className="text-end">{t('stock.system')}</th><th className="w-32">{t('stock.counted')}</th><th className="text-end">{t('stock.variance')}</th><th className="text-end">{t('stock.value')}</th></tr></thead>
-          <tbody>
-            {sheet.map((r) => {
-              const p = preview?.lines.find((l) => l.itemId === r.id);
-              return (
-                <tr key={r.id}>
-                  <td className="num">{r.code}</td><td>{r.nameAr}</td><td className="num text-end">{fmtQty(r.systemQtyE3, fmt)}</td>
-                  <td><input className="input num py-0.5" value={counts[r.id] ?? ''} onChange={(e) => setCounts({ ...counts, [r.id]: e.target.value })} /></td>
-                  <td className={`num text-end ${p && p.deltaQtyE3 < 0 ? 'text-red-600' : ''}`}>{p ? fmtQty(p.deltaQtyE3, fmt) : ''}</td>
-                  <td className="num text-end">{p ? money({ currency: 'USD', minor: p.valueUsd }, fmt) : ''}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+      <div className="card-flush max-h-[65vh] overflow-auto">
+        {sheet.length === 0 ? <Empty icon="hash" text={t('stock.loadSheet')} hint={t('stock.stocktakeHint')} /> : (
+          <table className="tbl">
+            <thead><tr><th className="w-28">{t('common.code')}</th><th>{t('common.name')}</th><th className="w-28 text-end">{t('stock.system')}</th><th className="w-36">{t('stock.counted')}</th><th className="w-28 text-end">{t('stock.variance')}</th><th className="w-32 text-end">{t('stock.value')}</th></tr></thead>
+            <tbody>
+              {sheet.map((r) => {
+                const p = preview?.lines.find((l) => l.itemId === r.id);
+                return (
+                  <tr key={r.id}>
+                    <td className="num text-ink-500">{r.code}</td><td className="font-semibold">{r.nameAr}</td><td className="num text-end text-ink-600">{fmtQty(r.systemQtyE3, fmt)}</td>
+                    <td><input className="input input-sm num text-center" value={counts[r.id] ?? ''} onChange={(e) => setCounts({ ...counts, [r.id]: e.target.value })} /></td>
+                    <td className={`num text-end font-semibold ${p && p.deltaQtyE3 < 0 ? 'text-red-600' : p && p.deltaQtyE3 > 0 ? 'text-emerald-700' : 'text-ink-400'}`}>{p ? fmtQty(p.deltaQtyE3, fmt) : ''}</td>
+                    <td className="num text-end">{p ? money({ currency: 'USD', minor: p.valueUsd }, fmt) : ''}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
       </div>
     </div>
   );

@@ -49,35 +49,34 @@ test('first run, login, sell, and stay offline', async () => {
   expect(family).toContain('Noto Sans Arabic');
 
   // Create an item: $2.50 with a barcode.
-  await page.getByRole('button', { name: 'المواد' }).click();
-  await page.getByRole('button', { name: 'مادة جديدة' }).click();
+  await page.getByRole('button', { name: 'المواد', exact: true }).click();
+  await page.getByRole('button', { name: 'مادة جديدة' }).first().click();
   await page.getByLabel('الرمز').first().fill('S1');
   await page.getByLabel('الاسم العربي').fill('صابون غار');
-  const unitRow = page.locator('table.tbl tbody tr').first();
-  await unitRow.locator('input.input').nth(2).fill('6211000000017');
-  await unitRow.locator('input.input').nth(3).fill('2.5');
+  await page.getByLabel('الباركود').first().fill('6211000000017');
+  await page.getByLabel('مفرق — قطعة').fill('2.5');
   await page.getByRole('button', { name: 'حفظ' }).click();
   await expect(page.getByText('صابون غار')).toBeVisible();
 
   // Open a shift.
-  await page.getByRole('button', { name: 'الوردية' }).click();
+  await page.getByRole('button', { name: 'الوردية', exact: true }).click();
   await page.getByRole('button', { name: 'فتح وردية' }).last().click();
-  await expect(page.getByText('وردية مفتوحة')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'وردية مفتوحة' })).toBeVisible();
 
   // Sell: scan the barcode twice, pay in SYP.
-  await page.getByRole('button', { name: 'البيع' }).click();
-  const scan = page.getByPlaceholder('امسح الباركود أو اكتب للبحث (F2)');
+  await page.getByRole('button', { name: 'البيع', exact: true }).click();
+  const scan = page.getByPlaceholder('امسح الباركود أو ابحث باسم المادة أو رمزها');
   await scan.fill('6211000000017');
   await scan.press('Enter');
   await scan.fill('6211000000017');
   await scan.press('Enter');
-  await expect(page.locator('.text-3xl').first()).toContainText('5.00');
+  await expect(page.getByTestId('sale-total')).toContainText('5.00');
   await page.keyboard.press('F12');
   await expect(page.getByRole('heading', { name: 'الدفع' })).toBeVisible();
   await page.getByLabel('مدفوع دولار').fill('');
   await page.getByLabel('مدفوع ليرة').fill('600');
   await expect(page.getByText('الباقي').first()).toBeVisible();
-  await page.getByRole('button', { name: 'تأكيد الدفع (Enter)' }).click();
+  await page.getByRole('button', { name: 'تأكيد الدفع' }).click();
   await expect(page.getByText(/تم حفظ الفاتورة/)).toBeVisible();
 
   expect(external).toEqual([]);

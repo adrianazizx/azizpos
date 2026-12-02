@@ -65,7 +65,7 @@ function createWindow(): void {
     minWidth: 1024,
     minHeight: 640,
     show: false,
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#f5f7f6',
     title: 'AzizPOS',
     autoHideMenuBar: true,
     webPreferences: {
