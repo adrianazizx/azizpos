@@ -2,7 +2,7 @@
 
 _A new session resumes from this file. Keep it current._
 
-**Mode:** one-shot build (DECISIONS D13). Last updated 2026-12-01.
+**Mode:** one-shot build (DECISIONS D13). Last updated 2026-12-02.
 
 ## Built and verified on the developer Mac
 - Money and currency core: E1–E8 (with owner adjustments), 100% coverage of `money/**`, property
@@ -47,6 +47,20 @@ _A new session resumes from this file. Keep it current._
 - The first Windows run found that backups failed on Windows (fsync on a read-only handle); fixed.
 
 ## Done since the last status
+- **Quick customer registration at checkout (2026-12-02)**: F4 or the + beside the customer card opens a
+  name + phone form; on F3, a name or number nobody has becomes a new customer with Enter. Warns when the
+  phone already belongs to a customer. Codes generated per device; new `party.create` permission for
+  cashiers (DECISIONS T37). Phone search ignores spaces and accepts Arabic digits. Unit and e2e tests added.
+- **Interface redesign (2026-12-02)**: new design system (tokens, in-house icons, shared components) and
+  every screen rebuilt on it (DECISIONS T31–T35). Grouped, collapsible sidebar; calmer top bar. Sale screen:
+  the barcode box was collapsed to a sliver by a layout bug and is now the largest control; quantity
+  steppers, per-line actions, dark total panel, one large Pay button, icon actions with their F-keys.
+  Payment: quick cash amounts and a large change/remaining display. Vouchers: grouped task list with plain
+  hints and cash-box balances. Reports: grouped report list, date presets, sticky totals. Settings: side
+  sections. Login: user tiles and an on-screen PIN pad. All keyboard shortcuts kept. Checks: `pnpm check`
+  green, Playwright e2e green, new `e2e/tour.spec.ts` screenshots every screen in Arabic and English.
+- `pnpm --filter @azizpos/desktop dev` works again: it showed a white window because the CSP refused
+  Vite's inline React refresh script (DECISIONS T36). The shipped policy is unchanged.
 - Bulk SYP repricing (by percent, or to restore a USD margin over cost) with preview, applied with
   `price.edit` and audited; managers can resolve sync conflicts. Screens: rate screen, Settings → Sync.
 - Full verification in the new location: 135 package tests (money core 100% coverage), 31 desktop

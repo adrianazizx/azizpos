@@ -3,8 +3,9 @@ import { useTranslation } from 'react-i18next';
 import { call } from '../api';
 import { useApp } from '../state';
 import { dateTime, money, moneyInput, parseAmount } from '../lib/format';
-import { Dialog, Empty, Field, Tabs, useAction } from '../components/ui';
-import type { PartyRow } from '../components/pickers';
+import { Dialog, Empty, Field, MoneyInput, SearchInput, Segmented, Toolbar, initials, useAction } from '../components/ui';
+import { Icon } from '../components/icons';
+import { partyBalance, type PartyRow } from '../components/pickers';
 
 export function Parties() {
   const { t } = useTranslation();
@@ -19,25 +20,47 @@ export function Parties() {
     const h = setTimeout(load, 120);
     return () => clearTimeout(h);
   }, [load]);
-  const bal = (p: PartyRow, c: 'USD' | 'SYP') => p.balances.filter((b) => b.currency === c).reduce((a, b) => a + b.amount, 0);
+
+  const balanceCell = (p: PartyRow, c: 'USD' | 'SYP') => {
+    const v = partyBalance(p, c);
+    if (v === 0) return <span className="text-ink-300">—</span>;
+    return (
+      <span className="inline-flex items-center gap-2">
+        <span className={`num font-bold ${v > 0 ? 'text-ink-900' : 'text-amber-700'}`}>{money({ currency: c, minor: Math.abs(v) }, fmt)}</span>
+        <span className={`text-[11px] font-semibold ${v > 0 ? 'text-brand-700' : 'text-amber-700'}`}>{v > 0 ? t('parties.owesUs') : t('parties.weOwe')}</span>
+      </span>
+    );
+  };
+
   return (
-    <div className="space-y-3">
-      <Tabs value={kind} onChange={setKind} tabs={[['customer', t('parties.customer')], ['supplier', t('parties.supplier')]]} />
-      <div className="flex gap-2">
-        <input className="input max-w-md" placeholder={t('common.search')} value={q} onChange={(e) => setQ(e.target.value)} />
-        {can('party.edit') && <button className="btn btn-primary ms-auto" onClick={() => setEditing('new')}>{t('parties.newParty')}</button>}
-      </div>
-      <div className="card p-0">
-        {rows.length === 0 ? <Empty text={t('common.none')} /> : (
+    <div className="mx-auto max-w-7xl">
+      <Toolbar>
+        <Segmented value={kind} onChange={setKind} options={[['customer', <><Icon name="users" />{t('parties.customers')}</>], ['supplier', <><Icon name="truck" />{t('parties.suppliers')}</>]]} />
+        <SearchInput className="w-80" value={q} onChange={setQ} placeholder={t('parties.searchPlaceholder')} />
+        {can('party.edit') && <button className="btn btn-primary ms-auto" onClick={() => setEditing('new')}><Icon name="plus" />{kind === 'customer' ? t('parties.newCustomer') : t('parties.newSupplier')}</button>}
+      </Toolbar>
+      <div className="card-flush">
+        {rows.length === 0 ? (
+          <Empty icon="users" text={t('common.none')} hint={q ? undefined : t('parties.emptyHint')} />
+        ) : (
           <table className="tbl">
-            <thead><tr><th>{t('common.code')}</th><th>{t('common.name')}</th><th>{t('parties.phone')}</th><th className="text-end">USD</th><th className="text-end">SYP</th><th /></tr></thead>
+            <thead><tr><th>{t('common.name')}</th><th className="w-44">{t('parties.phone')}</th><th className="w-56 text-end">{t('common.usd')}</th><th className="w-56 text-end">{t('common.syp')}</th><th className="w-36" /></tr></thead>
             <tbody>
               {rows.map((p) => (
-                <tr key={p.id} className="hover:bg-slate-50" onDoubleClick={() => setEditing(p)}>
-                  <td className="num">{p.code}</td><td>{p.nameAr}</td><td className="num">{p.phone}</td>
-                  <td className="num text-end">{money({ currency: 'USD', minor: bal(p, 'USD') }, fmt)}</td>
-                  <td className="num text-end">{money({ currency: 'SYP', minor: bal(p, 'SYP') }, fmt)}</td>
-                  <td className="text-end"><button className="btn" onClick={() => setStatement(p)}>{t('parties.statement')}</button></td>
+                <tr key={p.id} className="row-link" onClick={() => setEditing(p)}>
+                  <td>
+                    <div className="flex items-center gap-3">
+                      <span className="grid size-9 shrink-0 place-items-center rounded-full bg-brand-50 text-[13px] font-bold text-brand-800">{initials(p.nameAr)}</span>
+                      <div className="min-w-0">
+                        <div className="truncate font-semibold text-ink-900">{p.nameAr}</div>
+                        <div className="text-xs text-ink-500"><span className="num">{p.code}</span>{p.kind === 'both' && <> · {t('parties.both')}</>}</div>
+                      </div>
+                    </div>
+                  </td>
+                  <td className="num text-ink-600">{p.phone ?? ''}</td>
+                  <td className="text-end">{balanceCell(p, 'USD')}</td>
+                  <td className="text-end">{balanceCell(p, 'SYP')}</td>
+                  <td className="text-end"><button className="btn btn-sm" onClick={(e) => { e.stopPropagation(); setStatement(p); }}><Icon name="file" />{t('parties.statement')}</button></td>
                 </tr>
               ))}
             </tbody>
@@ -68,18 +91,17 @@ function PartyEditor({ party, defaultKind, onClose, onSaved }: { party: PartyRow
     onSaved();
   }, t('common.saved'));
   return (
-    <Dialog title={party ? party.nameAr : t('parties.newParty')} onClose={onClose} wide footer={<><button className="btn" onClick={onClose}>{t('common.cancel')}</button><button className="btn btn-primary" onClick={() => void save()}>{t('common.save')}</button></>}>
+    <Dialog title={party ? party.nameAr : t('parties.newParty')} icon="user" onClose={onClose} size="md" footer={<><button className="btn" onClick={onClose}>{t('common.cancel')}</button><button className="btn btn-primary min-w-28" onClick={() => void save()}><Icon name="check" />{t('common.save')}</button></>}>
       <div className="grid grid-cols-2 gap-3">
-        <Field label={t('common.code')}><input className="input num" autoFocus value={f.code} onChange={(e) => setF({ ...f, code: e.target.value })} /></Field>
-        <Field label={t('parties.kind')}>
-          <select className="input" value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value as typeof f.kind })}>
-            <option value="customer">{t('parties.customer')}</option><option value="supplier">{t('parties.supplier')}</option><option value="both">{t('parties.both')}</option>
-          </select>
-        </Field>
-        <Field label={t('common.nameAr')}><input className="input" value={f.nameAr} onChange={(e) => setF({ ...f, nameAr: e.target.value })} /></Field>
+        <div className="col-span-2">
+          <span className="label">{t('parties.kind')}</span>
+          <Segmented className="w-full" value={f.kind} onChange={(k) => setF({ ...f, kind: k })} options={[['customer', t('parties.customer')], ['supplier', t('parties.supplier')], ['both', t('parties.both')]]} />
+        </div>
+        <Field label={t('common.nameAr')} className="col-span-2"><input className="input" autoFocus value={f.nameAr} onChange={(e) => setF({ ...f, nameAr: e.target.value })} /></Field>
+        <Field label={t('common.code')}><input className="input num" placeholder={t('parties.codeAuto')} value={f.code} onChange={(e) => setF({ ...f, code: e.target.value })} /></Field>
         <Field label={t('common.nameEn')}><input className="input" dir="ltr" value={f.nameEn} onChange={(e) => setF({ ...f, nameEn: e.target.value })} /></Field>
         <Field label={t('parties.phone')}><input className="input num" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} /></Field>
-        <Field label={t('parties.creditLimit')}><input className="input num" value={f.creditLimit} onChange={(e) => setF({ ...f, creditLimit: e.target.value })} /></Field>
+        <Field label={t('parties.creditLimit')}><MoneyInput currency="USD" value={f.creditLimit} onChange={(v) => setF({ ...f, creditLimit: v })} /></Field>
         <Field label={t('parties.address')} className="col-span-2"><input className="input" value={f.address} onChange={(e) => setF({ ...f, address: e.target.value })} /></Field>
       </div>
     </Dialog>
@@ -95,21 +117,33 @@ function StatementDialog({ party, onClose }: { party: PartyRow; onClose: () => v
   useEffect(() => void call<NonNullable<typeof st>>('parties.statement', { partyId: party.id, currency }).then(setSt), [party.id, currency]);
   const m = (v: number) => money({ currency, minor: v }, fmt);
   return (
-    <Dialog title={`${t('parties.statement')} — ${party.nameAr}`} onClose={onClose} wide="xl" footer={<button className="btn" onClick={() => void act(() => call('print.statement', { partyId: party.id, currency }), t('common.done'))}>{t('common.print')}</button>}>
-      <Tabs value={currency} onChange={setCurrency} tabs={[['USD', t('common.usd')], ['SYP', t('common.syp')]]} />
+    <Dialog
+      title={`${t('parties.statement')} — ${party.nameAr}`}
+      icon="file"
+      onClose={onClose}
+      wide="xl"
+      footer={<><button className="btn" onClick={onClose}>{t('common.close')}</button><button className="btn btn-primary" onClick={() => void act(() => call('print.statement', { partyId: party.id, currency }), t('common.done'))}><Icon name="printer" />{t('common.print')}</button></>}
+    >
+      <div className="mb-4 flex items-center gap-3">
+        <Segmented value={currency} onChange={setCurrency} options={[['USD', t('common.usd')], ['SYP', t('common.syp')]]} />
+        {st && <div className="ms-auto text-[13px] text-ink-500">{t('reports.col.balance')}: <b className={`num text-[17px] ${st.closing < 0 ? 'text-amber-700' : 'text-ink-900'}`}>{m(st.closing)}</b></div>}
+      </div>
       {st && (
-        <table className="tbl">
-          <thead><tr><th>{t('common.date')}</th><th>{t('reports.col.number')}</th><th>{t('common.type')}</th><th className="text-end">{t('reports.col.debit')}</th><th className="text-end">{t('reports.col.credit')}</th><th className="text-end">{t('reports.col.balance')}</th></tr></thead>
-          <tbody>
-            <tr><td colSpan={5}>{t('reports.opening_balance')}</td><td className="num text-end">{m(st.opening)}</td></tr>
-            {st.lines.map((l, i) => (
-              <tr key={i}>
-                <td>{dateTime(l.date, fmt.lang)}</td><td className="num">{l.number}</td><td>{l.type ? t(`documents.types.${l.type}`) : ''}</td>
-                <td className="num text-end">{l.debit ? m(l.debit) : ''}</td><td className="num text-end">{l.credit ? m(l.credit) : ''}</td><td className="num text-end font-semibold">{m(l.balance)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <div className="card-flush">
+          <table className="tbl">
+            <thead><tr><th>{t('common.date')}</th><th>{t('reports.col.number')}</th><th>{t('common.type')}</th><th className="text-end">{t('reports.col.debit')}</th><th className="text-end">{t('reports.col.credit')}</th><th className="text-end">{t('reports.col.balance')}</th></tr></thead>
+            <tbody>
+              <tr className="bg-ink-25"><td colSpan={5} className="font-semibold text-ink-600">{t('reports.opening_balance')}</td><td className="num text-end font-semibold">{m(st.opening)}</td></tr>
+              {st.lines.map((l, i) => (
+                <tr key={i}>
+                  <td className="text-ink-600">{dateTime(l.date, fmt.lang)}</td><td className="num font-semibold">{l.number}</td><td>{l.type ? t(`documents.types.${l.type}`) : ''}</td>
+                  <td className="num text-end">{l.debit ? m(l.debit) : ''}</td><td className="num text-end">{l.credit ? m(l.credit) : ''}</td><td className="num text-end font-bold">{m(l.balance)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {st.lines.length === 0 && <Empty icon="file" text={t('common.none')} />}
+        </div>
       )}
     </Dialog>
   );

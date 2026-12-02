@@ -14,7 +14,8 @@ const external: string[] = [];
 
 test.beforeAll(async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'azizpos-e2e-'));
-  app = await electron.launch({ args: [path.join(import.meta.dirname, '..')], env: { ...process.env, AZIZPOS_DATA_DIR: dataDir } });
+  // Its own Electron profile, so a running copy of the app (single-instance lock) does not block the test.
+  app = await electron.launch({ args: [path.join(import.meta.dirname, '..'), `--user-data-dir=${path.join(dataDir, 'electron')}`], env: { ...process.env, AZIZPOS_DATA_DIR: dataDir } });
   page = await app.firstWindow();
   page.on('request', (r) => {
     const u = r.url();
@@ -49,36 +50,49 @@ test('first run, login, sell, and stay offline', async () => {
   expect(family).toContain('Noto Sans Arabic');
 
   // Create an item: $2.50 with a barcode.
-  await page.getByRole('button', { name: 'المواد' }).click();
-  await page.getByRole('button', { name: 'مادة جديدة' }).click();
+  await page.getByRole('button', { name: 'المواد', exact: true }).click();
+  await page.getByRole('button', { name: 'مادة جديدة' }).first().click();
   await page.getByLabel('الرمز').first().fill('S1');
   await page.getByLabel('الاسم العربي').fill('صابون غار');
-  const unitRow = page.locator('table.tbl tbody tr').first();
-  await unitRow.locator('input.input').nth(2).fill('6211000000017');
-  await unitRow.locator('input.input').nth(3).fill('2.5');
+  await page.getByLabel('الباركود').first().fill('6211000000017');
+  await page.getByLabel('مفرق — قطعة').fill('2.5');
   await page.getByRole('button', { name: 'حفظ' }).click();
   await expect(page.getByText('صابون غار')).toBeVisible();
 
   // Open a shift.
-  await page.getByRole('button', { name: 'الوردية' }).click();
+  await page.getByRole('button', { name: 'الوردية', exact: true }).click();
   await page.getByRole('button', { name: 'فتح وردية' }).last().click();
-  await expect(page.getByText('وردية مفتوحة')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'وردية مفتوحة' })).toBeVisible();
 
   // Sell: scan the barcode twice, pay in SYP.
-  await page.getByRole('button', { name: 'البيع' }).click();
-  const scan = page.getByPlaceholder('امسح الباركود أو اكتب للبحث (F2)');
+  await page.getByRole('button', { name: 'البيع', exact: true }).click();
+  const scan = page.getByPlaceholder('امسح الباركود أو ابحث باسم المادة أو رمزها');
   await scan.fill('6211000000017');
   await scan.press('Enter');
   await scan.fill('6211000000017');
   await scan.press('Enter');
-  await expect(page.locator('.text-3xl').first()).toContainText('5.00');
+  await expect(page.getByTestId('sale-total')).toContainText('5.00');
   await page.keyboard.press('F12');
   await expect(page.getByRole('heading', { name: 'الدفع' })).toBeVisible();
   await page.getByLabel('مدفوع دولار').fill('');
   await page.getByLabel('مدفوع ليرة').fill('600');
   await expect(page.getByText('الباقي').first()).toBeVisible();
-  await page.getByRole('button', { name: 'تأكيد الدفع (Enter)' }).click();
+  await page.getByRole('button', { name: 'تأكيد الدفع' }).click();
   await expect(page.getByText(/تم حفظ الفاتورة/)).toBeVisible();
+
+  // Register customers from the till: F4 with a name and phone; F3 with a name nobody has yet.
+  await page.keyboard.press('F4');
+  await page.getByLabel('الاسم', { exact: true }).fill('أبو محمد');
+  await page.getByLabel('الهاتف').fill('0944 555 666');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('button', { name: /أبو محمد/ })).toBeVisible();
+  await page.keyboard.press('F3');
+  await page.getByPlaceholder('ابحث بالاسم أو الرمز أو الهاتف').fill('أم علي');
+  await expect(page.getByRole('button', { name: /إضافة «أم علي» كزبون جديد/ })).toBeVisible();
+  await page.keyboard.press('Enter');
+  await expect(page.getByLabel('الاسم', { exact: true })).toHaveValue('أم علي');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('button', { name: /أم علي/ })).toBeVisible();
 
   expect(external).toEqual([]);
 });
