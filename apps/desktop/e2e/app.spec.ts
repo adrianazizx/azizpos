@@ -14,7 +14,8 @@ const external: string[] = [];
 
 test.beforeAll(async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'azizpos-e2e-'));
-  app = await electron.launch({ args: [path.join(import.meta.dirname, '..')], env: { ...process.env, AZIZPOS_DATA_DIR: dataDir } });
+  // Its own Electron profile, so a running copy of the app (single-instance lock) does not block the test.
+  app = await electron.launch({ args: [path.join(import.meta.dirname, '..'), `--user-data-dir=${path.join(dataDir, 'electron')}`], env: { ...process.env, AZIZPOS_DATA_DIR: dataDir } });
   page = await app.firstWindow();
   page.on('request', (r) => {
     const u = r.url();

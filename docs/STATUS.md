@@ -55,6 +55,8 @@ _A new session resumes from this file. Keep it current._
   hints and cash-box balances. Reports: grouped report list, date presets, sticky totals. Settings: side
   sections. Login: user tiles and an on-screen PIN pad. All keyboard shortcuts kept. Checks: `pnpm check`
   green, Playwright e2e green, new `e2e/tour.spec.ts` screenshots every screen in Arabic and English.
+- `pnpm --filter @azizpos/desktop dev` works again: it showed a white window because the CSP refused
+  Vite's inline React refresh script (DECISIONS T36). The shipped policy is unchanged.
 - Bulk SYP repricing (by percent, or to restore a USD margin over cost) with preview, applied with
   `price.edit` and audited; managers can resolve sync conflicts. Screens: rate screen, Settings → Sync.
 - Full verification in the new location: 135 package tests (money core 100% coverage), 31 desktop

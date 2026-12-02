@@ -34,7 +34,8 @@ async function shot(name: string) {
 test.beforeAll(async () => {
   fs.mkdirSync(outDir, { recursive: true });
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'azizpos-tour-'));
-  app = await electron.launch({ args: [path.join(import.meta.dirname, '..')], env: { ...process.env, AZIZPOS_DATA_DIR: dataDir } });
+  // Its own Electron profile, so a running copy of the app (single-instance lock) does not block the test.
+  app = await electron.launch({ args: [path.join(import.meta.dirname, '..'), `--user-data-dir=${path.join(dataDir, 'electron')}`], env: { ...process.env, AZIZPOS_DATA_DIR: dataDir } });
   page = await app.firstWindow();
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
