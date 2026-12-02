@@ -1,6 +1,6 @@
 /**
  * The sale screen (spec §8). Keyboard first:
- *   F2 search · F3 customer · F5 park · F6 parked · F7 return · F8 invoice discount
+ *   F2 search · F3 customer · F4 new customer · F5 park · F6 parked · F7 return · F8 invoice discount
  *   F9 quantity · F10 currency · F12 pay · ↑/↓ select line · + / − quantity · Del remove line
  * Prices and totals always come from the main process (sales.price), never from here.
  */
@@ -57,7 +57,7 @@ export function Sale() {
   const [pricingError, setPricingError] = useState<string | null>(null);
   const [sel, setSel] = useState(0);
   const [party, setParty] = useState<PartyRow | null>(null);
-  const [dialog, setDialog] = useState<null | 'pay' | 'party' | 'parked' | 'return' | 'qty' | 'discount' | 'lineDiscount' | 'price' | 'park' | 'recent'>(null);
+  const [dialog, setDialog] = useState<null | 'pay' | 'party' | 'newCustomer' | 'parked' | 'return' | 'qty' | 'discount' | 'lineDiscount' | 'price' | 'park' | 'recent'>(null);
   const [levels, setLevels] = useState<{ id: string; nameAr: string; nameEn: string }[]>([]);
   const [units, setUnits] = useState<Record<string, ItemDetail['units']>>({});
   const searchRef = useRef<HTMLInputElement>(null);
@@ -117,6 +117,13 @@ export function Sale() {
     focusSearch();
   };
   const canPay = cart.lines.length > 0 && !!priced && !pricingError;
+  const canAddCustomer = can('party.create') || can('party.edit');
+  const pickParty = (p: PartyRow | null) => {
+    setParty(p);
+    setCart((c) => ({ ...c, partyId: p?.id ?? null }));
+    setDialog(null);
+    focusSearch();
+  };
 
   // Keyboard shortcuts.
   useEffect(() => {
@@ -126,6 +133,7 @@ export function Sale() {
       const map: Record<string, () => void> = {
         F2: focusSearch,
         F3: () => setDialog('party'),
+        F4: () => canAddCustomer && setDialog('newCustomer'),
         F5: () => cart.lines.length && setDialog('park'),
         F6: () => setDialog('parked'),
         F7: () => setDialog('return'),
@@ -196,7 +204,7 @@ export function Sale() {
                 hint={t('sale.emptyHint')}
                 action={
                   <div className="flex flex-wrap justify-center gap-x-4 gap-y-2 text-xs text-ink-500">
-                    {[['F3', t('sale.customer')], ['F6', t('sale.parked')], ['F7', t('sale.returns')], ['F10', t('sale.currency')]].map(([k, l]) => <span key={k} className="flex items-center gap-1.5"><Kbd>{k}</Kbd>{l}</span>)}
+                    {[['F3', t('sale.customer')], ...(canAddCustomer ? [['F4', t('sale.newCustomer')]] : []), ['F6', t('sale.parked')], ['F7', t('sale.returns')], ['F10', t('sale.currency')]].map(([k, l]) => <span key={k} className="flex items-center gap-1.5"><Kbd>{k}</Kbd>{l}</span>)}
                   </div>
                 }
               />
@@ -286,7 +294,8 @@ export function Sale() {
 
       {/* Summary */}
       <aside className="flex w-[360px] shrink-0 flex-col gap-3">
-        <button className="card flex items-center gap-3 p-3.5 text-start transition hover:border-ink-300" onClick={() => setDialog('party')}>
+        <div className="flex gap-2">
+        <button className="card flex min-w-0 flex-1 items-center gap-3 p-3.5 text-start transition hover:border-ink-300" onClick={() => setDialog('party')}>
           <span className={`grid size-10 shrink-0 place-items-center rounded-full text-[14px] font-bold ${party ? 'bg-brand-100 text-brand-800' : 'bg-ink-100 text-ink-500'}`}>{party ? initials(party.nameAr) : <Icon name="user" className="size-5" />}</span>
           <span className="min-w-0 flex-1">
             <span className="block text-xs text-ink-500">{t('sale.customer')}</span>
@@ -295,6 +304,13 @@ export function Sale() {
           </span>
           <Kbd>F3</Kbd>
         </button>
+        {canAddCustomer && (
+          <button className="card flex w-16 shrink-0 flex-col items-center justify-center gap-1 p-2 text-brand-700 transition hover:border-brand-300 hover:bg-brand-50" title={t('sale.newCustomer')} aria-label={t('sale.newCustomer')} onClick={() => setDialog('newCustomer')}>
+            <Icon name="plus" className="size-5" />
+            <span className="text-[10px] font-semibold text-ink-400">F4</span>
+          </button>
+        )}
+        </div>
 
         <div className="card-flush">
           <div className="space-y-2 px-5 pt-4 pb-3 text-[13.5px]">
@@ -344,7 +360,7 @@ export function Sale() {
           }}
         />
       )}
-      {dialog === 'party' && <PartyPicker kind="customer" onClose={() => setDialog(null)} onPick={(p) => { setParty(p); setCart({ ...cart, partyId: p?.id ?? null }); setDialog(null); focusSearch(); }} />}
+      {(dialog === 'party' || dialog === 'newCustomer') && <PartyPicker kind="customer" allowCreate startInCreate={dialog === 'newCustomer'} onClose={() => { setDialog(null); focusSearch(); }} onPick={pickParty} />}
       {dialog === 'parked' && (
         <ParkedDialog
           onClose={() => setDialog(null)}

@@ -98,7 +98,7 @@ function PartyEditor({ party, defaultKind, onClose, onSaved }: { party: PartyRow
           <Segmented className="w-full" value={f.kind} onChange={(k) => setF({ ...f, kind: k })} options={[['customer', t('parties.customer')], ['supplier', t('parties.supplier')], ['both', t('parties.both')]]} />
         </div>
         <Field label={t('common.nameAr')} className="col-span-2"><input className="input" autoFocus value={f.nameAr} onChange={(e) => setF({ ...f, nameAr: e.target.value })} /></Field>
-        <Field label={t('common.code')}><input className="input num" value={f.code} onChange={(e) => setF({ ...f, code: e.target.value })} /></Field>
+        <Field label={t('common.code')}><input className="input num" placeholder={t('parties.codeAuto')} value={f.code} onChange={(e) => setF({ ...f, code: e.target.value })} /></Field>
         <Field label={t('common.nameEn')}><input className="input" dir="ltr" value={f.nameEn} onChange={(e) => setF({ ...f, nameEn: e.target.value })} /></Field>
         <Field label={t('parties.phone')}><input className="input num" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} /></Field>
         <Field label={t('parties.creditLimit')}><MoneyInput currency="USD" value={f.creditLimit} onChange={(v) => setF({ ...f, creditLimit: v })} /></Field>

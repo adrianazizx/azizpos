@@ -47,6 +47,10 @@ _A new session resumes from this file. Keep it current._
 - The first Windows run found that backups failed on Windows (fsync on a read-only handle); fixed.
 
 ## Done since the last status
+- **Quick customer registration at checkout (2026-12-02)**: F4 or the + beside the customer card opens a
+  name + phone form; on F3, a name or number nobody has becomes a new customer with Enter. Warns when the
+  phone already belongs to a customer. Codes generated per device; new `party.create` permission for
+  cashiers (DECISIONS T37). Phone search ignores spaces and accepts Arabic digits. Unit and e2e tests added.
 - **Interface redesign (2026-12-02)**: new design system (tokens, in-house icons, shared components) and
   every screen rebuilt on it (DECISIONS T31–T35). Grouped, collapsible sidebar; calmer top bar. Sale screen:
   the barcode box was collapsed to a sliver by a layout bug and is now the largest control; quantity

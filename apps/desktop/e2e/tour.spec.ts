@@ -146,6 +146,20 @@ test('tour every screen', async () => {
   await page.keyboard.press('F6');
   await shot('07-parked');
   await page.keyboard.press('Escape');
+  await page.keyboard.press('F3');
+  await page.getByPlaceholder('ابحث بالاسم أو الرمز أو الهاتف').fill('أبو');
+  await page.waitForTimeout(300);
+  await shot('07b-customer-search');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('F4');
+  await page.getByLabel('الاسم', { exact: true }).fill('أبو محمد');
+  await page.getByLabel('الهاتف').fill('0944 123 456');
+  await page.waitForTimeout(400);
+  await shot('07c-new-customer');
+  await page.getByLabel('الهاتف').fill('0955 000 111');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('button', { name: /أبو محمد/ })).toBeVisible();
+  await shot('07d-customer-set');
 
   const nav = async (label: string, name: string) => {
     await page.getByRole('button', { name: label, exact: true }).first().click();

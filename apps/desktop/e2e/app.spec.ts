@@ -80,5 +80,19 @@ test('first run, login, sell, and stay offline', async () => {
   await page.getByRole('button', { name: 'تأكيد الدفع' }).click();
   await expect(page.getByText(/تم حفظ الفاتورة/)).toBeVisible();
 
+  // Register customers from the till: F4 with a name and phone; F3 with a name nobody has yet.
+  await page.keyboard.press('F4');
+  await page.getByLabel('الاسم', { exact: true }).fill('أبو محمد');
+  await page.getByLabel('الهاتف').fill('0944 555 666');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('button', { name: /أبو محمد/ })).toBeVisible();
+  await page.keyboard.press('F3');
+  await page.getByPlaceholder('ابحث بالاسم أو الرمز أو الهاتف').fill('أم علي');
+  await expect(page.getByRole('button', { name: /إضافة «أم علي» كزبون جديد/ })).toBeVisible();
+  await page.keyboard.press('Enter');
+  await expect(page.getByLabel('الاسم', { exact: true })).toHaveValue('أم علي');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('button', { name: /أم علي/ })).toBeVisible();
+
   expect(external).toEqual([]);
 });
