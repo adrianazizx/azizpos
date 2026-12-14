@@ -12,7 +12,9 @@ import { AppError } from './errors';
 import { getDeviceSettings, getShopSettings } from './settings';
 import { balancesFor, partyStatement } from './parties';
 import { PRINT_LABELS } from '../printing/labels';
-import { invoiceHtml, labelsHtml, receiptHtml, statementHtml, type LabelData, type PrintFormat, type ReceiptData, type ShopHeader } from '../printing/templates';
+import { invoiceHtml, labelsHtml, receiptHtml, shiftReportHtml, statementHtml, type LabelData, type PrintFormat, type ReceiptData, type ShopHeader } from '../printing/templates';
+import { shiftReport } from './shifts';
+import { trackingDetails } from './tracking';
 import type { PrinterDriver } from '../printing/drivers';
 
 export const FONT_CSS = `@font-face{font-family:'AzizSans';font-weight:400;src:url(${font400}) format('woff2')}@font-face{font-family:'AzizSans';font-weight:700;src:url(${font700}) format('woff2')}`;
@@ -64,6 +66,7 @@ export function receiptData(ctx: AppContext, documentId: string, lang: 'ar' | 'e
       unitPriceE4: l.unitPriceE4,
       net: l.net,
       discount: l.lineDiscount,
+      details: trackingDetails(l, L),
     })),
     gross: doc.gross,
     discounts: doc.lineDiscounts + doc.invoiceDiscount,
@@ -95,6 +98,44 @@ export async function printDocument(ctx: AppContext, driver: PrinterDriver, docu
   const html = documentHtml(ctx, documentId, format, opts);
   await driver.print({ html, printerName: dev.printerName, page: format === 'receipt' ? 'roll' : format, widthMm: dev.paperWidthMm, copies: format === 'receipt' ? dev.receiptCopies : 1 });
   if (opts.copy) ctx.audit('print.copy', { entity: 'documents', entityId: documentId });
+}
+
+/** X report (open shift) or Z report (closed shift) as a receipt. */
+export function shiftReportDocHtml(ctx: AppContext, shiftId?: string | null, lang?: 'ar' | 'en'): string {
+  const f = printFormat(ctx, lang);
+  const L = PRINT_LABELS[f.lang];
+  const r = shiftReport(ctx, shiftId ?? undefined);
+  const userName = (id: string | null) => (id ? (ctx.db.select({ n: users.displayName }).from(users).where(eq(users.id, id)).get()?.n ?? '') : '');
+  const device = ctx.repo.getById('devices', r.shift.deviceId);
+  return shiftReportHtml(
+    {
+      shop: shopHeader(ctx),
+      closed: r.shift.status !== 'open',
+      device: device ? `${device.code} — ${device.name}` : '',
+      openedBy: userName(r.shift.userId),
+      closedBy: r.shift.closedBy ? userName(r.shift.closedBy) : null,
+      openedAt: r.shift.openedAt,
+      closedAt: r.shift.closedAt,
+      printedAt: ctx.now(),
+      rateE4: r.rate,
+      salesUsd: r.salesUsd,
+      returnsUsd: r.returnsUsd,
+      creditSalesUsd: r.creditSalesUsd,
+      discountsUsd: r.discountsUsd,
+      documents: r.documents.map((d) => ({ label: (L as Record<string, string>)[d.type] ?? d.type, count: d.count, totalUsd: d.totalUsd })),
+      cash: (['USD', 'SYP'] as const).map((c) => ({ currency: c, ...r.cash[c] })),
+      labels: L,
+    },
+    f,
+    { widthMm: getDeviceSettings(ctx).paperWidthMm, fontCss: FONT_CSS },
+  );
+}
+
+/** Anyone signed in may print a shift report, as anyone may view one (also after a manager-approved close). */
+export async function printShiftReport(ctx: AppContext, driver: PrinterDriver, shiftId?: string | null): Promise<void> {
+  ctx.requireSession();
+  const dev = getDeviceSettings(ctx);
+  await driver.print({ html: shiftReportDocHtml(ctx, shiftId), printerName: dev.printerName, page: 'roll', widthMm: dev.paperWidthMm, copies: 1 });
 }
 
 /** Open the drawer after a cash sale (no audit: the sale itself is the record). */

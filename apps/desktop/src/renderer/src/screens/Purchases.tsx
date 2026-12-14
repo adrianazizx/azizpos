@@ -7,7 +7,7 @@ import { money, parseAmount, parseQty, parseUnitPrice } from '../lib/format';
 import { Check, Field, MoneyInput, PickerButton, Section, Segmented, Toolbar, currencyMark, useAction, useWithApproval } from '../components/ui';
 import { Icon } from '../components/icons';
 import { PartyPicker, type PartyRow } from '../components/pickers';
-import { ItemLines, type ItemLine } from '../components/lines';
+import { ItemLines, lineTracking, type ItemLine } from '../components/lines';
 
 export function Purchases() {
   const { t } = useTranslation();
@@ -32,7 +32,7 @@ export function Purchases() {
     currency,
     rateE4: rate ? parseRate(rate) : null,
     supplierInvoiceNo: invoiceNo || null,
-    lines: lines.map((l) => ({ itemId: l.itemId, unitId: l.unitId, qtyE3: parseQty(l.qty) ?? 0, unitCostE4: parseUnitPrice(l.value, currency, fmt) ?? 0 })).filter((l) => l.qtyE3 > 0),
+    lines: lines.map((l) => ({ itemId: l.itemId, unitId: l.unitId, qtyE3: parseQty(l.qty) ?? 0, unitCostE4: parseUnitPrice(l.value, currency, fmt) ?? 0, ...lineTracking(l) })).filter((l) => l.qtyE3 > 0),
     payment: { tenders: [parseAmount(paidUsd, 'USD', fmt), parseAmount(paidSyp, 'SYP', fmt)].filter((m) => m && m.minor > 0), changeCurrency: currency, credit },
   });
 
@@ -58,7 +58,7 @@ export function Purchases() {
       </Toolbar>
       <div className="grid grid-cols-3 items-start gap-5">
         <Section flush title={t('purchases.items')} icon="box" className="col-span-2">
-          <ItemLines lines={lines} onChange={setLines} valueLabel={`${t('purchases.unitCost')} (${currencyMark(currency)})`} emptyText={t('purchases.emptyLines')} />
+          <ItemLines lines={lines} onChange={setLines} direction={kind === 'purchase' ? 'in' : 'out'} valueLabel={`${t('purchases.unitCost')} (${currencyMark(currency)})`} emptyText={t('purchases.emptyLines')} />
         </Section>
         <div className="space-y-5">
           <Section title={t('purchases.details')} icon="file">

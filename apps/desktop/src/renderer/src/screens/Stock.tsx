@@ -5,7 +5,7 @@ import { useApp } from '../state';
 import { money, parseAmount, parseQty, qty as fmtQty } from '../lib/format';
 import { Callout, Empty, Field, Section, Segmented, Toolbar, useAction, useWithApproval } from '../components/ui';
 import { Icon } from '../components/icons';
-import { ItemLines, type ItemLine } from '../components/lines';
+import { ItemLines, lineTracking, type ItemLine } from '../components/lines';
 
 type Tab = 'adjustment' | 'opening' | 'transfer' | 'stocktake';
 interface Warehouse {
@@ -73,7 +73,7 @@ function Adjustment({ kind, warehouses }: { kind: 'adjustment' | 'opening'; ware
         const q = parseQty(l.qty.replace('-', '')) ?? 0;
         const base = Number((BigInt(q) * BigInt(factor)) / 1000n) * (neg ? -1 : 1);
         const cost = l.value ? (parseAmount(l.value, 'USD', fmt)?.minor ?? null) : null;
-        return { itemId: l.itemId, deltaQtyE3: base, costUsd: cost };
+        return { itemId: l.itemId, deltaQtyE3: base, costUsd: cost, ...lineTracking(l) };
       }),
     };
     await withApproval((tok) => call('stock.adjust', { input, approvalToken: tok.approvalToken ?? null }));
@@ -82,7 +82,7 @@ function Adjustment({ kind, warehouses }: { kind: 'adjustment' | 'opening'; ware
   return (
     <div className="grid grid-cols-3 items-start gap-5">
       <Section flush title={t('purchases.items')} icon="box" className="col-span-2">
-        <ItemLines lines={lines} onChange={setLines} valueLabel={t('stock.cost')} />
+        <ItemLines lines={lines} onChange={setLines} valueLabel={t('stock.cost')} direction={kind === 'opening' ? 'in' : 'signed'} warehouseId={wh || null} />
       </Section>
       <Section title={kind === 'opening' ? t('stock.opening') : t('stock.adjustment')} icon="file">
         <div className="space-y-3">
@@ -102,13 +102,13 @@ function Transfer({ warehouses }: { warehouses: Warehouse[] }) {
   const [to, setTo] = useState('');
   const [lines, setLines] = useState<ItemLine[]>([]);
   const post = () => act(async () => {
-    await call('stock.transfer', { fromWarehouseId: from, toWarehouseId: to, lines: lines.map((l) => ({ itemId: l.itemId, unitId: l.unitId, qtyE3: parseQty(l.qty) ?? 0 })) });
+    await call('stock.transfer', { fromWarehouseId: from, toWarehouseId: to, lines: lines.map((l) => { const tr = lineTracking(l); return { itemId: l.itemId, unitId: l.unitId, qtyE3: parseQty(l.qty) ?? 0, batchNo: tr.batchNo, serials: tr.serials }; }) });
     setLines([]);
   }, t('common.saved'));
   return (
     <div className="grid grid-cols-3 items-start gap-5">
       <Section flush title={t('purchases.items')} icon="box" className="col-span-2">
-        <ItemLines lines={lines} onChange={setLines} valueLabel="" showValue={false} />
+        <ItemLines lines={lines} onChange={setLines} valueLabel="" showValue={false} direction="out" warehouseId={from || null} />
       </Section>
       <Section title={t('stock.transfer')} icon="exchange">
         <div className="space-y-3">

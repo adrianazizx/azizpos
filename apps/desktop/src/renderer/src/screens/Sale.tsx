@@ -10,12 +10,14 @@ import type { Money } from '@azizpos/core';
 import type { Cart, CartLine } from '../../../shared/sales';
 import { call, ApiError } from '../api';
 import { useApp } from '../state';
-import { bps as fmtBps, money, qty as fmtQty, unitPrice, parseQty, parseUnitPrice, parseAmount, rate as fmtRate, dateTime } from '../lib/format';
+import { bps as fmtBps, money, qty as fmtQty, unitPrice, parseQty, parseUnitPrice, parseAmount, rate as fmtRate, dateTime, expiryText } from '../lib/format';
 import { Badge, Callout, Dialog, Empty, Field, Kbd, Segmented, currencyMark, initials, useAction, useErrorText, useToast, useWithApproval } from '../components/ui';
 import { Icon, type IconName } from '../components/icons';
 import { ItemSearch, PartyPicker, itemDetail, useBalanceText, type ItemDetail, type PartyRow } from '../components/pickers';
+import { ExpiryBadge, SerialDialog, trackingStock, type BatchStock } from '../components/tracking';
 import { PaymentDialog } from './PaymentDialog';
 import { ReturnDialog } from './ReturnDialog';
+import { DocumentDialog } from './DocumentDialog';
 import { useNav } from '../nav';
 
 interface PricedLine {
@@ -27,10 +29,18 @@ interface PricedLine {
   unitNameAr: string;
   unitNameEn: string | null;
   qtyE3: number;
+  baseQtyE3: number;
+  factorE3: number;
   unitPriceE4: number;
   overridden: boolean;
   stockQtyE3: number;
   totals: { gross: Money; lineDiscount: Money; net: Money };
+  trackBatches: boolean;
+  trackSerials: boolean;
+  batchNo: string | null;
+  expiryDate: number | null;
+  batches: BatchStock[];
+  serials: string[];
 }
 export interface PricedCart {
   currency: 'USD' | 'SYP';
@@ -57,12 +67,24 @@ export function Sale() {
   const [pricingError, setPricingError] = useState<string | null>(null);
   const [sel, setSel] = useState(0);
   const [party, setParty] = useState<PartyRow | null>(null);
-  const [dialog, setDialog] = useState<null | 'pay' | 'party' | 'newCustomer' | 'parked' | 'return' | 'qty' | 'discount' | 'lineDiscount' | 'price' | 'park' | 'recent'>(null);
+  const [dialog, setDialog] = useState<null | 'pay' | 'party' | 'newCustomer' | 'parked' | 'return' | 'qty' | 'discount' | 'lineDiscount' | 'price' | 'park' | 'recent' | 'serials'>(null);
+  const [serialStock, setSerialStock] = useState<string[]>([]);
   const [levels, setLevels] = useState<{ id: string; nameAr: string; nameEn: string }[]>([]);
   const [units, setUnits] = useState<Record<string, ItemDetail['units']>>({});
   const searchRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => void call<typeof levels>('priceLevels.list').then(setLevels), []);
+
+  // Serial numbers in stock at this till, offered in the serial dialog.
+  const serialItemId = dialog === 'serials' ? cart.lines[sel]?.itemId : undefined;
+  useEffect(() => {
+    if (!serialItemId) return;
+    let live = true;
+    void trackingStock(serialItemId).then((s) => live && setSerialStock(s.serials));
+    return () => {
+      live = false;
+    };
+  }, [serialItemId]);
 
   // Re-price whenever the cart changes.
   useEffect(() => {
@@ -87,6 +109,20 @@ export function Sale() {
     setUnits((u) => ({ ...u, [hit.itemId]: d.units }));
     const unitId = hit.unitId ?? d.units.find((u) => u.isBase)?.id ?? d.units[0]?.id;
     if (!unitId) return;
+    if (d.item.trackSerials) {
+      // Each piece needs its serial number: scanning the item asks for it (DECISIONS T39).
+      setCart((c) => {
+        const i = c.lines.findIndex((l) => l.itemId === hit.itemId && l.unitId === unitId && !l.discount && (l.priceOverrideE4 === null || l.priceOverrideE4 === undefined));
+        if (i >= 0) {
+          setSel(i);
+          return c;
+        }
+        setSel(c.lines.length);
+        return { ...c, lines: [...c.lines, { itemId: hit.itemId, unitId, qtyE3: 1000, serials: [] }] };
+      });
+      setDialog('serials');
+      return;
+    }
     setCart((c) => {
       const i = c.lines.findIndex((l) => l.itemId === hit.itemId && l.unitId === unitId && !l.discount && (l.priceOverrideE4 === null || l.priceOverrideE4 === undefined));
       if (i >= 0) {
@@ -116,7 +152,9 @@ export function Sale() {
     setSel(0);
     focusSearch();
   };
-  const canPay = cart.lines.length > 0 && !!priced && !pricingError;
+  // A serial-tracked line needs one serial number per piece before it can be paid.
+  const missingSerials = priced?.lines.find((p) => p.trackSerials && p.serials.length * 1000 !== p.baseQtyE3) ?? null;
+  const canPay = cart.lines.length > 0 && !!priced && !pricingError && !missingSerials;
   const canAddCustomer = can('party.create') || can('party.edit');
   const pickParty = (p: PartyRow | null) => {
     setParty(p);
@@ -140,7 +178,7 @@ export function Sale() {
         F8: () => cart.lines.length && setDialog('discount'),
         F9: () => cart.lines.length && setDialog('qty'),
         F10: () => setCart((c) => ({ ...c, currency: c.currency === 'USD' ? 'SYP' : 'USD' })),
-        F12: () => cart.lines.length && !pricingError && setDialog('pay'),
+        F12: () => canPay && setDialog('pay'),
       };
       if (map[e.key]) {
         e.preventDefault();
@@ -150,7 +188,8 @@ export function Sale() {
       if (inInput) return;
       if (e.key === 'ArrowDown') setSel((s) => Math.min(s + 1, cart.lines.length - 1));
       else if (e.key === 'ArrowUp') setSel((s) => Math.max(s - 1, 0));
-      else if (e.key === 'Delete' && cart.lines[sel]) removeLine(sel);
+      // Delete removes the selected line, unless it is deleting text typed in the search box.
+      else if (e.key === 'Delete' && cart.lines[sel] && !(e.target === searchRef.current && searchRef.current?.value)) removeLine(sel);
       else if ((e.key === '+' || e.key === '-') && e.target !== searchRef.current && cart.lines[sel]) stepQty(sel, e.key === '+' ? 1000 : -1000);
     };
     window.addEventListener('keydown', onKey);
@@ -246,6 +285,32 @@ export function Sale() {
                             )}
                             {p && <span className={p.stockQtyE3 < 0 ? 'font-semibold text-red-600' : ''}>· {t('sale.stock')} <span className="num">{fmtQty(p.stockQtyE3, fmt)}</span></span>}
                           </div>
+                          {p && (p.trackBatches || p.trackSerials) && (
+                            <div className="mt-1 flex flex-wrap items-center gap-2 text-xs" onClick={(e) => e.stopPropagation()}>
+                              {p.trackBatches &&
+                                (p.batches.length === 0 && !cl.batchNo ? (
+                                  <span className="text-ink-400">{t('track.noBatch')}</span>
+                                ) : (
+                                  <>
+                                    <select className="h-6 rounded border border-ink-200 bg-white px-1 text-xs text-ink-700" aria-label={t('track.batch')} value={cl.batchNo ?? ''} onChange={(e) => updateLine(i, { batchNo: e.target.value || null })}>
+                                      <option value="">{t('track.batch')}: {p.batches[0]?.batchNo ?? '—'} ({t('track.firstToExpire')})</option>
+                                      {p.batches.map((b) => <option key={b.batchNo} value={b.batchNo}>{`${b.batchNo} · ${expiryText(b.expiryDate) || '—'} · ${fmtQty(b.qtyE3, fmt)}`}</option>)}
+                                    </select>
+                                    <ExpiryBadge expiryDate={p.expiryDate} />
+                                  </>
+                                ))}
+                              {p.trackSerials && (
+                                <button
+                                  className={`flex max-w-full items-center gap-1 rounded-md border px-1.5 py-0.5 ${p.serials.length * 1000 === p.baseQtyE3 ? 'border-ink-200 bg-white text-ink-700' : 'border-amber-300 bg-amber-50 text-amber-800'}`}
+                                  onClick={() => { setSel(i); setDialog('serials'); }}
+                                >
+                                  <Icon name="hash" className="size-3.5" />
+                                  <span className="num">{t('track.count', { got: p.serials.length, need: fmtQty(p.baseQtyE3) })}</span>
+                                  {p.serials.length > 0 && <span className="num truncate text-ink-500" dir="ltr">{p.serials.slice(0, 3).join(', ')}{p.serials.length > 3 ? '…' : ''}</span>}
+                                </button>
+                              )}
+                            </div>
+                          )}
                         </td>
                         <td>
                           <div className="mx-auto flex w-32 items-center rounded-lg border border-ink-200 bg-white" onClick={(e) => e.stopPropagation()}>
@@ -290,6 +355,7 @@ export function Sale() {
           </div>
         </div>
         {pricingError && <Callout tone="red">{pricingError}</Callout>}
+        {!pricingError && missingSerials && <Callout tone="amber" icon="hash">{t('track.missing', { name: name(missingSerials) })}</Callout>}
       </section>
 
       {/* Summary */}
@@ -396,6 +462,25 @@ export function Sale() {
           }}
         />
       )}
+      {dialog === 'serials' && selLine && (() => {
+        const factor = (units[selLine.itemId] ?? []).find((u) => u.id === selLine.unitId)?.factorE3 ?? 1000;
+        const p = L[sel];
+        const base = Number((BigInt(selLine.qtyE3) * BigInt(factor)) / 1000n);
+        return (
+          <SerialDialog
+            title={t('track.serialsTitle', { name: p ? name(p) : '' })}
+            need={factor === 1000 ? null : Math.floor(base / 1000)}
+            initial={selLine.serials ?? []}
+            inStock={serialStock}
+            onClose={() => { setDialog(null); focusSearch(); }}
+            onOk={(list) => {
+              updateLine(sel, factor === 1000 ? { serials: list, qtyE3: Math.max(1, list.length) * 1000 } : { serials: list });
+              setDialog(null);
+              focusSearch();
+            }}
+          />
+        );
+      })()}
       {dialog === 'return' && <ReturnDialog onClose={() => { setDialog(null); focusSearch(); }} />}
       {dialog === 'recent' && <RecentDialog onClose={() => setDialog(null)} />}
     </div>
@@ -493,20 +578,29 @@ function RecentDialog({ onClose }: { onClose: () => void }) {
   const act = useAction();
   const [rows, setRows] = useState<{ id: string; number: string; type: string; docDate: number; currency: 'USD' | 'SYP'; total: number }[]>([]);
   useEffect(() => void call<typeof rows>('sales.recent').then(setRows), []);
+  const [openDoc, setOpenDoc] = useState<string | null>(null);
   return (
-    <Dialog title={t('sale.recent')} icon="receipt" onClose={onClose} wide>
+    <>
+    <Dialog title={t('sale.recent')} icon="receipt" onClose={onClose} wide subtitle={rows.length > 0 ? t('documents.view.hint') : undefined}>
       {rows.length === 0 ? <Empty icon="receipt" text={t('common.none')} /> : (
         <div className="card-flush">
           <table className="tbl">
             <thead><tr><th>{t('reports.col.number')}</th><th>{t('common.type')}</th><th>{t('common.date')}</th><th className="text-end">{t('common.total')}</th><th /></tr></thead>
             <tbody>
               {rows.map((r) => (
-                <tr key={r.id}>
-                  <td className="num font-semibold">{r.number}</td>
+                <tr
+                  key={r.id}
+                  className="row-link"
+                  title={t('documents.view.open')}
+                  tabIndex={0}
+                  onClick={() => setOpenDoc(r.id)}
+                  onKeyDown={(e) => e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), setOpenDoc(r.id))}
+                >
+                  <td className="num font-semibold text-brand-700">{r.number}</td>
                   <td><Badge tone={r.type === 'sales_return' ? 'amber' : 'neutral'}>{t(`documents.types.${r.type}`)}</Badge></td>
                   <td className="text-ink-500">{dateTime(r.docDate, fmt.lang)}</td>
                   <td className="num text-end font-semibold">{money({ currency: r.currency, minor: r.total }, fmt)}</td>
-                  <td className="text-end"><button className="btn btn-sm" onClick={() => void act(() => call('print.document', { id: r.id, format: 'receipt', copy: true }), t('common.done'))}><Icon name="printer" />{t('sale.reprint')}</button></td>
+                  <td className="text-end"><button className="btn btn-sm" onClick={(e) => { e.stopPropagation(); void act(() => call('print.document', { id: r.id, format: 'receipt', copy: true }), t('common.done')); }}><Icon name="printer" />{t('sale.reprint')}</button></td>
                 </tr>
               ))}
             </tbody>
@@ -514,6 +608,8 @@ function RecentDialog({ onClose }: { onClose: () => void }) {
         </div>
       )}
     </Dialog>
+    {openDoc && <DocumentDialog documentId={openDoc} onClose={() => setOpenDoc(null)} />}
+    </>
   );
 }
 

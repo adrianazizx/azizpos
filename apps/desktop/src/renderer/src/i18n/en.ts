@@ -51,6 +51,7 @@ const en: Strings = {
     drawer: 'Open drawer', drawerReason: 'Reason for opening the drawer without a sale',
     current: 'Shift is open', cash: 'Cash in the drawer', openTitle: 'Open a new shift', openHint: 'Count the cash in the drawer in each currency before you start.',
     closeHint: 'Count the cash in the drawer. Any difference from the expected amount shows on the Z report.', rateHint: 'SYP prices in this shift are worked out at this rate.', statusOpen: 'Open', statusClosed: 'Closed',
+    printFailed: 'Z report not printed: {{error}}', printed: 'Report sent to the printer',
   },
   catalog: {
     title: 'Items', newItem: 'New item', category: 'Category', categories: 'Categories', tax: 'Tax %', minQty: 'Minimum', maxQty: 'Maximum',
@@ -87,6 +88,7 @@ const en: Strings = {
     party_statement: 'Party statement', receivables_ageing: 'Receivables ageing', payables_ageing: 'Payables ageing', cash_box_movement: 'Cash box movement', expenses: 'Expenses',
     trial_balance: 'Trial balance', profit_and_loss: 'Profit and loss', balance_sheet: 'Balance sheet', exchange_realised: 'Realised exchange differences', exchange_unrealised: 'Unrealised exchange differences',
     price_impact: 'Price impact', rate_history: 'Rate history', audit_log: 'Audit log', documents: 'Documents',
+    batch_stock: 'Batches and expiry', serial_history: 'Serial number history', serialQuery: 'Serial number', serialHint: 'Type or scan the serial number',
     groupSales: 'Sales & profit', groupStock: 'Stock', groupParties: 'Customers & suppliers', groupCash: 'Cash & expenses', groupBooks: 'Accounts', groupAudit: 'Logs',
     today: 'Today', thisMonth: 'This month', lastMonth: 'Last month', noRows: 'No data for this period', pickParty: 'Choose a party', pickItem: 'Choose an item', rows: 'Rows: {{n}}', runHint: 'Choose the period, then press Show.',
     col: {
@@ -96,6 +98,7 @@ const en: Strings = {
       syp_amount: 'SYP', name: 'Name', carried_usd: 'Carried ($)', gain_usd: 'Gain/loss ($)', flag: '⚠', price_syp: 'Price (SYP)', cost_usd: 'Cost ($)',
       margin_before: 'Margin before', margin_after: 'Margin after', rate: 'Rate', user: 'User', action: 'Action', approved_by: 'Approved by', details: 'Details', party: 'Party', total: 'Total',
       currency: 'Currency', age_0_30: '0–30 days', age_31_60: '31–60', age_61_90: '61–90', age_90_plus: '90+',
+      batch: 'Batch', expiry: 'Expiry', days_left: 'Days left', serial: 'Serial no.',
     },
     kind: { cash: 'Cash box', receivable: 'Customer', payable: 'Supplier' },
   },
@@ -113,12 +116,20 @@ const en: Strings = {
     groupGeneral: 'General', groupData: 'Data', groupPeople: 'People', groupSystem: 'System',
   },
   recovery: { title: 'Database recovery', damaged: 'The database is damaged. Restore the latest backup, then sync with the server.', newer: 'The database comes from a newer version. Install the newer AzizPOS.', choose: 'Choose backup', restore: 'Restore' },
+  track: {
+    batch: 'Batch', expiry: 'Expiry date', serials: 'Serial numbers', serialsHint: 'One per line — scan or type', count: '{{got}} of {{need}}',
+    firstToExpire: 'First to expire', expired: 'Expired', daysLeft: '{{n}} days left', noBatch: 'No batch in stock',
+    scanSerial: 'Scan or type the serial number, then Enter', missing: 'Enter the serial numbers for: {{name}}', serialsTitle: 'Serial numbers — {{name}}',
+    notHere: 'Not in stock in this warehouse', pickFromStock: 'In stock', newBatch: 'New batch number', returnSerials: 'Choose the serial numbers coming back',
+  },
   documents: {
     types: {
       sales_invoice: 'Sales invoice', sales_return: 'Sales return', purchase_invoice: 'Purchase invoice', purchase_return: 'Purchase return', stock_transfer: 'Stock transfer', stock_adjustment: 'Stock adjustment',
       stocktake: 'Stocktake', opening_stock: 'Opening stock', receipt_voucher: 'Receipt', payment_voucher: 'Payment', expense_voucher: 'Expense', cash_transfer: 'Cash transfer',
       currency_exchange: 'Currency exchange', journal_voucher: 'Manual journal', opening_balances: 'Opening balances', revaluation: 'Revaluation', year_end_closing: 'Year-end closing', shift_variance: 'Shift variance',
     },
+    view: { title: '{{type}} {{number}}', open: 'View details', hint: 'Click a line to see its details', account: 'Account', memo: 'Description', rate: 'Exchange rate',
+      payments: 'Payments', paid: 'Paid', paidOut: 'Paid out', change: 'Change', onAccount: 'On account', returnOf: 'Return of', returns: 'Returns', returnedQty: '{{qty}} returned', user: 'By' },
   },
   permissions: {
     'sale.create': 'Sell', 'sale.credit': 'Sell on credit', 'sale.credit_over_limit': 'Exceed credit limit', 'sale.return': 'Returns', 'sale.discount_above_limit': 'Discount above limit', 'sale.void_draft': 'Void parked invoice',
@@ -141,6 +152,9 @@ const en: Strings = {
     approver_lacks_permission: 'The manager does not have this permission', password_required: 'Password required', password_too_short: 'Password too short', owner_role_locked: 'The owner role cannot be changed', role_missing: 'Role missing',
     view_rate_required: 'Enter the rate', item_required: 'Choose an item', party_required: 'Choose a party and currency', import_format: 'Unsupported file (xlsx or csv)', confirm_rate: 'Confirm the exchange rate',
     update_shift_open: 'Close the shift before updating', update_not_ready: 'Update not ready', update_wrong_file: 'This is not an AzizPOS installer', unknown_setting: 'Unknown setting', unknown_method: 'Unknown operation', forbidden: 'Forbidden',
+    batch_required: 'Enter the batch number for item {{code}}', serial_whole_qty: 'Item {{code}} is tracked by the piece: use a whole quantity', serials_count: 'Item {{code}}: {{need}} serial numbers needed, {{got}} entered',
+    serial_duplicate: 'Serial number {{serial}} is entered twice', serial_in_stock: 'Serial number {{serial}} is already in stock', serial_not_in_stock: 'Serial number {{serial}} is not in stock in this warehouse',
+    serial_not_on_invoice: 'Serial number {{serial}} is not on this invoice or was already returned'
   },
   import: { err: { code_missing: 'Code missing', name_missing: 'Name missing', currency: 'Unknown currency', cost: 'Invalid cost', price: 'Invalid price', quantity: 'Invalid quantity', min_qty: 'Invalid minimum', duplicate_code: 'Duplicate code in file', duplicate_barcode: 'Duplicate barcode in file', balanceUsd: 'Invalid USD balance', balanceSyp: 'Invalid SYP balance', creditLimitUsd: 'Invalid limit' }, warn: { no_price: 'No price' } },
 };

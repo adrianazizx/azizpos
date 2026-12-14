@@ -102,6 +102,34 @@ test('tour every screen', async () => {
     ids[it.code] = { itemId, unitId: d.units[0]?.id as string };
   }
   await inv('stock.adjust', { input: { kind: 'opening', warehouseId: null, notes: null, lines: ITEMS.map((it) => ({ itemId: ids[it.code]?.itemId, deltaQtyE3: it.stock * 1000, costUsd: it.cost * it.stock })) }, approvalToken: null });
+  // Tracked items (DECISIONS T38–T41): a TV sold by serial number, milk kept in batches.
+  for (const [code, ar, en, cat, usd, barcode, flags] of [
+    ['TV1', 'تلفاز ٣٢ بوصة', '32-inch TV', 3, 18_000, '6211000000123', { trackBatches: false, trackSerials: true }],
+    ['M1', 'حليب طويل الأجل ١ لتر', 'UHT milk 1 L', 1, 120, '6211000000130', { trackBatches: true, trackSerials: false }],
+  ] as const) {
+    const itemId = await inv<string>('catalog.save', {
+      item: {
+        id: null, code, nameAr: ar, nameEn: en, categoryId: cats[cat], taxBps: 0, minQtyE3: null, maxQtyE3: null, active: true, ...flags, notes: null,
+        units: [{ id: null, nameAr: 'قطعة', nameEn: 'Piece', factorE3: 1000, isBase: true, barcodes: [barcode] }],
+        prices: [{ unitIndex: 0, priceLevelId: retail, currency: 'USD', priceE4: usd * 100 }],
+      },
+      approvalToken: null,
+    });
+    const d = await inv<{ units: { id: string }[] }>('catalog.get', { id: itemId });
+    ids[code] = { itemId, unitId: d.units[0]?.id as string };
+  }
+  const soon = new Date(Date.now() + 12 * 86_400_000);
+  await inv('stock.adjust', {
+    input: {
+      kind: 'opening', warehouseId: null, notes: null,
+      lines: [
+        { itemId: ids.TV1?.itemId, deltaQtyE3: 3000, costUsd: 3 * 14_000, serials: ['TV-1001', 'TV-1002', 'TV-1003'] },
+        { itemId: ids.M1?.itemId, deltaQtyE3: 24_000, costUsd: 24 * 80, batchNo: 'L-SOON', expiryDate: Date.UTC(soon.getFullYear(), soon.getMonth(), soon.getDate()) },
+        { itemId: ids.M1?.itemId, deltaQtyE3: 24_000, costUsd: 24 * 80, batchNo: 'L-LATER', expiryDate: Date.UTC(soon.getFullYear() + 1, 2, 15) },
+      ],
+    },
+    approvalToken: null,
+  });
   const customers: string[] = [];
   for (const [code, ar, phone] of [['C1', 'أبو أحمد الحلبي', '0944 123 456'], ['C2', 'مطعم الياسمين', '0933 765 432'], ['C3', 'أم خالد', '0955 222 111']] as const) {
     customers.push(await inv<string>('parties.save', { id: null, code, nameAr: ar, nameEn: null, kind: 'customer', phone, address: null, creditLimitUsd: 50_000 }));
@@ -133,6 +161,20 @@ test('tour every screen', async () => {
     await scan.press('Enter');
     await page.waitForTimeout(120);
   }
+  // Milk comes from the batch that expires first; the TV asks for its serial number.
+  await scan.fill('6211000000130');
+  await scan.press('Enter');
+  await expect(page.getByRole('combobox', { name: 'الدفعة' })).toBeVisible();
+  await scan.fill('6211000000123');
+  await scan.press('Enter');
+  const serialBox = page.getByRole('textbox', { name: 'الأرقام التسلسلية' });
+  await expect(serialBox).toBeFocused();
+  await serialBox.fill('tv-1002');
+  await serialBox.press('Enter');
+  await expect(page.getByText('TV-1002').first()).toBeVisible();
+  await shot('05b-serial-dialog');
+  await serialBox.press('Enter'); // an empty Enter confirms
+  await expect(serialBox).toBeHidden();
   await scan.fill('شا');
   await page.waitForTimeout(400);
   await shot('04-sale-search');
@@ -178,6 +220,9 @@ test('tour every screen', async () => {
   await nav('التقارير', '16-reports');
   await page.getByRole('button', { name: 'عرض', exact: true }).first().click();
   await shot('17-report-result');
+  await page.getByRole('button', { name: 'الدفعات وتواريخ الانتهاء', exact: true }).click();
+  await expect(page.getByText('L-SOON').first()).toBeVisible();
+  await shot('17b-batch-report');
   await nav('الإعدادات', '18-settings');
 
   // The same screens left to right, in English.

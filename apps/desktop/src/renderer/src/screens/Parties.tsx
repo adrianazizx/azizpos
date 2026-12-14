@@ -6,6 +6,7 @@ import { dateTime, money, moneyInput, parseAmount } from '../lib/format';
 import { Dialog, Empty, Field, MoneyInput, SearchInput, Segmented, Toolbar, initials, useAction } from '../components/ui';
 import { Icon } from '../components/icons';
 import { partyBalance, type PartyRow } from '../components/pickers';
+import { DocumentDialog } from './DocumentDialog';
 
 export function Parties() {
   const { t } = useTranslation();
@@ -113,10 +114,12 @@ function StatementDialog({ party, onClose }: { party: PartyRow; onClose: () => v
   const { fmt } = useApp();
   const act = useAction();
   const [currency, setCurrency] = useState<'USD' | 'SYP'>('USD');
-  const [st, setSt] = useState<{ opening: number; closing: number; lines: { date: number; number: string | null; type: string | null; debit: number; credit: number; balance: number }[] } | null>(null);
+  const [st, setSt] = useState<{ opening: number; closing: number; lines: { date: number; documentId: string | null; number: string | null; type: string | null; debit: number; credit: number; balance: number }[] } | null>(null);
+  const [openDoc, setOpenDoc] = useState<string | null>(null);
   useEffect(() => void call<NonNullable<typeof st>>('parties.statement', { partyId: party.id, currency }).then(setSt), [party.id, currency]);
   const m = (v: number) => money({ currency, minor: v }, fmt);
   return (
+    <>
     <Dialog
       title={`${t('parties.statement')} — ${party.nameAr}`}
       icon="file"
@@ -126,6 +129,7 @@ function StatementDialog({ party, onClose }: { party: PartyRow; onClose: () => v
     >
       <div className="mb-4 flex items-center gap-3">
         <Segmented value={currency} onChange={setCurrency} options={[['USD', t('common.usd')], ['SYP', t('common.syp')]]} />
+        {st && st.lines.some((l) => l.documentId) && <span className="text-[12.5px] text-ink-400">{t('documents.view.hint')}</span>}
         {st && <div className="ms-auto text-[13px] text-ink-500">{t('reports.col.balance')}: <b className={`num text-[17px] ${st.closing < 0 ? 'text-amber-700' : 'text-ink-900'}`}>{m(st.closing)}</b></div>}
       </div>
       {st && (
@@ -135,7 +139,14 @@ function StatementDialog({ party, onClose }: { party: PartyRow; onClose: () => v
             <tbody>
               <tr className="bg-ink-25"><td colSpan={5} className="font-semibold text-ink-600">{t('reports.opening_balance')}</td><td className="num text-end font-semibold">{m(st.opening)}</td></tr>
               {st.lines.map((l, i) => (
-                <tr key={i}>
+                <tr
+                  key={i}
+                  className={l.documentId ? 'row-link' : undefined}
+                  title={l.documentId ? t('documents.view.open') : undefined}
+                  tabIndex={l.documentId ? 0 : undefined}
+                  onClick={l.documentId ? () => setOpenDoc(l.documentId) : undefined}
+                  onKeyDown={l.documentId ? (e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), setOpenDoc(l.documentId)) : undefined}
+                >
                   <td className="text-ink-600">{dateTime(l.date, fmt.lang)}</td><td className="num font-semibold">{l.number}</td><td>{l.type ? t(`documents.types.${l.type}`) : ''}</td>
                   <td className="num text-end">{l.debit ? m(l.debit) : ''}</td><td className="num text-end">{l.credit ? m(l.credit) : ''}</td><td className="num text-end font-bold">{m(l.balance)}</td>
                 </tr>
@@ -146,5 +157,7 @@ function StatementDialog({ party, onClose }: { party: PartyRow; onClose: () => v
         </div>
       )}
     </Dialog>
+    {openDoc && <DocumentDialog documentId={openDoc} onClose={() => setOpenDoc(null)} />}
+    </>
   );
 }

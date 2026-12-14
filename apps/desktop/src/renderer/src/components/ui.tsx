@@ -8,18 +8,30 @@ import { Icon, type IconName } from './icons';
 
 const SIZES = { sm: 'max-w-md', md: 'max-w-xl', lg: 'max-w-3xl', xl: 'max-w-6xl' } as const;
 
+/** Open dialogs, innermost last. Escape closes only the innermost one (dialogs can open on top of dialogs). */
+const openDialogs: symbol[] = [];
+
 export function Dialog({ title, subtitle, icon, onClose, children, wide, size, footer }: { title: string; subtitle?: ReactNode; icon?: IconName; onClose: () => void; children: ReactNode; wide?: boolean | 'xl'; size?: keyof typeof SIZES; footer?: ReactNode }) {
   const { t } = useTranslation();
+  const close = useRef(onClose);
   useEffect(() => {
+    close.current = onClose;
+  });
+  useEffect(() => {
+    const me = Symbol('dialog');
+    openDialogs.push(me);
     const k = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && openDialogs[openDialogs.length - 1] === me) {
         e.stopPropagation();
-        onClose();
+        close.current();
       }
     };
     window.addEventListener('keydown', k, true);
-    return () => window.removeEventListener('keydown', k, true);
-  }, [onClose]);
+    return () => {
+      window.removeEventListener('keydown', k, true);
+      openDialogs.splice(openDialogs.indexOf(me), 1);
+    };
+  }, []);
   const width = SIZES[size ?? (wide === 'xl' ? 'xl' : wide ? 'lg' : 'sm')];
   return (
     <div className="fixed inset-0 z-50 flex animate-fade-in items-center justify-center bg-ink-950/45 p-6 backdrop-blur-[2px]" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>

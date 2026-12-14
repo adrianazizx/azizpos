@@ -402,9 +402,9 @@ export async function runImport(ctx: AppContext, file: string, raw: unknown, onP
   }
 
   const positive = openingStock.filter((l) => l.deltaQtyE3 > 0);
-  if (positive.length) postAdjustmentDocument(ctx, { kind: 'opening', warehouseId: o.warehouseId ?? null, lines: positive, notes: `import ${path.basename(file)}` });
+  if (positive.length) postAdjustmentDocument(ctx, { kind: 'opening', warehouseId: o.warehouseId ?? null, lines: positive, notes: `import ${path.basename(file)}` }, null, 'opening_stock', { tracking: 'skip' });
   const negative = openingStock.filter((l) => l.deltaQtyE3 < 0).map((l) => ({ itemId: l.itemId, deltaQtyE3: l.deltaQtyE3 }));
-  if (negative.length) postAdjustmentDocument(ctx, { kind: 'adjustment', warehouseId: o.warehouseId ?? null, lines: negative, notes: `import ${path.basename(file)} (negative stock)` });
+  if (negative.length) postAdjustmentDocument(ctx, { kind: 'adjustment', warehouseId: o.warehouseId ?? null, lines: negative, notes: `import ${path.basename(file)} (negative stock)` }, null, 'stock_adjustment', { tracking: 'skip' });
   if (openingBalances.length) postOpeningBalancesDocument(ctx, { lines: openingBalances, rateE4: rate, notes: `import ${path.basename(file)}` });
   ctx.audit('import.run', { details: { target: o.target, file: path.basename(file), ...report.summary } });
   return report;

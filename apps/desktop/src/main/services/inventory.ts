@@ -16,6 +16,7 @@ import { requireRate } from './rates';
 import { tillBoxes } from './shifts';
 import { WAREHOUSE_MAIN_ID } from './setup';
 import { getShopSetting } from './settings';
+import { resolveTracking, trackingFields, type LineTracking } from './tracking';
 
 const NO_CASH_ROUNDING: CashRoundingConfig = { USD: { stepMinor: 1, direction: 'nearest' }, SYP: { stepMinor: 1, direction: 'nearest' } };
 const currency = z.enum(['USD', 'SYP']);
@@ -31,7 +32,7 @@ function unitsOf(ctx: AppContext, unitIds: string[]) {
 
 const baseQty = (qtyE3: number, factorE3: number) => Number((BigInt(qtyE3) * BigInt(factorE3)) / 1000n);
 
-function warehouseOrDefault(ctx: AppContext, id?: string | null): string {
+export function warehouseOrDefault(ctx: AppContext, id?: string | null): string {
   if (id) {
     const w = ctx.repo.getById('warehouses', id);
     assert(w && !w.deletedAt && w.active, 'errors.not_found');
@@ -56,6 +57,7 @@ export const purchaseInput = z.object({
         qtyE3: z.number().int().positive(),
         unitCostE4: z.number().int().nonnegative(),
         discount: discountSchema.nullable().optional(),
+        ...trackingFields,
       }),
     )
     .min(1)
@@ -109,6 +111,11 @@ export function postPurchaseDocument(ctx: AppContext, raw: unknown, approval?: A
     const u = unit(l.unitId, l.itemId);
     return { ...l, factorE3: u.factorE3, baseQtyE3: baseQty(l.qtyE3, u.factorE3) };
   });
+  const tracking = resolveTracking(
+    ctx,
+    lines.map((l) => ({ ...l, direction: input.kind === 'purchase' ? 'in' : 'out' })),
+    warehouseId,
+  ).lines;
 
   return ctx.repo.tx(() => {
     const r = postPurchase({
@@ -161,6 +168,7 @@ export function postPurchaseDocument(ctx: AppContext, raw: unknown, approval?: A
         costUsd: r.lineCosts[i] ?? 0,
         currency: input.currency,
         amount: totals.lines[i]!.net.minor,
+        ...tracking[i],
       })),
       payments: [
         ...settlement.tenders.map((p) => ({ kind: 'tender' as const, cashBoxId: cashBoxes[p.money.currency], currency: p.money.currency, amount: input.kind === 'purchase' ? -p.money.minor : p.money.minor, rateE4: rate, usd: input.kind === 'purchase' ? -p.usd.minor : p.usd.minor })),
@@ -182,23 +190,39 @@ export function postPurchaseDocument(ctx: AppContext, raw: unknown, approval?: A
 export const adjustmentInput = z.object({
   kind: z.enum(['adjustment', 'opening']),
   warehouseId: z.string().nullable().optional(),
-  lines: z.array(z.object({ itemId: z.string(), deltaQtyE3: z.number().int(), costUsd: z.number().int().nonnegative().nullable().optional() })).min(1).max(5000),
+  lines: z.array(z.object({ itemId: z.string(), deltaQtyE3: z.number().int(), costUsd: z.number().int().nonnegative().nullable().optional(), ...trackingFields })).min(1).max(5000),
   notes: z.string().max(1000).nullable().optional(),
 });
 
-export function postAdjustmentDocument(ctx: AppContext, raw: unknown, approval?: Approval | null, type: 'stock_adjustment' | 'opening_stock' | 'stocktake' = 'stock_adjustment') {
+const NO_TRACKING: LineTracking = { batchNo: null, expiryDate: null, serialNo: null };
+
+/**
+ * Post an adjustment, opening stock or stocktake. `tracking: 'skip'` (stocktake counts and the
+ * import wizard) records no batch or serial: those quantities stay untracked (DECISIONS T40).
+ */
+export function postAdjustmentDocument(ctx: AppContext, raw: unknown, approval?: Approval | null, type: 'stock_adjustment' | 'opening_stock' | 'stocktake' = 'stock_adjustment', opts: { tracking?: 'enforce' | 'skip' } = {}) {
   ctx.require(type === 'stocktake' ? 'stocktake.post' : 'stock.adjust', approval);
   const input = adjustmentInput.parse(raw);
   const docType = input.kind === 'opening' ? 'opening_stock' : type;
   const warehouseId = warehouseOrDefault(ctx, input.warehouseId);
   const rate = requireRate(ctx).rateE4;
+  const moving = input.lines.map((l, i) => ({ l, i })).filter(({ l }) => l.deltaQtyE3 !== 0);
+  const resolved =
+    opts.tracking === 'skip'
+      ? []
+      : resolveTracking(
+          ctx,
+          moving.map(({ l }) => ({ ...l, baseQtyE3: Math.abs(l.deltaQtyE3), direction: l.deltaQtyE3 > 0 ? 'in' : 'out' })),
+          warehouseId,
+        ).lines;
+  const tracking = input.lines.map((_, i) => resolved[moving.findIndex((x) => x.i === i)] ?? NO_TRACKING);
   return ctx.repo.tx(() => {
     const r = postAdjustment({ kind: input.kind, lines: input.lines, warehouseId, rate, costs: (id) => getCostState(ctx, id) });
     const totalUsd = r.movements.reduce((a, m) => a + m.costUsd, 0);
     const posted = persistPosted(ctx, {
       type: docType,
       header: { warehouseId, currency: 'USD', rateE4: rate, total: totalUsd, totalUsd, notes: input.notes ?? null },
-      lines: input.lines.map((l, i) => ({ itemId: l.itemId, qtyE3: l.deltaQtyE3, baseQtyE3: l.deltaQtyE3, factorE3: 1000, costUsd: r.lineCosts[i] ?? 0, currency: 'USD' as const, amount: r.lineCosts[i] ?? 0 })),
+      lines: input.lines.map((l, i) => ({ itemId: l.itemId, qtyE3: l.deltaQtyE3, baseQtyE3: l.deltaQtyE3, factorE3: 1000, costUsd: r.lineCosts[i] ?? 0, currency: 'USD' as const, amount: r.lineCosts[i] ?? 0, ...tracking[i] })),
       movements: r.movements,
       costStates: r.costStates,
       journal: r.journal,
@@ -262,7 +286,7 @@ export function postStocktake(ctx: AppContext, raw: unknown, approval?: Approval
   const preview = previewStocktake(ctx, input);
   const lines = preview.lines.filter((l) => l.deltaQtyE3 !== 0).map((l) => ({ itemId: l.itemId, deltaQtyE3: l.deltaQtyE3 }));
   if (lines.length === 0) return null;
-  return postAdjustmentDocument(ctx, { kind: 'adjustment', warehouseId: preview.warehouseId, lines, notes: input.notes ?? 'stocktake' }, approval, 'stocktake');
+  return postAdjustmentDocument(ctx, { kind: 'adjustment', warehouseId: preview.warehouseId, lines, notes: input.notes ?? 'stocktake' }, approval, 'stocktake', { tracking: 'skip' });
 }
 
 /* ---------------- Transfers ---------------- */
@@ -270,7 +294,7 @@ export function postStocktake(ctx: AppContext, raw: unknown, approval?: Approval
 export const transferInput = z.object({
   fromWarehouseId: z.string(),
   toWarehouseId: z.string(),
-  lines: z.array(z.object({ itemId: z.string(), unitId: z.string(), qtyE3: z.number().int().positive() })).min(1).max(5000),
+  lines: z.array(z.object({ itemId: z.string(), unitId: z.string(), qtyE3: z.number().int().positive(), batchNo: trackingFields.batchNo, serials: trackingFields.serials })).min(1).max(5000),
   notes: z.string().max(1000).nullable().optional(),
 });
 
@@ -289,13 +313,19 @@ export function postTransferDocument(ctx: AppContext, raw: unknown) {
     const u = unit(l.unitId, l.itemId);
     return { ...l, factorE3: u.factorE3, baseQtyE3: baseQty(l.qtyE3, u.factorE3) };
   });
+  // A transfer's line carries the batch/serials, so both of its movements move them.
+  const tracking = resolveTracking(
+    ctx,
+    lines.map((l) => ({ ...l, direction: 'out' as const })),
+    input.fromWarehouseId,
+  ).lines;
   return ctx.repo.tx(() => {
     const r = postTransfer({ lines, fromWarehouseId: input.fromWarehouseId, toWarehouseId: input.toWarehouseId, costs: (id) => getCostState(ctx, id) });
     const totalUsd = r.lineCosts.reduce((a, b) => a + b, 0);
     return persistPosted(ctx, {
       type: 'stock_transfer',
       header: { warehouseId: input.fromWarehouseId, toWarehouseId: input.toWarehouseId, currency: 'USD', rateE4: rate, total: totalUsd, totalUsd, notes: input.notes ?? null },
-      lines: lines.map((l, i) => ({ itemId: l.itemId, unitId: l.unitId, qtyE3: l.qtyE3, factorE3: l.factorE3, baseQtyE3: l.baseQtyE3, costUsd: r.lineCosts[i] ?? 0 })),
+      lines: lines.map((l, i) => ({ itemId: l.itemId, unitId: l.unitId, qtyE3: l.qtyE3, factorE3: l.factorE3, baseQtyE3: l.baseQtyE3, costUsd: r.lineCosts[i] ?? 0, ...tracking[i] })),
       movements: r.movements,
       journal: r.journal,
     });
