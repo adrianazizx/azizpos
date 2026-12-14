@@ -1,5 +1,5 @@
 /**
- * What an item costs (DECISIONS T50). Read-only: the books keep weighted-average cost
+ * What an item costs (DECISIONS T51). Read-only: the books keep weighted-average cost
  * (T6); this adds the LAST cost from supplier invoices next to it, the history of purchase
  * costs, and the margin booked on every sale, so the owner can price from the last cost.
  *

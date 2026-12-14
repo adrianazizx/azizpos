@@ -2,7 +2,7 @@ import { big, divRound, num } from './round';
 import { BPS, QTY_SCALE, UNIT_EXTRA_SCALE, type UnitAmount } from './money';
 
 /**
- * Cost and margin helpers for pricing (DECISIONS T50). The books stay on weighted-average
+ * Cost and margin helpers for pricing (DECISIONS T51). The books stay on weighted-average
  * cost; these only describe a cost: the last purchase cost per base unit, the cost of a
  * larger unit, and the profit a price leaves over a cost.
  */

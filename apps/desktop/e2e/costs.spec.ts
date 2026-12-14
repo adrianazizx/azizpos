@@ -1,5 +1,5 @@
 /**
- * Item cost through the Arabic UI (DECISIONS T50–T51), with the owner's example: 4 steam irons
+ * Item cost through the Arabic UI (DECISIONS T51–T52), with the owner's example: 4 steam irons
  * bought at $5, 2 sold, then 2 bought at $10 (last cost $10, average $7.50), 1 more sold.
  * Checks the item form (cost strip, margin hints, purchase history, sale margins), the item
  * list, the last-cost hint on a purchase line, the review-prices dialog after posting, and

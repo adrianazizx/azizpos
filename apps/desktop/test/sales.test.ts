@@ -101,3 +101,65 @@ describe('a full day at the till', () => {
     expect(() => postSaleDocument(ctx, { ...small, lines: [{ ...small.lines[0]!, priceOverrideE4: 1 }] }, { tenders: [{ currency: 'USD', minor: 950 }], changeCurrency: 'USD' })).toThrow(/permission/);
   });
 });
+
+describe('returns against an invoice sold partly on credit', () => {
+  it('hand back at most the cash the customer paid; the rest comes off their account', async () => {
+    const { ctx } = await newShop();
+    const mixer = makeItem(ctx, { code: 'A002', nameAr: 'خلاط كهربائي', priceUsdE4: 270_000 });
+    postAdjustmentDocument(ctx, { kind: 'opening', lines: [{ itemId: mixer, deltaQtyE3: 10_000, costUsd: 15_000 }] });
+    openShift(ctx, { counts: { USD: 10_000, SYP: 1_000_000 } });
+    const cust = makeCustomer(ctx, 'C1', 100_000);
+    const unit = baseUnitOf(ctx, mixer);
+
+    // 2 x $27.00 = $54.00: $20.00 paid, $34.00 on credit.
+    const sale = postSaleDocument(ctx, { currency: 'USD', partyId: cust, lines: [{ itemId: mixer, unitId: unit, qtyE3: 2000 }] }, { tenders: [{ currency: 'USD', minor: 2_000 }], changeCurrency: 'USD', credit: true });
+    expect(customerDebtUsd(ctx, cust)).toBe(3_400);
+    const inv = findInvoice(ctx, sale.number);
+    expect(inv.payment).toEqual({ paid: 2_000, refunded: 0, debtUsd: 3_400, cashLimit: 2_000 });
+    const line = inv.lines[0]!;
+    const ret = (qtyE3: number, tenders: { currency: 'USD' | 'SYP'; minor: number }[]) =>
+      postReturnDocument(ctx, { originalId: inv.document.id, lines: [{ originalLineId: line.id, qtyE3 }], refund: { tenders, changeCurrency: 'USD', toAccount: false } });
+
+    // Cannot hand back the full $54.00, nor $20.00 + 1 pound.
+    expect(() => ret(2000, [{ currency: 'USD', minor: 5_400 }])).toThrow(/refund_exceeds_paid/);
+    expect(() => ret(1000, [{ currency: 'USD', minor: 2_000 }, { currency: 'SYP', minor: 100 }])).toThrow(/refund_exceeds_paid/);
+
+    // Return one: $20.00 handed back (as 2,300 SYP at 115), the other $7.00 off the account.
+    const r1 = ret(1000, [{ currency: 'SYP', minor: 230_000 }]);
+    expect(r1.totals.total).toEqual({ currency: 'USD', minor: 2_700 });
+    expect(r1.settlement.debt?.usd.minor).toBe(700);
+    expect(customerDebtUsd(ctx, cust)).toBe(2_700);
+    expect(findInvoice(ctx, sale.number).payment).toEqual({ paid: 2_000, refunded: 2_000, debtUsd: 3_400, cashLimit: 0 });
+
+    // Nothing paid is left: the second one comes off the account in full, with no cash.
+    expect(() => ret(1000, [{ currency: 'USD', minor: 100 }])).toThrow(/refund_exceeds_paid/);
+    const r2 = ret(1000, []);
+    expect(r2.settlement.debt?.usd.minor).toBe(2_700);
+    expect(customerDebtUsd(ctx, cust)).toBe(0);
+    expect(unbalancedEntries(ctx)).toBe(0);
+  });
+
+  it('an invoice paid in full has no cap, and one paid in SYP is capped at what that was worth', async () => {
+    const { ctx } = await newShop();
+    const mixer = makeItem(ctx, { code: 'A002', nameAr: 'خلاط كهربائي', priceUsdE4: 270_000 });
+    postAdjustmentDocument(ctx, { kind: 'opening', lines: [{ itemId: mixer, deltaQtyE3: 10_000, costUsd: 15_000 }] });
+    openShift(ctx, { counts: { USD: 10_000, SYP: 1_000_000 } });
+    const cust = makeCustomer(ctx, 'C1', 100_000);
+    const unit = baseUnitOf(ctx, mixer);
+
+    const cashSale = postSaleDocument(ctx, { currency: 'USD', partyId: cust, lines: [{ itemId: mixer, unitId: unit, qtyE3: 1000 }] }, { tenders: [{ currency: 'USD', minor: 2_700 }], changeCurrency: 'USD' });
+    expect(findInvoice(ctx, cashSale.number).payment.cashLimit).toBeNull();
+
+    // $27.00 with 1,150.00 SYP (= $10.00 at 115) paid and $17.00 on credit.
+    const sale = postSaleDocument(ctx, { currency: 'USD', partyId: cust, lines: [{ itemId: mixer, unitId: unit, qtyE3: 1000 }] }, { tenders: [{ currency: 'SYP', minor: 115_000 }], changeCurrency: 'SYP', credit: true });
+    const inv = findInvoice(ctx, sale.number);
+    expect(inv.payment).toEqual({ paid: 1_000, refunded: 0, debtUsd: 1_700, cashLimit: 1_000 });
+    const ret = (tenders: { currency: 'USD' | 'SYP'; minor: number }[]) =>
+      postReturnDocument(ctx, { originalId: inv.document.id, lines: [{ originalLineId: inv.lines[0]!.id, qtyE3: 1000 }], refund: { tenders, changeCurrency: 'SYP', toAccount: false } });
+    expect(() => ret([{ currency: 'SYP', minor: 116_000 }])).toThrow(/refund_exceeds_paid/);
+    const r = ret([{ currency: 'SYP', minor: 115_000 }]);
+    expect(r.settlement.debt?.usd.minor).toBe(1_700);
+    expect(customerDebtUsd(ctx, cust)).toBe(0);
+    expect(unbalancedEntries(ctx)).toBe(0);
+  });
+});

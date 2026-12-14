@@ -1,4 +1,4 @@
-/** Cost data shown to users with `cost.view` (DECISIONS T50). Amounts: USD cents; unit costs and prices: USD e4 per base unit. */
+/** Cost data shown to users with `cost.view` (DECISIONS T51). Amounts: USD cents; unit costs and prices: USD e4 per base unit. */
 
 export interface CostPoint {
   /** USD e4 per base unit. */

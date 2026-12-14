@@ -28,7 +28,7 @@ export function Purchases() {
   const [credit, setCredit] = useState(true);
   const [invoiceNo, setInvoiceNo] = useState('');
   const [preview, setPreview] = useState<{ totals: { total: { currency: 'USD' | 'SYP'; minor: number } } } | null>(null);
-  // Last and average cost of the items on the lines (T50), and the items to re-price after posting.
+  // Last and average cost of the items on the lines (T51), and the items to re-price after posting.
   const [costs, setCosts] = useState<Map<string, CostSummary>>(new Map());
   const [review, setReview] = useState<CostSummary[] | null>(null);
   const [editItem, setEditItem] = useState<string | null>(null);

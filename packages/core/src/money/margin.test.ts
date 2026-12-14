@@ -3,7 +3,7 @@ import { costChangeBps, costPerBaseUnit, unitCost, unitMargin } from '../index';
 
 const usd = (e4: number) => ({ currency: 'USD' as const, e4 });
 
-describe('cost and margin helpers (T50)', () => {
+describe('cost and margin helpers (T51)', () => {
   it('cost per base unit from a total and a quantity', () => {
     expect(costPerBaseUnit(1_000, 2_000)).toEqual(usd(50_000)); // 2 for $10.00 -> $5.0000
     expect(costPerBaseUnit(1_000, 12_000)).toEqual(usd(8_333)); // 10 @ $1 + 2 free -> $0.8333

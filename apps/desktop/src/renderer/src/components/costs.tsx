@@ -1,5 +1,5 @@
 /**
- * What an item costs (DECISIONS T50): last purchase cost beside the average, purchase
+ * What an item costs (DECISIONS T51): last purchase cost beside the average, purchase
  * history, the margin booked on each sale, and live margin hints while pricing.
  * Everything here is shown only with the `cost.view` permission.
  */

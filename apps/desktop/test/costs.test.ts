@@ -28,7 +28,7 @@ async function shop(): Promise<{ ctx: AppContext; clock: TestClock; iron: string
   return { ctx, clock, iron, sup };
 }
 
-describe('item cost: last cost, average and real margins (T50)', () => {
+describe('item cost: last cost, average and real margins (T51)', () => {
   it("owner's example: 2 bought at $5 and sold, then 2 bought at $10", async () => {
     const { ctx, clock, iron, sup } = await shop();
     const piece = baseUnitOf(ctx, iron);

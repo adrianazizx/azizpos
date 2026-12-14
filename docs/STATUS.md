@@ -49,7 +49,7 @@ _A new session resumes from this file. Keep it current._
 - The first Windows run found that backups failed on Windows (fsync on a read-only handle); fixed.
 
 ## Done since the last status
-- **Item cost: last cost, average, purchase history, real margins (2026-12-15)**, DECISIONS T50–T51: the item
+- **Item cost: last cost, average, purchase history, real margins (2026-12-15)**, DECISIONS T51–T52: the item
   form (with `cost.view`) shows last cost (newest purchase invoice, change vs the previous one), average cost and
   stock value above the prices, a hint when last ≠ average, and the profit and margin on the last cost under every
   price. New tabs: *Cost & purchases* (every purchase with cost per piece in USD and the change) and *Sales & margins*
@@ -59,6 +59,10 @@ _A new session resumes from this file. Keep it current._
   (`services/costs.ts`, `costs.summary`/`costs.item`), no schema or sync change. Tests: `test/costs.test.ts`,
   `packages/core/src/money/margin.test.ts`, `e2e/costs.spec.ts`. Branch `item-cost-history` (PR #5), with `main`
   merged in after batches/Z reports (PR #4); the purchase line shows the last cost under the cost and the batch row below.
+- **Returns against credit invoices (2026-12-14)**: cash handed back is capped at what the customer paid on
+  the invoice (less earlier refunds); the rest comes off their account (DECISIONS T50). The return dialog
+  shows paid / on credit / already refunded / most cash to give back. Two new desktop tests; the e2e tour
+  now opens this dialog on a partly paid credit invoice (`07e`, `07f` screenshots).
 - **Barcode labels (2026-12-14)**, DECISIONS T45–T49: item form → **Generate** (توليد) creates an unused in-store
   EAN-13 for a unit; **Save & print label**. Item list → tick items → **Print labels**: template (with an exact preview),
   unit and quantity per item, label printer or A4 sheet. Settings → Printing: **Label printer** (Windows driver / TSPL /

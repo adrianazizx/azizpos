@@ -420,7 +420,7 @@ export function runReport(ctx: AppContext, raw: unknown): ReportResult {
       ], rows, [`rate:${current}->${newRate}`]);
     }
     case 'cost_changes': {
-      // Items whose last purchase cost moved (T50): price them from the last cost.
+      // Items whose last purchase cost moved (T51): price them from the last cost.
       const rate = requireRate(ctx).rateE4;
       const rows = costChanges(ctx, from, to)
         .map((c) => {
