@@ -48,11 +48,15 @@ export function ShiftScreen() {
   }, t('common.done'));
 
   const close = () => act(async () => {
-    const r = await withApproval((tok) => call<{ report: Report; backupError: string | null }>('shifts.close', { counts: counts(), approvalToken: tok.approvalToken ?? null }));
+    const r = await withApproval((tok) => call<{ report: Report; backupError: string | null; printError: string | null }>('shifts.close', { counts: counts(), approvalToken: tok.approvalToken ?? null }));
     setReport(r.report);
     if (r.backupError) toast(t('shift.backupFailed', { error: r.backupError }), 'error');
+    if (r.printError) toast(t('shift.printFailed', { error: r.printError }), 'error');
     await refresh();
   }, t('common.done'));
+
+  /** X report (open shift) or Z report (closed shift) on the receipt printer. */
+  const printReport = (id: string) => act(() => call('print.shiftReport', { id }), t('shift.printed'));
 
   const needConfirm = !!settings?.shop['currency.confirmRateOnShiftOpen'];
   const usdM = (v: number) => money({ currency: 'USD', minor: v }, fmt);
@@ -74,7 +78,7 @@ export function ShiftScreen() {
             <div className="text-[13px] text-emerald-800/80">{t('shift.openedAt')} {dateTime(shift.openedAt, fmt.lang)}</div>
           </div>
           <button className="btn" onClick={() => setDrawer(true)}><Icon name="drawer" />{t('shift.drawer')}</button>
-          <button className="btn" onClick={() => window.print()}><Icon name="printer" />{t('shift.xReport')}</button>
+          <button className="btn" onClick={() => void printReport(shift.id)}><Icon name="printer" />{t('shift.xReport')}</button>
         </div>
       ) : null}
 
@@ -84,7 +88,7 @@ export function ShiftScreen() {
             <div className="flex items-center gap-3">
               <h2 className="text-[16px] font-bold">{t('shift.zReport')}</h2>
               <span className="text-[13px] text-ink-500">{dateTime(report.shift.openedAt, fmt.lang)} — {dateTime(report.shift.closedAt, fmt.lang)}</span>
-              <button className="btn btn-sm ms-auto" onClick={() => window.print()}><Icon name="printer" />{t('common.print')}</button>
+              <button className="btn btn-sm ms-auto" onClick={() => void printReport(report.shift.id)}><Icon name="printer" />{t('common.print')}</button>
               <button className="btn btn-ghost btn-sm btn-icon" onClick={() => setReport(null)} aria-label={t('common.close')}><Icon name="x" /></button>
             </div>
           )}
