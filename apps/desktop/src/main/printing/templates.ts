@@ -1,10 +1,9 @@
 /**
- * Printable HTML (spec §8): 80/58 mm receipt, A4/A5 invoice, party statement, barcode labels.
+ * Printable HTML (spec §8): 80/58 mm receipt, A4/A5 invoice, party statement (labels: src/shared/labels.ts).
  * Rendered by Chromium so Arabic shaping is always correct. Self-contained: the font is
  * embedded, no network.
  */
 import { divRound, formatMoney, formatScaled, toArabicDigits, type Money, type SypUnit, type DigitStyle } from '@azizpos/core';
-import { code128Svg } from './code128';
 
 export interface PrintFormat {
   readonly sypUnit: SypUnit;
@@ -256,27 +255,4 @@ export function statementHtml(d: StatementData, f: PrintFormat, fontCss: string)
     <tbody><tr><td colspan="5">${esc(L.opening)}</td><td class="e">${m(d.opening)}</td></tr>${rows}
     <tr class="b"><td colspan="5">${esc(L.closing)}</td><td class="e">${m(d.closing)}</td></tr></tbody></table></div>`;
   return page(html, baseCss(fontCss, 'A4'), f.lang);
-}
-
-export interface LabelData {
-  readonly name: string;
-  readonly price: Money | null;
-  readonly barcode: string;
-  readonly copies: number;
-}
-
-/** Barcode labels: an A4 sheet (3 x 8) or a roll of 50 x 30 mm labels. */
-export function labelsHtml(labels: readonly LabelData[], f: PrintFormat, opts: { layout: 'a4-3x8' | 'roll-50x30'; fontCss: string }): string {
-  const cells = labels.flatMap((l) => Array.from({ length: Math.max(1, l.copies) }, () => l));
-  const cell = (l: LabelData) => `<div class="label"><div class="name">${esc(l.name)}</div>
-    <div class="bc">${code128Svg(l.barcode, { moduleWidth: 1.2, height: 34 })}</div><div class="code">${esc(l.barcode)}</div>
-    ${l.price ? `<div class="price">${money(l.price, f)}</div>` : ''}</div>`;
-  const a4 = opts.layout === 'a4-3x8';
-  const css = `${baseCss(opts.fontCss, a4 ? 'A4' : '50mm 30mm')}
-    .sheet { display: grid; grid-template-columns: ${a4 ? 'repeat(3, 70mm)' : '50mm'}; ${a4 ? 'grid-auto-rows: 37mm; padding: 0 0;' : ''} }
-    .label { ${a4 ? 'height:37mm;' : 'height:30mm;page-break-after:always;'} padding: 1.5mm; overflow: hidden; text-align: center; font-size: 9px; }
-    .label .name { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .label .bc svg { max-width: 100%; height: 34px; } .label .code { font-size: 8px; direction: ltr; }
-    .label .price { font-size: 13px; font-weight: 700; }`;
-  return page(`<div class="sheet">${cells.map(cell).join('')}</div>`, css, f.lang);
 }

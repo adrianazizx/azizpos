@@ -27,6 +27,8 @@ _A new session resumes from this file. Keep it current._
   a real Windows 10 PC yet.
 - Vercel + Neon deployment, the Neon–Vercel integration variable names, Neon PITR window.
 - Real receipt printer, cash drawer and barcode scanner.
+- Real label printer (Windows driver, TSPL, ZPL): use Settings → Printing → Label printer → Test label on the shop PC.
+  If a TSPL label prints black and white swapped, the bit inversion in `printing/labelcmd.ts` is the one line to change.
 - Performance on the shop's hard-disk PC (numbers above are from an SSD).
 
 ## Where the project lives (2026-12-01)
@@ -47,6 +49,14 @@ _A new session resumes from this file. Keep it current._
 - The first Windows run found that backups failed on Windows (fsync on a read-only handle); fixed.
 
 ## Done since the last status
+- **Barcode labels (2026-12-14)**, DECISIONS T45–T49: item form → **Generate** (توليد) creates an unused in-store
+  EAN-13 for a unit; **Save & print label**. Item list → tick items → **Print labels**: template (with an exact preview),
+  unit and quantity per item, label printer or A4 sheet. Settings → Printing: **Label printer** (Windows driver / TSPL /
+  ZPL, dpi, gap, rotate, test label) and **Label templates** with a designer (sticker size presets or custom, add any
+  product field, drag, resize, font, alignment, prefix text, price level). Tests: `test/labels.test.ts`,
+  `src/shared/labels.test.ts`, `src/shared/barcode/barcode.test.ts`, `src/main/printing/labelcmd.test.ts`, and
+  `e2e/labels.spec.ts` (Arabic UI, screenshots in `test-results/labels/`; nothing is printed). Merged on
+  `main` (PR #3), then merged into the batches/Z-report branch.
 - **Open an invoice from a statement or a report (2026-12-14)**, DECISIONS T44: in Customers & suppliers → Statement,
   clicking (or Enter on) a line opens that document read-only; in Reports, document numbers are links to it
   (documents, item movement, serial history, party statement, cash box movement, realised exchange); on the Sale

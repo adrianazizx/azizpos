@@ -28,6 +28,8 @@ import * as exporter from '../services/exporter';
 import * as rates from '../services/rates';
 import * as clock from '../services/clock';
 import * as settings from '../services/settings';
+import * as labels from '../services/labels';
+import { driverFor } from '../printing/drivers';
 import { listAccounts } from '../services/accounts';
 import { setupNewShop } from '../services/setup';
 import { enrol, finishJoin } from '../services/sync';
@@ -111,9 +113,9 @@ export const METHODS: Record<string, Method> = {
     if (!(a.key in settings.SHOP_DEFAULTS)) throw new AppError('errors.unknown_setting');
     settings.setShopSetting(rt.ctx, a.key as keyof settings.ShopSettings, a.value as never);
   }),
-  'settings.setDevice': m(z.record(z.string(), z.unknown()), (rt, a) => {
+  'settings.setDevice': m(settings.deviceSettingsPatch, (rt, a) => {
     rt.ctx.requireSession();
-    const patch = a as Partial<settings.DeviceSettings>;
+    const patch: Partial<settings.DeviceSettings> = a;
     if ('apiUrl' in patch || 'syncEnabled' in patch) rt.ctx.require('sync.manage');
     if ('backupDir' in patch) rt.ctx.require('backup.create');
     const next = settings.setDeviceSettings(rt.ctx, patch);
@@ -143,6 +145,7 @@ export const METHODS: Record<string, Method> = {
   'catalog.get': m(id, (rt, a) => catalog.getItem(rt.ctx, a.id)),
   'catalog.barcode': m(z.object({ code: z.string().max(64) }), (rt, a) => catalog.lookupBarcode(rt.ctx, a.code)),
   'catalog.save': m(z.object({ item: z.unknown(), approvalToken: token }), (rt, a) => catalog.saveItem(rt.ctx, a.item, approval(rt, a.approvalToken, 'price.edit'))),
+  'catalog.generateBarcode': m(z.undefined(), (rt) => catalog.generateBarcode(rt.ctx)),
   'catalog.delete': m(id, (rt, a) => catalog.deleteItem(rt.ctx, a.id)),
   'catalog.rebuildSearch': m(z.undefined(), (rt) => {
     rt.ctx.require('catalog.edit');
@@ -289,14 +292,19 @@ export const METHODS: Record<string, Method> = {
     const html = printing.statementDocHtml(rt.ctx, a);
     await rt.printer().print({ html, printerName: settings.getDeviceSettings(rt.ctx).printerName, page: 'A4' });
   }),
-  'print.labels': m(
-    z.object({ items: z.array(z.object({ itemId: z.string(), unitId: z.string().nullable().optional(), copies: z.number().int().min(1).max(500) })).min(1).max(500), layout: z.enum(['a4-3x8', 'roll-50x30']), priceLevelId: z.string() }),
-    async (rt, a) => {
-      const html = printing.labelsDocHtml(rt.ctx, a);
-      const dev = settings.getDeviceSettings(rt.ctx);
-      await rt.printer().print({ html, printerName: dev.printerName, page: a.layout === 'a4-3x8' ? 'A4' : 'roll', widthMm: 58 });
-    },
+  'print.labels': m(printing.printLabelsInput, (rt, a) => printing.printLabels(rt.ctx, rt.labelPrinter(), driverFor('html'), a)),
+  'print.labelPreview': m(
+    z.object({ templateId: z.string().max(60).nullable().optional(), template: z.unknown().optional(), itemId: z.string().nullable().optional(), unitId: z.string().nullable().optional() }),
+    (rt, a) => printing.labelPreviewUrl(rt.ctx, a),
   ),
+  'print.testLabel': m(z.object({ templateId: z.string().max(60).nullable().optional() }), (rt, a) => printing.printTestLabel(rt.ctx, rt.labelPrinter(), a.templateId ?? null)),
+  'labels.saveTemplate': m(z.object({ template: z.unknown() }), (rt, a) => labels.saveLabelTemplate(rt.ctx, a.template)),
+  'labels.deleteTemplate': m(id, (rt, a) => labels.deleteLabelTemplate(rt.ctx, a.id)),
+  'labels.setDefault': m(id, (rt, a) => labels.setDefaultLabelTemplate(rt.ctx, a.id)),
+  'labels.itemData': m(z.object({ itemId: z.string(), unitId: z.string().nullable().optional() }), (rt, a) => {
+    rt.ctx.requireSession();
+    return labels.labelItemData(rt.ctx, a.itemId, a.unitId, settings.getDeviceSettings(rt.ctx).language);
+  }),
   'print.printers': m(z.undefined(), async (_rt, _a, win) => (win ? (await win.webContents.getPrintersAsync()).map((p) => ({ name: p.name, displayName: p.displayName, isDefault: (p as { isDefault?: boolean }).isDefault ?? false })) : [])),
   'drawer.open': m(z.object({ reason: z.string().max(200).nullable().optional(), approvalToken: token }), (rt, a) => printing.openDrawerNoSale(rt.ctx, rt.printer(), a.reason ?? null, approval(rt, a.approvalToken, 'drawer.open_no_sale'))),
 
