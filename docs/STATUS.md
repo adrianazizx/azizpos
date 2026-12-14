@@ -49,6 +49,22 @@ _A new session resumes from this file. Keep it current._
 - The first Windows run found that backups failed on Windows (fsync on a read-only handle); fixed.
 
 ## Done since the last status
+- **UI round 2: till density, Home screen, back-office lists (2026-12-15)**, DECISIONS T55–T60, branch `ui-round2`
+  (round D "Today" home and part of round C, catalog filters, from the list below). Till: one row per cart line, 12+
+  lines visible at 1366×768 (was ~6), the scanned line flashes, unknown codes turn the search box red with a two-tone
+  sound (setting: off / unknown only / every scan), subtotal only when it differs, compact payment status with the
+  change currency beside it. Home ("Today", `dashboard.today`): sales, average, profit/margin, credit, debts, last
+  14 days chart, needs-attention list linking to the report or settings section, cash per box, items under minimum.
+  Catalog: category and stock filters, sortable columns, stock amber at/under minimum; `catalog.list` validated.
+  Customers: row opens the statement, "with a balance" filter, sorting, credit limit under the balance. Reports:
+  search, recently used, summary tiles, Sales-by-day chart, sortable columns. Polish: role name (not username) in the
+  sidebar, "الآن / just now" for a fresh rate, no "صندوق الصندوق ١" (English: "Till T1"), report dates in the screen's
+  style, Arabic/English names no longer run together. Tests: `test/dashboard.test.ts`, `test/catalog-list.test.ts`,
+  till-name cases in `platform.test.ts`; `tour.spec.ts` adds Home (ar/en), a 13-line basket, an unknown code and a
+  filtered catalog. Verified on the developer Mac after merging `main` (PRs #5, #6): `pnpm check` green (141 package
+  tests, 93 desktop tests + 3 env-gated skips), all 5 Playwright specs green; tour screenshots reviewed in Arabic and
+  English at 1366×768. Still open from round C: receive/pay from the customer list, short new-item form, one
+  sub-navigation pattern; remembering report filters per report was not done.
 - **UX round 1: sharp edges (2026-12-15)**, DECISIONS T53–T54, branch `ux-sharp-edges`: the open cart (and the purchase
   being typed in) is kept per user across screens, logouts, restarts and power cuts, and removed in the posting
   transaction; after a sale the change stays in the total panel (with Reprint / View) until the next scan; Clear,
