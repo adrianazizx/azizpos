@@ -6,6 +6,7 @@ import { dateTime, money, moneyInput, parseAmount } from '../lib/format';
 import { Dialog, Empty, Field, MoneyInput, SearchInput, Segmented, SortTh, Toolbar, initials, sortRows, useAction, type SortState } from '../components/ui';
 import { Icon } from '../components/icons';
 import { partyBalance, type PartyRow } from '../components/pickers';
+import { SettlementDialog, owedOn } from '../components/settlement';
 import { DocumentDialog } from './DocumentDialog';
 
 export function Parties() {
@@ -16,6 +17,10 @@ export function Parties() {
   const [rows, setRows] = useState<PartyRow[]>([]);
   const [editing, setEditing] = useState<PartyRow | 'new' | null>(null);
   const [statement, setStatement] = useState<PartyRow | null>(null);
+  /** Receive from a customer / pay a supplier from here (DECISIONS T61); `stamp` reloads an open statement. */
+  const [settle, setSettle] = useState<{ party: PartyRow; kind: 'receipt' | 'payment' } | null>(null);
+  const [stamp, setStamp] = useState(0);
+  const canSettle = can('voucher.post') || can('sale.create');
   const [owing, setOwing] = useState<'all' | 'balance'>('all');
   const [sort, setSort] = useState<SortState<'name' | 'USD' | 'SYP'> | null>(null);
   const load = useCallback(() => void call<PartyRow[]>('parties.list', { query: q, kind, limit: 500, includeInactive: true }).then(setRows), [q, kind]);
@@ -65,7 +70,7 @@ export function Parties() {
                 <th className="w-44">{t('parties.phone')}</th>
                 <SortTh k="USD" sort={sort} onSort={setSort} className="w-56 text-end">{t('common.usd')}</SortTh>
                 <SortTh k="SYP" sort={sort} onSort={setSort} className="w-56 text-end">{t('common.syp')}</SortTh>
-                <th className="w-24" />
+                <th className={canSettle ? 'w-40' : 'w-24'} />
               </tr>
             </thead>
             <tbody>
@@ -86,6 +91,16 @@ export function Parties() {
                   <td className="text-end">{balanceCell(p, 'SYP')}</td>
                   <td className="text-end">
                     <span className="inline-flex items-center gap-0.5">
+                      {canSettle && (() => {
+                        const k = kind === 'customer' ? 'receipt' : 'payment';
+                        // Shown (soft) when there is something to settle, on hover otherwise.
+                        const due = (['USD', 'SYP'] as const).some((c) => owedOn(p, k === 'receipt' ? 'receivable' : 'payable', c) > 0);
+                        return (
+                          <button className={`btn btn-sm ${due ? 'btn-soft' : 'btn-ghost opacity-0 group-hover:opacity-100 focus-visible:opacity-100'}`} onClick={(e) => { e.stopPropagation(); setSettle({ party: p, kind: k }); }}>
+                            <Icon name={k === 'receipt' ? 'arrowIn' : 'arrowOut'} />{k === 'receipt' ? t('settle.receive') : t('settle.pay')}
+                          </button>
+                        );
+                      })()}
                       {can('party.edit') && <button className="btn btn-ghost btn-sm btn-icon opacity-0 group-hover:opacity-100 focus-visible:opacity-100" aria-label={t('common.edit')} title={t('common.edit')} onClick={(e) => { e.stopPropagation(); setEditing(p); }}><Icon name="edit" /></button>}
                       <Icon name="file" className="size-4 text-ink-300 group-hover:text-ink-500" />
                     </span>
@@ -97,7 +112,8 @@ export function Parties() {
         )}
       </div>
       {editing && <PartyEditor party={editing === 'new' ? null : editing} defaultKind={kind} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); load(); }} />}
-      {statement && <StatementDialog party={statement} onClose={() => setStatement(null)} />}
+      {statement && <StatementDialog party={statement} stamp={stamp} onClose={() => setStatement(null)} onSettle={canSettle ? (k) => setSettle({ party: statement, kind: k }) : undefined} />}
+      {settle && <SettlementDialog kind={settle.kind} party={settle.party} onClose={() => setSettle(null)} onPosted={() => { setSettle(null); setStamp((n) => n + 1); load(); }} />}
     </div>
   );
 }
@@ -137,14 +153,14 @@ function PartyEditor({ party, defaultKind, onClose, onSaved }: { party: PartyRow
   );
 }
 
-function StatementDialog({ party, onClose }: { party: PartyRow; onClose: () => void }) {
+function StatementDialog({ party, stamp, onClose, onSettle }: { party: PartyRow; stamp: number; onClose: () => void; onSettle?: (kind: 'receipt' | 'payment') => void }) {
   const { t } = useTranslation();
   const { fmt } = useApp();
   const act = useAction();
   const [currency, setCurrency] = useState<'USD' | 'SYP'>('USD');
   const [st, setSt] = useState<{ opening: number; closing: number; lines: { date: number; documentId: string | null; number: string | null; type: string | null; debit: number; credit: number; balance: number }[] } | null>(null);
   const [openDoc, setOpenDoc] = useState<string | null>(null);
-  useEffect(() => void call<NonNullable<typeof st>>('parties.statement', { partyId: party.id, currency }).then(setSt), [party.id, currency]);
+  useEffect(() => void call<NonNullable<typeof st>>('parties.statement', { partyId: party.id, currency }).then(setSt), [party.id, currency, stamp]);
   const m = (v: number) => money({ currency, minor: v }, fmt);
   return (
     <>
@@ -153,7 +169,14 @@ function StatementDialog({ party, onClose }: { party: PartyRow; onClose: () => v
       icon="file"
       onClose={onClose}
       wide="xl"
-      footer={<><button className="btn" onClick={onClose}>{t('common.close')}</button><button className="btn btn-primary" onClick={() => void act(() => call('print.statement', { partyId: party.id, currency }), t('common.done'))}><Icon name="printer" />{t('common.print')}</button></>}
+      footer={
+        <>
+          {onSettle && party.kind !== 'supplier' && <button className="btn btn-soft me-auto" onClick={() => onSettle('receipt')}><Icon name="arrowIn" />{t('settle.receive')}</button>}
+          {onSettle && party.kind !== 'customer' && <button className={`btn btn-soft ${party.kind === 'supplier' ? 'me-auto' : ''}`} onClick={() => onSettle('payment')}><Icon name="arrowOut" />{t('settle.pay')}</button>}
+          <button className="btn" onClick={onClose}>{t('common.close')}</button>
+          <button className="btn btn-primary" onClick={() => void act(() => call('print.statement', { partyId: party.id, currency }), t('common.done'))}><Icon name="printer" />{t('common.print')}</button>
+        </>
+      }
     >
       <div className="mb-4 flex items-center gap-3">
         <Segmented value={currency} onChange={setCurrency} options={[['USD', t('common.usd')], ['SYP', t('common.syp')]]} />

@@ -15,6 +15,12 @@ const en: Strings = {
     groupSell: 'Selling', groupGoods: 'Goods', groupMoney: 'Money', groupManage: 'Management', collapse: 'Collapse menu', expand: 'Expand menu' },
   header: { rate: 'Rate', setAgo: '{{age}} ago', setNow: 'just now', noRate: 'No rate', shiftOpen: 'Shift open', noShift: 'No shift', sync: 'Sync', pending: 'Pending: {{n}}', offline: 'Offline', syncing: 'Syncing', synced: 'Synced', syncError: 'Sync error', syncOff: 'Sync off', unauthorised: 'Not enrolled', stale: 'Rate is old' },
   age: { minutes: '{{n}} min', hours: '{{n}} h', days: '{{n}} d' },
+  settle: {
+    receive: 'Receive', pay: 'Pay', receiveFrom: 'Receive from {{name}}', payTo: 'Pay {{name}}', owesUs: 'Owes us', weOwe: 'We owe',
+    full: 'Full balance', fullInSyp: 'In SYP', settles: 'Settles', after: 'Balance after', overpaid: 'More than owed by {{amount}}: kept as their credit',
+    printReceipt: 'Print a receipt', posted: 'Saved {{number}}: {{amount}}',
+    why: { chooseParty: 'Choose a customer or supplier', noRate: 'No exchange rate', badAmount: 'The amount is not valid', enterAmount: 'Enter an amount', noSypBalance: 'No SYP balance on this account' },
+  },
   home: {
     hello: 'Hello, {{name}}', today: 'Today', salesToday: 'Sales today', counts: 'Invoices: {{invoices}} · Returns: {{returns}}',
     average: 'Average sale', averageSub: 'Sales today ÷ invoices', profit: 'Profit today', margin: 'Margin {{m}}',
