@@ -21,6 +21,7 @@ import * as shifts from '../services/shifts';
 import * as inventory from '../services/inventory';
 import * as vouchers from '../services/vouchers';
 import * as reports from '../services/reports';
+import { dashboard } from '../services/dashboard';
 import * as printing from '../services/printing';
 import * as backup from '../services/backup';
 import * as importer from '../services/importer';
@@ -141,7 +142,7 @@ export const METHODS: Record<string, Method> = {
 
   /* ---------------- Catalog ---------------- */
   'catalog.search': m(z.object({ query: z.string().max(200), limit: z.number().int().optional(), priceLevelId: z.string().nullable().optional(), includeInactive: z.boolean().optional() }), (rt, a) => catalog.searchItems(rt.ctx, a)),
-  'catalog.list': m(any, (rt, a) => catalog.listItems(rt.ctx, (a ?? {}) as Parameters<typeof catalog.listItems>[1])),
+  'catalog.list': m(catalog.listItemsInput, (rt, a) => catalog.listItems(rt.ctx, a)),
   'catalog.count': m(z.undefined(), (rt) => catalog.countItems(rt.ctx)),
   'catalog.get': m(id, (rt, a) => catalog.getItem(rt.ctx, a.id)),
   'catalog.barcode': m(z.object({ code: z.string().max(64) }), (rt, a) => catalog.lookupBarcode(rt.ctx, a.code)),
@@ -268,6 +269,7 @@ export const METHODS: Record<string, Method> = {
   'books.expenseAccounts': m(z.undefined(), (rt) => vouchers.expenseAccounts(rt.ctx)),
 
   /* ---------------- Reports and export ---------------- */
+  'dashboard.today': m(z.undefined(), (rt) => dashboard(rt.ctx)),
   'reports.run': m(any, (rt, a) => reports.runReport(rt.ctx, a)),
   'reports.export': m(
     z.object({ params: z.unknown(), format: z.enum(['xlsx', 'pdf']), labels: z.object({ title: z.string(), headers: z.record(z.string(), z.string()), values: z.record(z.string(), z.string()).optional(), lang: z.enum(['ar', 'en']), sypUnit: z.enum(['new', 'old']) }) }),

@@ -209,6 +209,41 @@ export function Stat({ label, value, sub, tone, icon }: { label: string; value: 
   );
 }
 
+export interface SortState<K extends string> {
+  readonly key: K;
+  readonly desc: boolean;
+}
+
+/** A table header that sorts by its column; clicking it again reverses the order. */
+export function SortTh<K extends string>({ k, sort, onSort, children, className }: { k: K; sort: SortState<K> | null; onSort: (s: SortState<K>) => void; children: ReactNode; className?: string }) {
+  const on = sort?.key === k;
+  return (
+    <th className={className} aria-sort={on ? (sort.desc ? 'descending' : 'ascending') : undefined}>
+      <button type="button" className={`inline-flex items-center gap-1 rounded hover:text-ink-800 ${on ? 'text-ink-800' : ''}`} onClick={() => onSort({ key: k, desc: on ? !sort.desc : false })}>
+        {children}
+        <Icon name="chevronDown" className={`size-3 transition ${on ? '' : 'opacity-0'} ${on && !sort.desc ? 'rotate-180' : ''}`} />
+      </button>
+    </th>
+  );
+}
+
+/** Sort rows on the screen (lists that are already fully loaded). Text compares the Arabic way. */
+export function sortRows<T>(rows: readonly T[], sort: SortState<string> | null, value: (row: T, key: string) => string | number | null | undefined): T[] {
+  if (!sort) return [...rows];
+  const collator = new Intl.Collator(['ar', 'en'], { numeric: true });
+  const dir = sort.desc ? -1 : 1;
+  const empty = (v: unknown) => v === null || v === undefined || v === '';
+  // Empty cells stay last in both directions.
+  return [...rows].sort((a, b) => {
+    const x = value(a, sort.key);
+    const y = value(b, sort.key);
+    if (x === y) return 0;
+    if (empty(x)) return 1;
+    if (empty(y)) return -1;
+    return dir * (typeof x === 'number' && typeof y === 'number' ? x - y : collator.compare(String(x), String(y)));
+  });
+}
+
 /** A titled card. */
 export function Section({ title, sub, icon, actions, children, className, flush }: { title?: ReactNode; sub?: ReactNode; icon?: IconName; actions?: ReactNode; children: ReactNode; className?: string; flush?: boolean }) {
   return (

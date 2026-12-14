@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { call } from '../api';
 import { useApp } from '../state';
 import { dateTime, money, moneyInput, parseAmount } from '../lib/format';
-import { Dialog, Empty, Field, MoneyInput, SearchInput, Segmented, Toolbar, initials, useAction } from '../components/ui';
+import { Dialog, Empty, Field, MoneyInput, SearchInput, Segmented, SortTh, Toolbar, initials, sortRows, useAction, type SortState } from '../components/ui';
 import { Icon } from '../components/icons';
 import { partyBalance, type PartyRow } from '../components/pickers';
 import { DocumentDialog } from './DocumentDialog';
@@ -16,6 +16,8 @@ export function Parties() {
   const [rows, setRows] = useState<PartyRow[]>([]);
   const [editing, setEditing] = useState<PartyRow | 'new' | null>(null);
   const [statement, setStatement] = useState<PartyRow | null>(null);
+  const [owing, setOwing] = useState<'all' | 'balance'>('all');
+  const [sort, setSort] = useState<SortState<'name' | 'USD' | 'SYP'> | null>(null);
   const load = useCallback(() => void call<PartyRow[]>('parties.list', { query: q, kind, limit: 500, includeInactive: true }).then(setRows), [q, kind]);
   useEffect(() => {
     const h = setTimeout(load, 120);
@@ -24,31 +26,52 @@ export function Parties() {
 
   const balanceCell = (p: PartyRow, c: 'USD' | 'SYP') => {
     const v = partyBalance(p, c);
-    if (v === 0) return <span className="text-ink-300">—</span>;
+    // A customer's USD credit limit sits under the balance; red once it is passed.
+    const limit = c === 'USD' && p.creditLimitUsd !== null ? p.creditLimitUsd : null;
+    const limitLine = limit !== null && <div className={`text-[11px] ${v > limit ? 'font-semibold text-red-600' : 'text-ink-400'}`}>{t('parties.limitOf', { limit: money({ currency: 'USD', minor: limit }, fmt) })}</div>;
+    if (v === 0) return <><span className="text-ink-300">—</span>{limitLine}</>;
     return (
-      <span className="inline-flex items-center gap-2">
-        <span className={`num font-bold ${v > 0 ? 'text-ink-900' : 'text-amber-700'}`}>{money({ currency: c, minor: Math.abs(v) }, fmt)}</span>
-        <span className={`text-[11px] font-semibold ${v > 0 ? 'text-brand-700' : 'text-amber-700'}`}>{v > 0 ? t('parties.owesUs') : t('parties.weOwe')}</span>
-      </span>
+      <>
+        <span className="inline-flex items-center gap-2">
+          <span className={`num font-bold ${v > 0 ? 'text-ink-900' : 'text-amber-700'}`}>{money({ currency: c, minor: Math.abs(v) }, fmt)}</span>
+          <span className={`text-[11px] font-semibold ${v > 0 ? 'text-brand-700' : 'text-amber-700'}`}>{v > 0 ? t('parties.owesUs') : t('parties.weOwe')}</span>
+        </span>
+        {limitLine}
+      </>
     );
   };
+  const shown = sortRows(
+    owing === 'balance' ? rows.filter((p) => partyBalance(p, 'USD') !== 0 || partyBalance(p, 'SYP') !== 0) : rows,
+    sort,
+    (p, k) => (k === 'name' ? p.nameAr : partyBalance(p, k as 'USD' | 'SYP')),
+  );
 
   return (
     <div className="mx-auto max-w-7xl">
       <Toolbar>
         <Segmented value={kind} onChange={setKind} options={[['customer', <><Icon name="users" />{t('parties.customers')}</>], ['supplier', <><Icon name="truck" />{t('parties.suppliers')}</>]]} />
         <SearchInput className="w-80" value={q} onChange={setQ} placeholder={t('parties.searchPlaceholder')} />
+        <Segmented value={owing} onChange={setOwing} options={[['all', t('common.all')], ['balance', t('parties.withBalance')]]} />
         {can('party.edit') && <button className="btn btn-primary ms-auto" onClick={() => setEditing('new')}><Icon name="plus" />{kind === 'customer' ? t('parties.newCustomer') : t('parties.newSupplier')}</button>}
       </Toolbar>
       <div className="card-flush">
-        {rows.length === 0 ? (
-          <Empty icon="users" text={t('common.none')} hint={q ? undefined : t('parties.emptyHint')} />
+        {shown.length === 0 ? (
+          <Empty icon="users" text={t('common.none')} hint={q || owing !== 'all' ? undefined : t('parties.emptyHint')} />
         ) : (
           <table className="tbl">
-            <thead><tr><th>{t('common.name')}</th><th className="w-44">{t('parties.phone')}</th><th className="w-56 text-end">{t('common.usd')}</th><th className="w-56 text-end">{t('common.syp')}</th><th className="w-36" /></tr></thead>
+            <thead>
+              <tr>
+                <SortTh k="name" sort={sort} onSort={setSort}>{t('common.name')}</SortTh>
+                <th className="w-44">{t('parties.phone')}</th>
+                <SortTh k="USD" sort={sort} onSort={setSort} className="w-56 text-end">{t('common.usd')}</SortTh>
+                <SortTh k="SYP" sort={sort} onSort={setSort} className="w-56 text-end">{t('common.syp')}</SortTh>
+                <th className="w-24" />
+              </tr>
+            </thead>
             <tbody>
-              {rows.map((p) => (
-                <tr key={p.id} className="row-link" onClick={() => setEditing(p)}>
+              {/* The row opens the statement (the everyday question); editing is the pencil. */}
+              {shown.map((p) => (
+                <tr key={p.id} className="row-link group" onClick={() => setStatement(p)} title={t('parties.statement')}>
                   <td>
                     <div className="flex items-center gap-3">
                       <span className="grid size-9 shrink-0 place-items-center rounded-full bg-brand-50 text-[13px] font-bold text-brand-800">{initials(p.nameAr)}</span>
@@ -61,7 +84,12 @@ export function Parties() {
                   <td className="num text-ink-600">{p.phone ?? ''}</td>
                   <td className="text-end">{balanceCell(p, 'USD')}</td>
                   <td className="text-end">{balanceCell(p, 'SYP')}</td>
-                  <td className="text-end"><button className="btn btn-sm" onClick={(e) => { e.stopPropagation(); setStatement(p); }}><Icon name="file" />{t('parties.statement')}</button></td>
+                  <td className="text-end">
+                    <span className="inline-flex items-center gap-0.5">
+                      {can('party.edit') && <button className="btn btn-ghost btn-sm btn-icon opacity-0 group-hover:opacity-100 focus-visible:opacity-100" aria-label={t('common.edit')} title={t('common.edit')} onClick={(e) => { e.stopPropagation(); setEditing(p); }}><Icon name="edit" /></button>}
+                      <Icon name="file" className="size-4 text-ink-300 group-hover:text-ink-500" />
+                    </span>
+                  </td>
                 </tr>
               ))}
             </tbody>

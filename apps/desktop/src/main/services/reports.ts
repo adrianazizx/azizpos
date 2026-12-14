@@ -174,7 +174,7 @@ export function runReport(ctx: AppContext, raw: unknown): ReportResult {
             GROUP BY label ORDER BY label LIMIT ?`,
         )
         .all(...v.args, from, to, p.limit) as Record<string, unknown>[];
-      return result(p.id, [{ key: 'label', label: 'reports.col.date', kind: 'text' }, { key: 'documents', label: 'reports.col.documents', kind: 'int', total: true }, { key: 'sales', label: 'reports.col.sales', kind: 'money', currency: v.currency, total: true }, { key: 'credit', label: 'reports.col.credit_usd', kind: 'money', currency: 'USD', total: true }], rows);
+      return result(p.id, [{ key: 'label', label: 'reports.col.date', kind: 'date' }, { key: 'documents', label: 'reports.col.documents', kind: 'int', total: true }, { key: 'sales', label: 'reports.col.sales', kind: 'money', currency: v.currency, total: true }, { key: 'credit', label: 'reports.col.credit_usd', kind: 'money', currency: 'USD', total: true }], rows);
     }
     case 'sales_by_cashier':
       return result(p.id, salesColumns(p, 'reports.col.cashier', false, canSeeCost), salesGrouped(ctx, p, 'd.user_id', 'u.display_name', 'LEFT JOIN users u ON u.id = d.user_id'));
@@ -252,7 +252,7 @@ export function runReport(ctx: AppContext, raw: unknown): ReportResult {
         { key: 'code', label: 'reports.col.code', kind: 'text' },
         { key: 'item', label: 'reports.col.item', kind: 'text' },
         { key: 'batchNo', label: 'reports.col.batch', kind: 'text' },
-        { key: 'expiry', label: 'reports.col.expiry', kind: 'text' },
+        { key: 'expiry', label: 'reports.col.expiry', kind: 'date' },
         { key: 'daysLeft', label: 'reports.col.days_left', kind: 'int' },
         { key: 'warehouse', label: 'reports.col.warehouse', kind: 'text' },
         { key: 'qty', label: 'reports.col.qty', kind: 'qty', total: true },

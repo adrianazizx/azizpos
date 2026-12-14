@@ -1,3 +1,4 @@
+import type { TFunction } from 'i18next';
 import { formatMoney, formatRate, formatScaled, normalizeDigits, parseDecimal, parseMoney, toArabicDigits, type Money, type SypUnit, type DigitStyle } from '@azizpos/core';
 
 export interface Fmt {
@@ -20,6 +21,11 @@ export const qty = (e3: number, f?: Fmt) => {
 export const bps = (b: number) => `${formatScaled(BigInt(b), 2)}%`;
 export const dateTime = (t: number | null | undefined, lang: 'ar' | 'en') => (t ? new Date(t).toLocaleString(lang === 'ar' ? 'ar-SY-u-nu-latn' : 'en-GB', { dateStyle: 'short', timeStyle: 'short' }) : '');
 export const date = (t: number | null | undefined, lang: 'ar' | 'en') => (t ? new Date(t).toLocaleDateString(lang === 'ar' ? 'ar-SY-u-nu-latn' : 'en-GB') : '');
+/** A calendar day written "YYYY-MM-DD" (report days, expiry dates) in the screen's date style. */
+export const dayText = (day: string, lang: 'ar' | 'en') => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
+  return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).toLocaleDateString(lang === 'ar' ? 'ar-SY-u-nu-latn' : 'en-GB') : day;
+};
 
 /** Parse what the cashier typed (honours old/new pounds and Arabic-Indic digits). */
 export const parseAmount = (text: string, currency: 'USD' | 'SYP', f: Fmt): Money | null => (text.trim() === '' ? { currency, minor: 0 } : parseMoney(text, currency, f.sypUnit));
@@ -57,3 +63,11 @@ export const daysToExpiry = (ms: number, now = Date.now()) => {
 /** Serial numbers as the main process compares them: Latin digits, no spaces, upper case. */
 export const normalizeSerial = (s: string) => normalizeDigits(s).replace(/\s+/g, '').toUpperCase();
 export const serialList = (text: string) => text.split(/[\n,]+/).map(normalizeSerial).filter(Boolean);
+
+/** How long ago, in minutes, hours or days ("5 د", "3 h", "2 يوم"). */
+export function ageText(ms: number, t: TFunction): string {
+  const m = Math.floor(ms / 60_000);
+  if (m < 60) return t('age.minutes', { n: m });
+  if (m < 48 * 60) return t('age.hours', { n: Math.floor(m / 60) });
+  return t('age.days', { n: Math.floor(m / 1440) });
+}

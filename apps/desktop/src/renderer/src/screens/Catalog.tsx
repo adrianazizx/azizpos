@@ -4,7 +4,7 @@ import { parseDecimal } from '@azizpos/core';
 import { call } from '../api';
 import { useApp } from '../state';
 import { parseQty, parseUnitPrice, qty as fmtQty, unitPrice, unitPriceInput } from '../lib/format';
-import { Badge, Check, Dialog, Empty, Field, SearchInput, Segmented, Toolbar, currencyMark, useAction, useConfirm, useToast, useWithApproval } from '../components/ui';
+import { Badge, Check, Dialog, Empty, Field, SearchInput, Segmented, SortTh, Toolbar, currencyMark, useAction, useConfirm, useToast, useWithApproval, type SortState } from '../components/ui';
 import { Icon } from '../components/icons';
 import { forgetItem, itemDetail, type ItemDetail, type ItemHit } from '../components/pickers';
 import { LabelsDialog } from '../components/labels';
@@ -23,10 +23,17 @@ interface Level {
   nameEn: string;
 }
 
+type StockFilter = 'all' | 'low' | 'negative' | 'inactive';
+type SortKey = 'code' | 'name' | 'stock';
+
 export function Catalog() {
   const { t } = useTranslation();
   const { fmt, can, settings } = useApp();
   const [q, setQ] = useState('');
+  const [categoryId, setCategoryId] = useState('');
+  const [stock, setStock] = useState<StockFilter>('all');
+  const [sort, setSort] = useState<SortState<SortKey> | null>(null);
+  const [categories, setCategories] = useState<Category[]>([]);
   const [rows, setRows] = useState<ItemHit[]>([]);
   const [count, setCount] = useState(0);
   const [editing, setEditing] = useState<string | 'new' | null>(null);
@@ -37,10 +44,12 @@ export function Catalog() {
   const retail = String(settings?.shop['sales.defaultPriceLevelId'] ?? '');
   const seeCost = can('cost.view');
 
+  const filtered = !!categoryId || stock !== 'all';
   const load = useCallback(() => {
-    void call<ItemHit[]>('catalog.list', { query: q, limit: 300, includeInactive: true, priceLevelId: retail }).then(setRows);
+    void call<ItemHit[]>('catalog.list', { query: q, limit: 300, includeInactive: true, priceLevelId: retail, categoryId: categoryId || null, stock: stock === 'all' ? null : stock, sort: sort?.key ?? null, desc: sort?.desc ?? false }).then(setRows);
     void call<number>('catalog.count').then(setCount);
-  }, [q, retail]);
+  }, [q, retail, categoryId, stock, sort]);
+  useEffect(() => void call<Category[]>('categories.list').then(setCategories), [cats]);
   useEffect(() => {
     const h = setTimeout(load, 150);
     return () => clearTimeout(h);
@@ -61,8 +70,18 @@ export function Catalog() {
   return (
     <div className="mx-auto max-w-7xl">
       <Toolbar>
-        <SearchInput className="w-96" value={q} onChange={setQ} placeholder={t('catalog.searchPlaceholder')} autoFocus />
-        <Badge>{t('catalog.count', { n: count })}</Badge>
+        <SearchInput className="min-w-48 max-w-80 flex-1" value={q} onChange={setQ} placeholder={t('catalog.searchPlaceholder')} autoFocus />
+        <select className="input w-40" aria-label={t('catalog.category')} value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>
+          <option value="">{t('catalog.allCategories')}</option>
+          {categories.map((c) => <option key={c.id} value={c.id}>{fmt.lang === 'en' && c.nameEn ? c.nameEn : c.nameAr}</option>)}
+        </select>
+        <Segmented<StockFilter>
+          label={t('catalog.stock')}
+          value={stock}
+          onChange={setStock}
+          options={[['all', t('common.all')], ['low', t('catalog.filterLow')], ['negative', t('catalog.filterNegative')], ['inactive', t('common.inactive')]]}
+        />
+        <Badge>{filtered || q ? t('catalog.shown', { n: rows.length }) : t('catalog.count', { n: count })}</Badge>
         <div className="ms-auto flex items-center gap-2">
           {selected.size > 0 && (
             <>
@@ -76,33 +95,37 @@ export function Catalog() {
       </Toolbar>
       <div className="card-flush">
         {rows.length === 0 ? (
-          q ? <Empty icon="search" text={t('common.none')} /> : <Empty icon="box" text={t('catalog.empty')} hint={t('catalog.emptyHint')} action={can('catalog.edit') && <button className="btn btn-primary" onClick={() => setEditing('new')}><Icon name="plus" />{t('catalog.newItem')}</button>} />
+          q || filtered ? <Empty icon="search" text={t('common.none')} /> : <Empty icon="box" text={t('catalog.empty')} hint={t('catalog.emptyHint')} action={can('catalog.edit') && <button className="btn btn-primary" onClick={() => setEditing('new')}><Icon name="plus" />{t('catalog.newItem')}</button>} />
         ) : (
           <table className="tbl">
             <thead>
               <tr>
                 <th className="w-10"><input type="checkbox" className="size-4 accent-brand-600" checked={allSelected} onChange={(e) => setSelected(e.target.checked ? new Set(rows.map((r) => r.id)) : new Set())} /></th>
-                <th className="w-28">{t('common.code')}</th>
-                <th>{t('common.name')}</th>
-                <th className="w-32 text-end">{t('catalog.stock')}</th>
+                <SortTh k="code" sort={sort} onSort={setSort} className="w-28">{t('common.code')}</SortTh>
+                <SortTh k="name" sort={sort} onSort={setSort}>{t('common.name')}</SortTh>
+                <SortTh k="stock" sort={sort} onSort={setSort} className="w-32 text-end">{t('catalog.stock')}</SortTh>
                 <th className="w-36 text-end">{t('common.price')}</th>
                 {seeCost && <th className="w-44 text-end">{t('costs.lastCost')}</th>}
                 {seeCost && <th className="w-24 text-end">{t('costs.margin')}</th>}
-                <th className="w-28">{t('common.status')}</th>
                 <th className="w-10" />
               </tr>
             </thead>
             <tbody>
               {rows.map((r) => (
-                <tr key={r.id} className={`row-link group ${selected.has(r.id) ? 'sel' : ''}`} onClick={() => setEditing(r.id)}>
+                <tr key={r.id} className={`row-link group ${selected.has(r.id) ? 'sel' : ''} ${r.active ? '' : 'text-ink-400 [&_td]:bg-ink-25'}`} onClick={() => setEditing(r.id)}>
                   <td onClick={(e) => e.stopPropagation()}><input type="checkbox" className="size-4 accent-brand-600" checked={selected.has(r.id)} onChange={(e) => toggle(r.id, e.target.checked)} /></td>
                   <td className="num text-ink-500">{r.code}</td>
                   <td>
-                    <span className="font-semibold text-ink-900">{r.nameAr}</span>
-                    {r.nameEn && <span className="ms-2 text-xs text-ink-400">{r.nameEn}</span>}
+                    {/* Each name in its own <bdi>, spaced by the flex gap (a margin on an English <bdi> would land on its own left). */}
+                    <div className="flex min-w-0 items-baseline gap-2">
+                      <bdi className={`font-semibold ${r.active ? 'text-ink-900' : 'text-ink-500'}`}>{r.nameAr}</bdi>
+                      {r.nameEn && <bdi className="truncate text-xs text-ink-400">{r.nameEn}</bdi>}
+                      {!r.active && <Badge>{t('common.inactive')}</Badge>}
+                    </div>
                   </td>
                   <td className="text-end">
-                    <span className={`num font-semibold ${r.stockQtyE3 < 0 ? 'text-red-600' : r.stockQtyE3 === 0 ? 'text-ink-400' : 'text-ink-800'}`}>{fmtQty(r.stockQtyE3, fmt)}</span>
+                    {/* Red below zero, amber at or under the item's minimum. */}
+                    <span title={r.minQtyE3 !== null ? `${t('catalog.minQty')}: ${fmtQty(r.minQtyE3, fmt)}` : undefined} className={`num font-semibold ${r.stockQtyE3 < 0 ? 'text-red-600' : r.minQtyE3 !== null && r.stockQtyE3 <= r.minQtyE3 ? 'rounded bg-amber-50 px-1.5 text-amber-700' : r.stockQtyE3 === 0 ? 'text-ink-400' : 'text-ink-800'}`}>{fmtQty(r.stockQtyE3, fmt)}</span>
                   </td>
                   <td className="num text-end font-semibold">{r.basePrice ? unitPrice(r.basePrice.currency, r.basePrice.priceE4, fmt) : <span className="text-ink-300">—</span>}</td>
                   {seeCost && (() => {
@@ -117,8 +140,7 @@ export function Catalog() {
                       </>
                     );
                   })()}
-                  <td>{r.active ? <Badge tone="green" dot>{t('common.active')}</Badge> : <Badge>{t('common.inactive')}</Badge>}</td>
-                  <td><Icon name="chevronLeft" className="size-4 text-ink-300 opacity-0 group-hover:opacity-100" /></td>
+                  <td><Icon name="chevronRight" className="size-4 text-ink-300 opacity-0 group-hover:opacity-100" /></td>
                 </tr>
               ))}
             </tbody>

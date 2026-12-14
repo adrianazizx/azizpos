@@ -22,6 +22,9 @@ export interface Session {
   readonly displayName: string;
   readonly roleId: string;
   readonly roleKey: string;
+  /** The role's names, shown under the user's name in the sidebar. */
+  readonly roleNameAr: string;
+  readonly roleNameEn: string;
   readonly permissions: ReadonlySet<string>;
   readonly maxDiscountBps: number;
   readonly startedAt: number;

@@ -2,19 +2,23 @@ import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { call, onEvent } from '../api';
 import { useApp } from '../state';
+import { useNavParams } from '../nav';
 import { dateTime, moneyInput, parseAmount } from '../lib/format';
 import { Badge, Callout, Check, Dialog, Empty, Field, Section, Segmented, SideNav, initials, useAction, useToast } from '../components/ui';
 import { Icon, type IconName } from '../components/icons';
 import { LabelTemplatesSection } from '../components/labels';
 import { applyLanguage } from '../i18n';
+import { scanSound } from '../lib/sound';
 
-type Tab = 'shop' | 'currency' | 'printing' | 'backup' | 'sync' | 'users' | 'roles' | 'import' | 'updates';
+const TABS = ['shop', 'currency', 'printing', 'backup', 'sync', 'users', 'roles', 'import', 'updates'] as const;
+type Tab = (typeof TABS)[number];
 const ICONS: Record<Tab, IconName> = { shop: 'store', currency: 'coins', printing: 'printer', backup: 'database', sync: 'cloud', users: 'users', roles: 'shield', import: 'upload', updates: 'download' };
 
 export function SettingsScreen() {
   const { t } = useTranslation();
   const { can } = useApp();
-  const [tab, setTab] = useState<Tab>('shop');
+  const { section } = useNavParams();
+  const [tab, setTab] = useState<Tab>(() => (TABS as readonly string[]).includes(section ?? '') ? (section as Tab) : 'shop');
   const item = (key: Tab) => ({ key, label: t(`settings.${key}`), icon: ICONS[key] });
   return (
     <div className="mx-auto grid max-w-6xl grid-cols-[232px_minmax(0,1fr)] items-start gap-6">
@@ -195,6 +199,11 @@ function PrintingTab() {
         <div className="col-span-2 flex gap-8 border-t border-ink-100 pt-4">
           <Check label={t('settings.autoPrint')} checked={!!d.autoPrint} onChange={(v) => void set({ autoPrint: v })} />
           <Check label={t('settings.openDrawer')} checked={!!d.openDrawerOnCash} onChange={(v) => void set({ openDrawerOnCash: v })} />
+        </div>
+        <div className="col-span-2">
+          <span className="label">{t('settings.scanSound')}</span>
+          <Segmented value={String(d.scanSound ?? 'errors') as 'off' | 'errors' | 'all'} onChange={(v) => { void set({ scanSound: v }); if (v !== 'off') scanSound('error'); }} options={[['off', t('settings.scanSoundOff')], ['errors', t('settings.scanSoundErrors')], ['all', t('settings.scanSoundAll')]]} />
+          <span className="hint">{t('settings.scanSoundHint')}</span>
         </div>
       </div>
     </Section>

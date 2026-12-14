@@ -20,13 +20,15 @@ export interface TrackingStock {
 export const trackingStock = (itemId: string, warehouseId?: string | null) => call<TrackingStock>('tracking.stock', { itemId, warehouseId: warehouseId || null });
 
 /** Amber when a batch expires within 30 days, red once it has expired. */
-export function ExpiryBadge({ expiryDate }: { expiryDate: number | null }) {
+/** `compact`: only a warning (expired, or within 30 days), nothing for a distant date. */
+export function ExpiryBadge({ expiryDate, compact }: { expiryDate: number | null; compact?: boolean }) {
   const { t } = useTranslation();
   if (expiryDate === null) return null;
   const days = daysToExpiry(expiryDate);
-  if (days < 0) return <Badge tone="red" icon="alert">{t('track.expired')} <span className="num">{expiryText(expiryDate)}</span></Badge>;
-  if (days <= 30) return <Badge tone="amber" icon="calendar">{t('track.daysLeft', { n: days })}</Badge>;
-  return <span className="num text-xs text-ink-500">{t('track.expiry')} {expiryText(expiryDate)}</span>;
+  if (days < 0) return <Badge tone="red" icon="alert">{t('track.expired')}{!compact && <> <span className="num">{expiryText(expiryDate)}</span></>}</Badge>;
+  // Compact (a cart line): the calendar and the number of days, the words in the tooltip.
+  if (days <= 30) return compact ? <span title={t('track.daysLeft', { n: days })} className="inline-flex h-5 items-center gap-1 rounded-full bg-amber-50 px-1.5 text-[11px] font-semibold text-amber-800"><Icon name="calendar" className="size-3" /><span className="num">{days}</span></span> : <Badge tone="amber" icon="calendar">{t('track.daysLeft', { n: days })}</Badge>;
+  return compact ? null : <span className="num text-xs text-ink-500">{t('track.expiry')} {expiryText(expiryDate)}</span>;
 }
 
 /**

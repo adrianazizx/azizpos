@@ -1,10 +1,9 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { TFunction } from 'i18next';
 import { call } from '../api';
 import { useApp } from '../state';
-import { NavCtx, type Screen } from '../nav';
-import { rate as fmtRate } from '../lib/format';
+import { NavCtx, NavParamsCtx, type NavParams, type Screen } from '../nav';
+import { ageText as age, rate as fmtRate } from '../lib/format';
 import { Icon, type IconName } from '../components/icons';
 import { initials } from '../components/ui';
 import { Sale } from './Sale';
@@ -16,18 +15,12 @@ import { StockScreen } from './Stock';
 import { Vouchers } from './Vouchers';
 import { Rates } from './Rates';
 import { Reports } from './Reports';
+import { Home } from './Home';
 import { SettingsScreen } from './Settings';
 
 const ICONS: Record<Screen, IconName> = {
-  sale: 'cart', shift: 'clock', catalog: 'box', stock: 'layers', purchases: 'truck', parties: 'users', vouchers: 'wallet', rates: 'exchange', reports: 'chart', settings: 'sliders',
+  home: 'trend', sale: 'cart', shift: 'clock', catalog: 'box', stock: 'layers', purchases: 'truck', parties: 'users', vouchers: 'wallet', rates: 'exchange', reports: 'chart', settings: 'sliders',
 };
-
-function age(ms: number, t: TFunction): string {
-  const m = Math.floor(ms / 60_000);
-  if (m < 60) return t('age.minutes', { n: m });
-  if (m < 48 * 60) return t('age.hours', { n: Math.floor(m / 60) });
-  return t('age.days', { n: Math.floor(m / 1440) });
-}
 
 const readCollapsed = () => {
   try {
@@ -39,8 +32,10 @@ const readCollapsed = () => {
 
 function Sidebar({ screen, setScreen, collapsed, setCollapsed }: { screen: Screen; setScreen: (s: Screen) => void; collapsed: boolean; setCollapsed: (v: boolean) => void }) {
   const { t } = useTranslation();
-  const { can, session, settings, setSession, info } = useApp();
+  const { can, session, settings, setSession, info, fmt } = useApp();
   const groups: { title: string; items: [Screen, boolean][] }[] = [
+    // Home sits above the groups, without a heading of its own (keeps the menu within 768 px).
+    { title: '', items: [['home', can('reports.view')]] },
     { title: t('nav.groupSell'), items: [['sale', can('sale.create')], ['shift', can('shift.manage')]] },
     { title: t('nav.groupGoods'), items: [['catalog', true], ['stock', can('stock.adjust') || can('stocktake.post')], ['purchases', can('purchase.post')]] },
     { title: t('nav.groupMoney'), items: [['parties', true], ['vouchers', can('voucher.post') || can('journal.post')], ['rates', true]] },
@@ -59,12 +54,12 @@ function Sidebar({ screen, setScreen, collapsed, setCollapsed }: { screen: Scree
         )}
       </div>
       <nav className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-3 pt-3 pb-3">
-        {groups.map((g) => {
+        {groups.map((g, gi) => {
           const items = g.items.filter(([, ok]) => ok);
           if (!items.length) return null;
           return (
-            <div key={g.title}>
-              {!collapsed ? <div className="mb-1 px-2.5 text-[11px] font-semibold tracking-wide text-ink-500">{g.title}</div> : <div className="mx-2 mb-2 border-t border-white/10" />}
+            <div key={gi}>
+              {g.title && (!collapsed ? <div className="mb-1 px-2.5 text-[11px] font-semibold tracking-wide text-ink-500">{g.title}</div> : <div className="mx-2 mb-2 border-t border-white/10" />)}
               <div className="flex flex-col gap-0.5">
                 {items.map(([k]) => {
                   const active = screen === k;
@@ -74,7 +69,7 @@ function Sidebar({ screen, setScreen, collapsed, setCollapsed }: { screen: Scree
                       onClick={() => setScreen(k)}
                       title={collapsed ? t(`nav.${k}`) : undefined}
                       aria-current={active ? 'page' : undefined}
-                      className={`group relative flex h-10 items-center gap-3 rounded-lg text-[13.5px] font-medium transition ${collapsed ? 'justify-center' : 'px-2.5'} ${active ? 'bg-white/[0.09] text-white' : 'text-ink-300 hover:bg-white/[0.05] hover:text-white'}`}
+                      className={`group relative flex h-9 items-center gap-3 rounded-lg text-[13.5px] font-medium transition ${collapsed ? 'justify-center' : 'px-2.5'} ${active ? 'bg-white/[0.09] text-white' : 'text-ink-300 hover:bg-white/[0.05] hover:text-white'}`}
                     >
                       {active && <span className="absolute inset-y-2 start-0 w-[3px] rounded-full bg-brand-400" />}
                       <Icon name={ICONS[k]} className={`size-[18px] ${active ? 'text-brand-300' : 'text-ink-400 group-hover:text-ink-200'}`} />
@@ -93,7 +88,7 @@ function Sidebar({ screen, setScreen, collapsed, setCollapsed }: { screen: Scree
           {!collapsed && (
             <div className="min-w-0 flex-1">
               <div className="truncate text-[13px] font-semibold text-white">{session?.displayName}</div>
-              <div className="truncate text-[11px] text-ink-400">{session?.username}</div>
+              <div className="truncate text-[11px] text-ink-400">{fmt.lang === 'en' ? session?.roleNameEn : session?.roleNameAr}</div>
             </div>
           )}
           <button className="grid size-8 place-items-center rounded-lg text-ink-400 hover:bg-white/10 hover:text-white" title={t('nav.logout')} aria-label={t('nav.logout')} onClick={() => void call('auth.logout').then(() => setSession(null))}>
@@ -127,7 +122,7 @@ function TopBar({ screen, setScreen }: { screen: Screen; setScreen: (s: Screen) 
           <Icon name={stale ? 'alert' : 'exchange'} className={`size-4 ${stale ? 'text-amber-600' : 'text-ink-400'}`} />
           <span className="text-xs text-ink-500">{t('header.rate')}</span>
           <b className="num text-[15px] text-ink-900">{rate ? fmtRate(rate.rateE4, fmt) : t('header.noRate')}</b>
-          {rate && <span className="text-[11px] text-ink-400">{t('header.setAgo', { age: age(rate.ageMs, t) })}</span>}
+          {rate && <span className="text-[11px] text-ink-400">{rate.ageMs < 60_000 ? t('header.setNow') : t('header.setAgo', { age: age(rate.ageMs, t) })}</span>}
         </button>
         <button onClick={() => setScreen('shift')} className={`flex h-9 items-center gap-2 rounded-lg border px-3 text-[13px] font-semibold transition ${shift ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100' : 'border-ink-150 bg-ink-25 text-ink-500 hover:bg-ink-50'}`}>
           <span className={`size-2 rounded-full ${shift ? 'bg-emerald-500' : 'bg-ink-300'}`} />
@@ -153,7 +148,9 @@ function TopBar({ screen, setScreen }: { screen: Screen; setScreen: (s: Screen) 
 
 export function Shell() {
   const { can } = useApp();
-  const [screen, setScreen] = useState<Screen>(() => (can('sale.create') ? 'sale' : 'catalog'));
+  // Cashiers and the owner at the till land on Sale; back-office users on Home (or Catalog).
+  const [{ screen, params }, setNav] = useState<{ screen: Screen; params: NavParams }>(() => ({ screen: can('sale.create') ? 'sale' : can('reports.view') ? 'home' : 'catalog', params: {} }));
+  const setScreen = useCallback((s: Screen, p: NavParams = {}) => setNav({ screen: s, params: p }), []);
   const [collapsed, setCollapsedState] = useState(readCollapsed);
   const setCollapsed = (v: boolean) => {
     setCollapsedState(v);
@@ -165,11 +162,13 @@ export function Shell() {
   };
   return (
     <NavCtx.Provider value={setScreen}>
+      <NavParamsCtx.Provider value={params}>
       <div className="flex h-full">
         <Sidebar screen={screen} setScreen={setScreen} collapsed={collapsed} setCollapsed={setCollapsed} />
         <div className="flex min-w-0 flex-1 flex-col">
           <TopBar screen={screen} setScreen={setScreen} />
-          <main key={screen} className={`min-h-0 min-w-0 flex-1 ${screen === 'sale' ? 'overflow-hidden p-4' : 'overflow-auto p-6'}`}>
+          <main key={`${screen}|${params.report ?? ''}|${params.section ?? ''}`} className={`min-h-0 min-w-0 flex-1 ${screen === 'sale' ? 'overflow-hidden p-4' : 'overflow-auto p-6'}`}>
+            {screen === 'home' && <Home />}
             {screen === 'sale' && <Sale />}
             {screen === 'shift' && <ShiftScreen />}
             {screen === 'catalog' && <Catalog />}
@@ -183,6 +182,7 @@ export function Shell() {
           </main>
         </div>
       </div>
+      </NavParamsCtx.Provider>
     </NavCtx.Provider>
   );
 }

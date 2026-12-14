@@ -183,6 +183,25 @@ test('tour every screen', async () => {
   await scan.fill('');
   await page.waitForTimeout(200);
   await shot('05-sale-cart');
+  // A long basket: at 1366×768 at least 12 lines must be visible without scrolling.
+  for (const b of ['6211000000109', '6211000000116', '6211000000055', '6211000000079', '6211000000093', '6211000000024', '6211000000031']) {
+    await scan.fill(b);
+    await scan.press('Enter');
+    await page.waitForTimeout(120);
+  }
+  await page.waitForTimeout(800); // the scanned line's flash fades
+  await shot('05c-sale-long-cart');
+  const fullyVisible = await page.locator('table tbody tr').evaluateAll((rows) => {
+    const box = rows[0]?.closest('.overflow-auto')?.getBoundingClientRect();
+    return box ? rows.filter((r) => { const b = r.getBoundingClientRect(); return b.top >= box.top - 1 && b.bottom <= box.bottom + 1; }).length : 0;
+  });
+  expect(fullyVisible).toBeGreaterThanOrEqual(12);
+  // An unknown code: the box turns red and says so.
+  await scan.fill('9999999999994');
+  await scan.press('Enter');
+  await expect(page.getByText(/لا توجد مادة بالرمز/)).toBeVisible();
+  await shot('05d-not-found');
+  await scan.fill('');
   await page.keyboard.press('F12');
   await page.waitForTimeout(300);
   await shot('06-payment');
@@ -208,8 +227,8 @@ test('tour every screen', async () => {
   await page.keyboard.press('F7');
   await page.getByPlaceholder('رقم الفاتورة').fill(partCredit.number);
   await page.keyboard.press('Enter');
-  await page.locator('tr', { hasText: 'لمبة LED' }).locator('input').fill('2');
-  await page.locator('tr', { hasText: 'طقم كاسات' }).locator('input').fill('1');
+  await page.getByRole('dialog').locator('tr', { hasText: 'لمبة LED' }).locator('input').fill('2');
+  await page.getByRole('dialog').locator('tr', { hasText: 'طقم كاسات' }).locator('input').fill('1');
   await page.getByRole('button', { name: /رد المدفوع/ }).click();
   await shot('07e-return-credit');
   await page.getByLabel('مدفوع دولار').fill('9.90');
@@ -221,8 +240,13 @@ test('tour every screen', async () => {
     await page.getByRole('button', { name: label, exact: true }).first().click();
     await shot(name);
   };
+  await nav('اليوم', '08a-home');
   await nav('الوردية', '08-shift');
   await nav('المواد', '09-catalog');
+  await page.getByRole('radio', { name: 'تحت الحد الأدنى' }).click();
+  await expect(page.getByText('المعروض:')).toBeVisible();
+  await shot('09b-catalog-low');
+  await page.getByRole('radio', { name: 'الكل' }).first().click();
   await page.getByText('زيت زيتون ١ لتر').first().click();
   await shot('10-item-editor');
   await page.keyboard.press('Escape');
@@ -252,6 +276,9 @@ test('tour every screen', async () => {
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Items', exact: true }).click();
   await shot('21-en-catalog');
+  await page.getByRole('button', { name: 'Today', exact: true }).click();
+  await expect(page.getByTestId('home')).toBeVisible();
+  await shot('22-en-home');
 
   expect(errors).toEqual([]);
 });

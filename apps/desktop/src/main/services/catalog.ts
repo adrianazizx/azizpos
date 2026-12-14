@@ -94,6 +94,8 @@ export interface ItemHit {
   nameEn: string | null;
   active: boolean;
   stockQtyE3: number;
+  /** The item's minimum stock (base units, e3), if set. */
+  minQtyE3: number | null;
   basePrice: { currency: 'USD' | 'SYP'; priceE4: number } | null;
 }
 
@@ -127,6 +129,7 @@ function hits(ctx: AppContext, ids: string[], priceLevelId: string | null): Item
         nameEn: r.nameEn,
         active: r.active,
         stockQtyE3: stock.get(r.id) ?? 0,
+        minQtyE3: r.minQtyE3,
         basePrice: p ? { currency: p.currency, priceE4: p.priceE4 } : null,
       };
     });
@@ -452,17 +455,56 @@ export function savePriceLevel(ctx: AppContext, raw: unknown): string {
 }
 
 /** Simple list for the catalog screen (paged). */
-export function listItems(ctx: AppContext, input: { query?: string; categoryId?: string | null; offset?: number; limit?: number; includeInactive?: boolean; priceLevelId?: string | null }) {
-  if (input.query && input.query.trim() !== '') return searchItems(ctx, { query: input.query, limit: input.limit ?? 100, includeInactive: input.includeInactive ?? true, priceLevelId: input.priceLevelId ?? null });
-  const ids = ctx.db
-    .select({ id: items.id })
-    .from(items)
-    .where(and(isNull(items.deletedAt), input.categoryId ? eq(items.categoryId, input.categoryId) : undefined, input.includeInactive === false ? eq(items.active, true) : undefined))
-    .orderBy(asc(items.code))
-    .limit(Math.min(input.limit ?? 100, 500))
-    .offset(input.offset ?? 0)
-    .all()
-    .map((r) => r.id);
+export const listItemsInput = z.object({
+  query: z.string().max(200).optional(),
+  categoryId: z.string().nullable().optional(),
+  /** low: at or below its minimum; negative: below zero; inactive: switched off. */
+  stock: z.enum(['low', 'negative', 'inactive']).nullable().optional(),
+  /** Default: best search match first, otherwise by code. */
+  sort: z.enum(['code', 'name', 'stock']).nullable().optional(),
+  desc: z.boolean().optional(),
+  offset: z.number().int().nonnegative().optional(),
+  limit: z.number().int().positive().optional(),
+  includeInactive: z.boolean().optional(),
+  priceLevelId: z.string().nullable().optional(),
+});
+
+/** The Items screen: search, category and stock filters, sorting. Filters apply to search results too. */
+export function listItems(ctx: AppContext, raw: z.input<typeof listItemsInput>): ItemHit[] {
+  const input = listItemsInput.parse(raw);
+  const limit = Math.min(input.limit ?? 100, 500);
+  const query = input.query?.trim() ?? '';
+  const filtered = !!input.categoryId || !!input.stock || !!input.sort;
+  // A search without filters keeps the search's own order (best match first).
+  if (query !== '' && !filtered) return searchItems(ctx, { query, limit, includeInactive: input.includeInactive ?? true, priceLevelId: input.priceLevelId ?? null });
+  const searched = query !== '' ? searchItems(ctx, { query, limit: 200, includeInactive: true }).map((h) => h.id) : null;
+  if (searched?.length === 0) return [];
+
+  const where = ['i.deleted_at IS NULL'];
+  const args: (string | number)[] = [];
+  if (searched) {
+    where.push(`i.id IN (${searched.map(() => '?').join(',')})`);
+    args.push(...searched);
+  }
+  if (input.categoryId) {
+    where.push('i.category_id = ?');
+    args.push(input.categoryId);
+  }
+  if (input.stock === 'inactive') where.push('i.active = 0');
+  else if (input.includeInactive === false || input.stock) where.push('i.active = 1');
+  if (input.stock === 'negative') where.push('COALESCE(s.qty, 0) < 0');
+  if (input.stock === 'low') where.push('i.min_qty_e3 IS NOT NULL AND COALESCE(s.qty, 0) <= i.min_qty_e3');
+  const dir = input.desc ? 'DESC' : 'ASC';
+  const order = input.sort === 'name' ? `i.name_ar ${dir}, i.code` : input.sort === 'stock' ? `COALESCE(s.qty, 0) ${dir}, i.code` : `i.code ${dir}`;
+  const ids = (
+    ctx.sqlite
+      .prepare(
+        `SELECT i.id AS id FROM items i
+           LEFT JOIN (SELECT item_id, SUM(qty_e3) AS qty FROM stock_movements GROUP BY item_id) s ON s.item_id = i.id
+          WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT ? OFFSET ?`,
+      )
+      .all(...args, limit, input.offset ?? 0) as { id: string }[]
+  ).map((r) => r.id);
   return hits(ctx, ids, input.priceLevelId ?? null);
 }
 

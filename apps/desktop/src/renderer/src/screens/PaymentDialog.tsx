@@ -163,30 +163,33 @@ export function PaymentDialog({ cart, priced, party, onClose, onPosted }: { cart
         </div>
 
         <div className="col-span-2 flex flex-col gap-3">
-          <div className={`flex flex-1 flex-col justify-center rounded-xl p-4 ${!s ? 'bg-ink-50' : !s.settled ? 'bg-red-50' : 'bg-emerald-50'}`}>
-            {s && s.settled && s.change && (
-              <>
-                <div className="text-xs font-semibold text-emerald-800">{t('pay.change')}</div>
-                <div className="num mt-1 text-start text-[34px] font-bold leading-tight text-emerald-700">{money(s.change.money, fmt)}</div>
-              </>
-            )}
-            {s && s.settled && !s.change && !s.debt && (
-              <div className="flex items-center gap-2 text-[15px] font-bold text-emerald-800"><Icon name="checkCircle" className="size-6" />{t('pay.settled')}</div>
-            )}
+          {/* Status first: what to give back (or what is still missing), large; the change currency beside it. */}
+          <div className={`rounded-xl p-4 ${!s ? 'bg-ink-50' : !s.settled ? 'bg-red-50' : 'bg-emerald-50'}`}>
+            <div className="flex items-center justify-between gap-2">
+              <span className={`text-xs font-semibold ${!s ? 'text-ink-500' : !s.settled ? 'text-red-700' : 'text-emerald-800'}`}>
+                {!s ? t('pay.due') : !s.settled ? t('pay.remaining') : s.change ? t('pay.change') : t('pay.settled')}
+              </span>
+              <span className="flex items-center gap-1.5 text-[11px] text-ink-500">
+                {t('pay.changeIn')}
+                <Segmented size="sm" label={t('pay.changeIn')} value={changeCurrency} onChange={setChangeCurrency} options={[['SYP', t('common.syp')], ['USD', t('common.usd')]]} />
+              </span>
+            </div>
+            {s && s.settled && s.change && <div data-testid="pay-change" className="num mt-1.5 text-start text-[40px] font-bold leading-tight text-emerald-700">{money(s.change.money, fmt)}</div>}
+            {s && s.settled && !s.change && <div className="mt-2 flex items-center gap-2 text-[17px] font-bold text-emerald-800"><Icon name="checkCircle" className="size-6" />{s.debt ? t('pay.onAccount') : t('pay.noChange')}</div>}
             {s && !s.settled && (
               <>
-                <div className="text-xs font-semibold text-red-700">{t('pay.remaining')}</div>
-                <div className="num mt-1 text-start text-[26px] font-bold leading-tight text-red-700">{money(s.due.USD, fmt)}</div>
+                <div className="num mt-1.5 text-start text-[30px] font-bold leading-tight text-red-700">{money(s.due.USD, fmt)}</div>
                 <div className="num text-start text-[16px] font-semibold text-red-600">{money(s.due.SYP, fmt)}</div>
               </>
             )}
             {s?.debt && <div className="mt-2 text-[13px] text-ink-700">{t('pay.debt')}: <b className="num">{money(s.debt.money, fmt)}</b></div>}
             {s && s.rounding.minor !== 0 && <div className="mt-2 text-xs text-ink-500">{t('pay.rounding')}: <span className="num">{money(s.rounding, fmt)}</span></div>}
           </div>
-          <div>
-            <div className="label">{t('pay.changeIn')}</div>
-            <Segmented className="w-full" value={changeCurrency} onChange={setChangeCurrency} options={[['SYP', t('common.syp')], ['USD', t('common.usd')]]} />
-          </div>
+          {/* What was typed, as the cashier will count it back. */}
+          {(() => {
+            const paid = (tenders() ?? []).map((m) => money(m, fmt));
+            return paid.length > 0 && <div className="rounded-xl border border-ink-150 px-4 py-3 text-[13px] text-ink-600">{t('pay.paidSum')}: <b className="num text-ink-900">{paid.join(' + ')}</b></div>;
+          })()}
           {party && party.kind !== 'supplier' && (
             <div className="rounded-xl border border-ink-150 p-3">
               <Check label={t('pay.credit')} hint={party.nameAr} checked={credit} onChange={setCredit} />

@@ -14,6 +14,7 @@ import { bps as fmtBps, money, qty as fmtQty, unitPrice, parseQty, parseUnitPric
 import { Badge, Callout, Dialog, Empty, Field, Kbd, Segmented, currencyMark, initials, isDialogOpen, useAction, useConfirm, useErrorText, useToast, useWithApproval } from '../components/ui';
 import { Icon, type IconName } from '../components/icons';
 import { ItemSearch, PartyPicker, itemDetail, useBalanceText, type ItemDetail, type PartyRow } from '../components/pickers';
+import { scanFeedback } from '../lib/sound';
 import { ExpiryBadge, SerialDialog, trackingStock, type BatchStock } from '../components/tracking';
 import { PaymentDialog } from './PaymentDialog';
 import { ReturnDialog } from './ReturnDialog';
@@ -171,6 +172,21 @@ export function Sale() {
 
   const focusSearch = () => setTimeout(() => searchRef.current?.focus(), 0);
 
+  // A scanned item: its line scrolls into view and flashes once; a sound if the till wants one.
+  const rowRefs = useRef<(HTMLTableRowElement | null)[]>([]);
+  const [flash, setFlash] = useState({ i: -1, n: 0 });
+  const scanSetting = settings?.device.scanSound;
+  useEffect(() => {
+    if (flash.n === 0) return;
+    scanFeedback('ok', scanSetting);
+    const row = rowRefs.current[flash.i];
+    if (!row) return;
+    row.scrollIntoView({ block: 'nearest' });
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const from = getComputedStyle(document.documentElement).getPropertyValue('--color-brand-200').trim() || '#aee4cf';
+    for (const td of Array.from(row.cells)) td.animate([{ backgroundColor: from }, {}], { duration: 700, easing: 'ease-out' });
+  }, [flash]);
+
   const addItem = useCallback(async (hit: { itemId: string; unitId?: string }) => {
     setLastSale(null);
     const d = await itemDetail(hit.itemId);
@@ -183,9 +199,11 @@ export function Sale() {
         const i = c.lines.findIndex((l) => l.itemId === hit.itemId && l.unitId === unitId && !l.discount && (l.priceOverrideE4 === null || l.priceOverrideE4 === undefined));
         if (i >= 0) {
           setSel(i);
+          setFlash((f) => ({ i, n: f.n + 1 }));
           return c;
         }
         setSel(c.lines.length);
+        setFlash((f) => ({ i: c.lines.length, n: f.n + 1 }));
         return { ...c, lines: [...c.lines, { itemId: hit.itemId, unitId, qtyE3: 1000, serials: [] }] };
       });
       setDialog('serials');
@@ -196,9 +214,11 @@ export function Sale() {
       if (i >= 0) {
         const lines = c.lines.map((l, j) => (j === i ? { ...l, qtyE3: l.qtyE3 + 1000 } : l));
         setSel(i);
+        setFlash((f) => ({ i, n: f.n + 1 }));
         return { ...c, lines };
       }
       setSel(c.lines.length);
+      setFlash((f) => ({ i: c.lines.length, n: f.n + 1 }));
       return { ...c, lines: [...c.lines, { itemId: hit.itemId, unitId, qtyE3: 1000 }] };
     });
   }, []);
@@ -297,7 +317,7 @@ export function Sale() {
       <section className="flex min-w-0 flex-1 flex-col gap-3">
         <div className="flex items-center gap-2">
           <div className="min-w-0 flex-1">
-            <ItemSearch inputRef={searchRef} autoFocus size="lg" shortcut="F2" placeholder={t('sale.scan')} onPick={(h) => void act(() => addItem(h))} priceLevelId={cart.priceLevelId ?? null} />
+            <ItemSearch inputRef={searchRef} autoFocus size="lg" shortcut="F2" placeholder={t('sale.scan')} onPick={(h) => void act(() => addItem(h))} onNotFound={() => scanFeedback('error', scanSetting)} priceLevelId={cart.priceLevelId ?? null} />
           </div>
           <Segmented
             size="lg"
@@ -329,10 +349,10 @@ export function Sale() {
                   <tr>
                     <th className="w-10 text-center">#</th>
                     <th>{t('sale.item')}</th>
-                    <th className="w-36 text-center">{t('common.qty')}</th>
+                    <th className="w-32 text-center">{t('common.qty')}</th>
                     <th className="w-28 text-end">{t('sale.unitPrice')}</th>
-                    <th className="w-32 text-end">{t('sale.lineTotal')}</th>
-                    <th className="w-24" />
+                    <th className="w-28 text-end">{t('sale.lineTotal')}</th>
+                    <th className="w-[92px]" />
                   </tr>
                 </thead>
                 <tbody>
@@ -341,39 +361,44 @@ export function Sale() {
                     const us = units[cl.itemId] ?? [];
                     const active = i === sel;
                     return (
-                      <tr key={i} className={`group ${active ? 'sel' : ''}`} onClick={() => setSel(i)}>
+                      <tr key={i} ref={(el) => { rowRefs.current[i] = el; }} className={`group ${active ? 'sel' : ''} [&>td]:py-1.5`} onClick={() => setSel(i)}>
                         <td className="relative text-center text-xs text-ink-400">
-                          {active && <span className="absolute inset-y-1.5 start-0 w-[3px] rounded-full bg-brand-500" />}
+                          {active && <span className="absolute inset-y-1 start-0 w-[3px] rounded-full bg-brand-500" />}
                           <span className="num">{i + 1}</span>
                         </td>
-                        <td>
-                          <div className="text-[14.5px] font-semibold text-ink-900">{p ? name(p) : '…'}</div>
-                          <div className="mt-0.5 flex items-center gap-2 text-xs text-ink-500">
-                            <span className="num">{p?.code}</span>
-                            {us.length > 1 ? (
-                              <select className="h-6 rounded border border-ink-200 bg-white px-1 text-xs text-ink-700" value={cl.unitId} onClick={(e) => e.stopPropagation()} onChange={(e) => updateLine(i, { unitId: e.target.value, priceOverrideE4: null })}>
-                                {us.map((u) => <option key={u.id} value={u.id}>{unitName(u)}</option>)}
-                              </select>
-                            ) : (
-                              us[0] && <span>· {unitName(us[0])}</span>
-                            )}
-                            {p && <span className={p.stockQtyE3 < 0 ? 'font-semibold text-red-600' : ''}>· {t('sale.stock')} <span className="num">{fmtQty(p.stockQtyE3, fmt)}</span></span>}
+                        <td className="max-w-0">
+                          {/* One line per item so a long basket fits; the selected line shows its details. */}
+                          <div className="flex min-w-0 items-center gap-2">
+                            <bdi className="truncate text-[14px] font-semibold text-ink-900">{p ? name(p) : '…'}</bdi>
+                            {!active && us.length > 1 && <span className="shrink-0 text-xs text-ink-500">{unitName(us.find((u) => u.id === cl.unitId) ?? us[0]!)}</span>}
+                            {!active && p && p.stockQtyE3 < 0 && <span className="num shrink-0 rounded bg-red-50 px-1 text-[11px] font-semibold text-red-600">{fmtQty(p.stockQtyE3, fmt)}</span>}
+                            {!active && p?.trackBatches && <span className="shrink-0"><ExpiryBadge expiryDate={p.expiryDate} compact /></span>}
+                            {!active && p?.trackSerials && p.serials.length * 1000 !== p.baseQtyE3 && <span className="num shrink-0 rounded bg-amber-50 px-1.5 text-[11px] font-semibold text-amber-800"><Icon name="hash" className="inline size-3" /> {t('track.count', { got: p.serials.length, need: fmtQty(p.baseQtyE3) })}</span>}
                           </div>
-                          {p && (p.trackBatches || p.trackSerials) && (
-                            <div className="mt-1 flex flex-wrap items-center gap-2 text-xs" onClick={(e) => e.stopPropagation()}>
-                              {p.trackBatches &&
+                          {active && (
+                            <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-500" onClick={(e) => e.stopPropagation()}>
+                              <span className="num">{p?.code}</span>
+                              {us.length > 1 ? (
+                                <select className="h-6 rounded border border-ink-200 bg-white px-1 text-xs text-ink-700" value={cl.unitId} onChange={(e) => updateLine(i, { unitId: e.target.value, priceOverrideE4: null })}>
+                                  {us.map((u) => <option key={u.id} value={u.id}>{unitName(u)}</option>)}
+                                </select>
+                              ) : (
+                                us[0] && <span>· {unitName(us[0])}</span>
+                              )}
+                              {p && <span className={p.stockQtyE3 < 0 ? 'font-semibold text-red-600' : ''}>· {t('sale.stock')} <span className="num">{fmtQty(p.stockQtyE3, fmt)}</span></span>}
+                              {p?.trackBatches &&
                                 (p.batches.length === 0 && !cl.batchNo ? (
                                   <span className="text-ink-400">{t('track.noBatch')}</span>
                                 ) : (
                                   <>
-                                    <select className="h-6 rounded border border-ink-200 bg-white px-1 text-xs text-ink-700" aria-label={t('track.batch')} value={cl.batchNo ?? ''} onChange={(e) => updateLine(i, { batchNo: e.target.value || null })}>
+                                    <select className="h-6 max-w-48 rounded border border-ink-200 bg-white px-1 text-xs text-ink-700" aria-label={t('track.batch')} value={cl.batchNo ?? ''} onChange={(e) => updateLine(i, { batchNo: e.target.value || null })}>
                                       <option value="">{t('track.batch')}: {p.batches[0]?.batchNo ?? '—'} ({t('track.firstToExpire')})</option>
                                       {p.batches.map((b) => <option key={b.batchNo} value={b.batchNo}>{`${b.batchNo} · ${expiryText(b.expiryDate) || '—'} · ${fmtQty(b.qtyE3, fmt)}`}</option>)}
                                     </select>
                                     <ExpiryBadge expiryDate={p.expiryDate} />
                                   </>
                                 ))}
-                              {p.trackSerials && (
+                              {p?.trackSerials && (
                                 <button
                                   className={`flex max-w-full items-center gap-1 rounded-md border px-1.5 py-0.5 ${p.serials.length * 1000 === p.baseQtyE3 ? 'border-ink-200 bg-white text-ink-700' : 'border-amber-300 bg-amber-50 text-amber-800'}`}
                                   onClick={() => { setSel(i); setDialog('serials'); }}
@@ -387,10 +412,10 @@ export function Sale() {
                           )}
                         </td>
                         <td>
-                          <div className="mx-auto flex w-32 items-center rounded-lg border border-ink-200 bg-white" onClick={(e) => e.stopPropagation()}>
-                            <button className="grid size-8 place-items-center text-ink-500 hover:text-ink-900 disabled:opacity-30" disabled={cl.qtyE3 <= 1000} onClick={() => stepQty(i, -1000)} aria-label="−"><Icon name="minus" /></button>
-                            <input className="num h-8 w-0 flex-1 border-x border-ink-100 bg-transparent text-center text-[14px] font-semibold outline-none focus:bg-brand-50" value={fmtQty(cl.qtyE3)} onFocus={(e) => { setSel(i); e.target.select(); }} onChange={(e) => { const q = parseQty(e.target.value); if (q) updateLine(i, { qtyE3: q }); }} />
-                            <button className="grid size-8 place-items-center text-ink-500 hover:text-ink-900" onClick={() => stepQty(i, 1000)} aria-label="+"><Icon name="plus" /></button>
+                          <div className="mx-auto flex w-28 items-center rounded-lg border border-ink-200 bg-white" onClick={(e) => e.stopPropagation()}>
+                            <button className="grid h-7 w-8 place-items-center text-ink-500 hover:text-ink-900 disabled:opacity-30" disabled={cl.qtyE3 <= 1000} onClick={() => stepQty(i, -1000)} aria-label="−"><Icon name="minus" /></button>
+                            <input className="num h-7 w-0 flex-1 border-x border-ink-100 bg-transparent text-center text-[14px] font-semibold outline-none focus:bg-brand-50" value={fmtQty(cl.qtyE3)} onFocus={(e) => { setSel(i); e.target.select(); }} onChange={(e) => { const q = parseQty(e.target.value); if (q) updateLine(i, { qtyE3: q }); }} />
+                            <button className="grid h-7 w-8 place-items-center text-ink-500 hover:text-ink-900" onClick={() => stepQty(i, 1000)} aria-label="+"><Icon name="plus" /></button>
                           </div>
                         </td>
                         <td className={`num text-end ${p?.overridden ? 'font-semibold text-amber-700' : 'text-ink-700'}`} onDoubleClick={() => { setSel(i); setDialog('price'); }}>{p ? unitPrice(cart.currency, p.unitPriceE4, fmt) : ''}</td>
@@ -453,11 +478,14 @@ export function Sale() {
         </div>
 
         <div className="card-flush">
-          <div className="space-y-2 px-5 pt-4 pb-3 text-[13.5px]">
-            <Row label={t('sale.subtotal')} value={priced ? money(priced.totals.gross, fmt) : '—'} />
-            {discounts > 0 && priced && <Row label={t('sale.discounts')} value={`−${money({ currency: priced.currency, minor: discounts }, fmt)}`} tone="text-emerald-700" />}
-            {priced && priced.totals.tax.minor > 0 && <Row label={t('sale.tax')} value={money(priced.totals.tax, fmt)} />}
-          </div>
+          {/* Subtotal only when a discount or tax makes it differ from the total. */}
+          {priced && (discounts > 0 || priced.totals.tax.minor > 0) && (
+            <div className="space-y-2 px-5 pt-4 pb-3 text-[13.5px]">
+              <Row label={t('sale.subtotal')} value={money(priced.totals.gross, fmt)} />
+              {discounts > 0 && <Row label={t('sale.discounts')} value={`−${money({ currency: priced.currency, minor: discounts }, fmt)}`} tone="text-emerald-700" />}
+              {priced.totals.tax.minor > 0 && <Row label={t('sale.tax')} value={money(priced.totals.tax, fmt)} />}
+            </div>
+          )}
           <div className="bg-ink-950 px-5 py-4 text-white">
             {lastSale && cart.lines.length === 0 ? (
               <div data-testid="last-sale">

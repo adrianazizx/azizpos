@@ -70,6 +70,8 @@ function buildSession(ctx: AppContext, user: typeof users.$inferSelect): Session
     displayName: user.displayName,
     roleId: role.id,
     roleKey: role.key,
+    roleNameAr: role.nameAr,
+    roleNameEn: role.nameEn,
     permissions: new Set(role.permissions),
     maxDiscountBps: role.maxDiscountBps,
     startedAt: ctx.now(),
