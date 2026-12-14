@@ -15,7 +15,7 @@ import { backupSqlite, createBackup, swapInDatabase, verifyBackup } from './serv
 import { createSyncEngine, finishJoin, httpTransport, type TokenVault } from './services/sync';
 import { getDeviceSettings } from './services/settings';
 import { currentShift } from './services/shifts';
-import { driverFor, type PrinterDriver } from './printing/drivers';
+import { driverFor, labelPrinterFor, type LabelPrinter, type PrinterDriver } from './printing/drivers';
 import type { Permission } from './services/permissions';
 
 export type DbState = { kind: 'ok' } | { kind: 'damaged'; messages: string[] } | { kind: 'newer'; message: string };
@@ -109,6 +109,10 @@ export class Runtime extends EventEmitter {
 
   printer(): PrinterDriver {
     return driverFor(getDeviceSettings(this.ctx).printerDriver);
+  }
+
+  labelPrinter(): LabelPrinter {
+    return labelPrinterFor(getDeviceSettings(this.ctx).labelDriver);
   }
 
   /* ---------------- Approvals (one-time, held in the main process) ---------------- */
