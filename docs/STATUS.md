@@ -47,6 +47,10 @@ _A new session resumes from this file. Keep it current._
 - The first Windows run found that backups failed on Windows (fsync on a read-only handle); fixed.
 
 ## Done since the last status
+- **Returns against credit invoices (2026-12-14)**: cash handed back is capped at what the customer paid on
+  the invoice (less earlier refunds); the rest comes off their account (DECISIONS T44). The return dialog
+  shows paid / on credit / already refunded / most cash to give back. Two new desktop tests; the e2e tour
+  now opens this dialog on a partly paid credit invoice (`07e`, `07f` screenshots).
 - **Quick customer registration at checkout (2026-12-02)**: F4 or the + beside the customer card opens a
   name + phone form; on F3, a name or number nobody has becomes a new customer with Enter. Warns when the
   phone already belongs to a customer. Codes generated per device; new `party.create` permission for

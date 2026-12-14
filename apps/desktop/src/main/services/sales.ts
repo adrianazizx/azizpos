@@ -7,7 +7,7 @@
  * only items, units, quantities and discounts.
  */
 import { and, desc, eq, inArray } from 'drizzle-orm';
-import { documentLines, documents, drafts, itemUnits, items } from '@azizpos/db/sqlite';
+import { documentLines, documentPayments, documents, drafts, itemUnits, items } from '@azizpos/db/sqlite';
 import {
   BPS,
   cashRound,
@@ -23,6 +23,7 @@ import {
   type Money,
   type SettlementResult,
   type UnitAmount,
+  type Currency,
 } from '@azizpos/core';
 import { cartSchema, paymentSchema, returnSchema, type Cart, type Payment } from '../../shared/sales';
 import type { AppContext, Approval } from './context';
@@ -359,12 +360,52 @@ export function findInvoice(ctx: AppContext, idOrNumber: string) {
   const unitRows = lines.length ? ctx.db.select().from(itemUnits).where(inArray(itemUnits.id, lines.map((l) => l.unitId as string))).all() : [];
   return {
     document: doc,
+    payment: invoicePayment(ctx, doc),
     lines: lines.map((l) => {
       const it = itemRows.find((i) => i.id === l.itemId);
       const un = unitRows.find((u) => u.id === l.unitId);
       return { ...l, nameAr: it?.nameAr ?? '', nameEn: it?.nameEn ?? null, code: it?.code ?? '', unitNameAr: un?.nameAr ?? '', returnedQtyE3: returned.find((r) => r.lineId === l.id)?.qty ?? 0 };
     }),
   };
+}
+
+/** An amount in another currency, valued at the given rate (sign kept). */
+function valueIn(m: Money, c: Currency, rateE4: number): number {
+  if (m.currency === c) return m.minor;
+  const v = convert({ currency: m.currency, minor: m.minor < 0 ? -m.minor : m.minor }, c, rateE4).minor;
+  return m.minor < 0 ? -v : v;
+}
+
+export interface InvoicePayment {
+  /** Cash the customer paid on the invoice, net of change, in the invoice currency (each payment at its own rate). */
+  paid: number;
+  /** Cash already handed back by earlier returns of this invoice, net, in the invoice currency. */
+  refunded: number;
+  /** What was left on the customer's account when the invoice was posted (USD cents). */
+  debtUsd: number;
+  /**
+   * The most cash a return may still hand back: paid - refunded. Set only for invoices sold
+   * (partly) on credit; the rest of such a return comes off the customer's account. Null = no cap.
+   */
+  cashLimit: number | null;
+}
+
+/** What a customer paid on a sales invoice and what its returns have already refunded. */
+function invoicePayment(ctx: AppContext, doc: { id: string; currency: Currency; debtUsd: number }): InvoicePayment {
+  const returnIds = ctx.db.select({ id: documents.id }).from(documents).where(and(eq(documents.type, 'sales_return'), eq(documents.originalDocumentId, doc.id))).all().map((r) => r.id);
+  const pays = ctx.db.select().from(documentPayments).where(inArray(documentPayments.documentId, [doc.id, ...returnIds])).all();
+  let paid = 0;
+  let refunded = 0;
+  for (const p of pays) {
+    // Stored USD equivalents are what the books carry, so a USD invoice uses them as they are.
+    const v = p.currency === doc.currency ? p.amount : doc.currency === 'USD' ? p.usd : valueIn({ currency: p.currency, minor: p.amount }, doc.currency, p.rateE4);
+    // Sale rows are positive (tender in, change out); return rows are stored negative.
+    const cashIn = p.kind === 'tender' ? v : -v;
+    if (p.documentId === doc.id) paid += cashIn;
+    else refunded -= cashIn;
+  }
+  const remaining = paid - refunded;
+  return { paid, refunded, debtUsd: doc.debtUsd, cashLimit: doc.debtUsd > 0 ? (remaining > 0 ? remaining : 0) : null };
 }
 
 const share = (value: number, part: number, whole: number) => Number((BigInt(value) * BigInt(part) * 2n + BigInt(whole)) / (2n * BigInt(whole)));
@@ -377,7 +418,11 @@ export function postReturnDocument(ctx: AppContext, raw: unknown, approval?: App
   const doc = original.document;
   const rate = requireRate(ctx).rateE4;
   const cashRounding = getShopSetting(ctx, 'currency.cashRounding');
-  if (input.refund.toAccount) assert(doc.partyId, 'errors.credit_needs_customer');
+  // An invoice sold (partly) on credit hands back at most the cash the customer paid on it;
+  // the rest of the return comes off their account.
+  const cashLimit = original.payment.cashLimit;
+  const toAccount = input.refund.toAccount || cashLimit !== null;
+  if (toAccount) assert(doc.partyId, 'errors.credit_needs_customer');
 
   const picked = input.lines.map((r) => {
     const line = original.lines.find((l) => l.id === r.originalLineId);
@@ -417,9 +462,13 @@ export function postReturnDocument(ctx: AppContext, raw: unknown, approval?: App
     changeCurrency: input.refund.changeCurrency,
     cashRounding,
     flow: 'out',
-    creditCurrency: input.refund.toAccount ? 'USD' : null,
+    creditCurrency: toAccount ? 'USD' : null,
   });
   if (!settlement.settled) throw new AppError('errors.refund_incomplete');
+  if (cashLimit !== null) {
+    const handedOut = settlement.tenders.reduce((a, t) => a + valueIn(t.money, c, rate), 0) - (settlement.change ? valueIn(settlement.change.money, c, rate) : 0);
+    if (handedOut > cashLimit) throw new AppError('errors.refund_exceeds_paid');
+  }
 
   const boxes = tillBoxes(ctx);
   const cashBoxes = { USD: boxes.USD.id, SYP: boxes.SYP.id };

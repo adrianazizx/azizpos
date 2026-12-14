@@ -114,6 +114,8 @@ test('tour every screen', async () => {
   await sale([line('S1', 3), line('F4', 1)], 'USD', [{ currency: 'USD', minor: 2_000 }]);
   await sale([line('F2', 1), line('F1', 2)], 'SYP', [{ currency: 'SYP', minor: 300_000 }]);
   await sale([line('E2', 4), line('E1', 2)], 'USD', [], customers[1], true);
+  // 2 bulbs + 1 glass set = $9.90: $4.00 paid, the rest on credit (for the return dialog).
+  const partCredit = (await sale([line('E2', 2), line('H1', 1)], 'USD', [{ currency: 'USD', minor: 400 }], customers[0], true)) as { number: string };
   await inv('sales.park', { cart: { currency: 'USD', partyId: null, priceLevelId: null, lines: [line('H1', 1), line('S2', 2)], discount: null, draftId: null }, label: 'أم خالد' });
   await inv('auth.logout');
 
@@ -160,6 +162,18 @@ test('tour every screen', async () => {
   await page.keyboard.press('Enter');
   await expect(page.getByRole('button', { name: /أبو محمد/ })).toBeVisible();
   await shot('07d-customer-set');
+  // Return against an invoice sold partly on credit: cash back is capped at what was paid.
+  await page.keyboard.press('F7');
+  await page.getByPlaceholder('رقم الفاتورة').fill(partCredit.number);
+  await page.keyboard.press('Enter');
+  await page.locator('tr', { hasText: 'لمبة LED' }).locator('input').fill('2');
+  await page.locator('tr', { hasText: 'طقم كاسات' }).locator('input').fill('1');
+  await page.getByRole('button', { name: /رد المدفوع/ }).click();
+  await shot('07e-return-credit');
+  await page.getByLabel('مدفوع دولار').fill('9.90');
+  await expect(page.getByRole('button', { name: 'حفظ المرتجع' })).toBeDisabled();
+  await shot('07f-return-credit-over');
+  await page.keyboard.press('Escape');
 
   const nav = async (label: string, name: string) => {
     await page.getByRole('button', { name: label, exact: true }).first().click();
