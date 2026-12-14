@@ -6,13 +6,15 @@
  * 'syp_at' (SYP at one chosen rate). All arithmetic is integer SQL.
  */
 import { z } from 'zod';
-import { priceImpact } from '@azizpos/core';
+import { convertUnit, priceImpact, unitMargin } from '@azizpos/core';
 import type { AppContext } from './context';
 import { AppError } from './errors';
 import { partyStatement } from './parties';
 import { unrealisedDifferences } from './vouchers';
 import { requireRate } from './rates';
 import { getShopSetting } from './settings';
+import { LINE_USD, SIGN } from './sqlparts';
+import { costChanges } from './costs';
 import { batchStockReport, serialHistory } from './tracking';
 
 export type ColumnKind = 'text' | 'date' | 'datetime' | 'money' | 'qty' | 'int' | 'bps' | 'rate' | 'unit_amount';
@@ -65,6 +67,7 @@ export const REPORT_IDS = [
   'exchange_realised',
   'exchange_unrealised',
   'price_impact',
+  'cost_changes',
   'rate_history',
   'audit_log',
   'documents',
@@ -100,10 +103,6 @@ function viewExpr(p: ReportParams, usdExpr: string, docRateExpr: string): { sql:
   if (!rate) throw new AppError('errors.view_rate_required');
   return { sql: `((${usdExpr}) * ? + 5000) / 10000`, currency: 'SYP', args: [rate] };
 }
-
-/** USD equivalent of a line amount stored in its document currency. */
-const LINE_USD = `CASE d.currency WHEN 'USD' THEN dl.net ELSE (dl.net * 10000 + d.rate_e4 / 2) / d.rate_e4 END`;
-const SIGN = `CASE d.type WHEN 'sales_return' THEN -1 ELSE 1 END`;
 
 function range(p: ReportParams): [number, number] {
   return [p.from ?? FAR_PAST, p.to ?? FAR_FUTURE];
@@ -419,6 +418,42 @@ export function runReport(ctx: AppContext, raw: unknown): ReportResult {
         { key: 'marginNew', label: 'reports.col.margin_after', kind: 'unit_amount', currency: 'USD' },
         { key: 'marginNewBps', label: 'reports.col.margin', kind: 'bps' },
       ], rows, [`rate:${current}->${newRate}`]);
+    }
+    case 'cost_changes': {
+      // Items whose last purchase cost moved (T51): price them from the last cost.
+      const rate = requireRate(ctx).rateE4;
+      const rows = costChanges(ctx, from, to)
+        .map((c) => {
+          const last = c.last!;
+          const priceUsd = c.basePrice ? convertUnit({ currency: c.basePrice.currency, e4: c.basePrice.priceE4 }, 'USD', rate) : null;
+          return {
+            code: c.code,
+            label: c.nameAr,
+            date: last.date,
+            supplier: last.partyName ?? '',
+            previous: c.previous!.costE4,
+            last: last.costE4,
+            changeBps: c.changeBps,
+            average: c.avgCostE4,
+            price: c.basePrice?.priceE4 ?? null,
+            currency: c.basePrice?.currency ?? 'USD',
+            marginBps: priceUsd ? unitMargin(priceUsd, { currency: 'USD', e4: last.costE4 }).marginBps : null,
+          };
+        })
+        .sort((a, b) => b.date - a.date)
+        .slice(0, p.limit);
+      return result(p.id, [
+        { key: 'code', label: 'reports.col.code', kind: 'text' },
+        { key: 'label', label: 'reports.col.item', kind: 'text' },
+        { key: 'date', label: 'reports.col.date', kind: 'datetime' },
+        { key: 'supplier', label: 'reports.col.supplier', kind: 'text' },
+        { key: 'previous', label: 'reports.col.previous_cost', kind: 'unit_amount', currency: 'USD' },
+        { key: 'last', label: 'reports.col.last_cost', kind: 'unit_amount', currency: 'USD' },
+        { key: 'changeBps', label: 'reports.col.change', kind: 'bps' },
+        { key: 'average', label: 'reports.col.average_cost', kind: 'unit_amount', currency: 'USD' },
+        { key: 'price', label: 'reports.col.price', kind: 'unit_amount', currency: { field: 'currency' } },
+        { key: 'marginBps', label: 'reports.col.margin_last', kind: 'bps' },
+      ], rows);
     }
     case 'rate_history': {
       const rows = ctx.sqlite

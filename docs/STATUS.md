@@ -49,6 +49,16 @@ _A new session resumes from this file. Keep it current._
 - The first Windows run found that backups failed on Windows (fsync on a read-only handle); fixed.
 
 ## Done since the last status
+- **Item cost: last cost, average, purchase history, real margins (2026-12-15)**, DECISIONS T51–T52: the item
+  form (with `cost.view`) shows last cost (newest purchase invoice, change vs the previous one), average cost and
+  stock value above the prices, a hint when last ≠ average, and the profit and margin on the last cost under every
+  price. New tabs: *Cost & purchases* (every purchase with cost per piece in USD and the change) and *Sales & margins*
+  (every sale at the cost booked that day, with totals). Item list: last cost and margin columns. Purchases: last
+  cost under each line's cost; after posting, a *Costs changed — review prices* dialog with *Edit price*. New report
+  *Cost changes* (Stock group). Costing itself is unchanged (weighted average, owner's choice). Read-only
+  (`services/costs.ts`, `costs.summary`/`costs.item`), no schema or sync change. Tests: `test/costs.test.ts`,
+  `packages/core/src/money/margin.test.ts`, `e2e/costs.spec.ts`. Branch `item-cost-history` (PR #5), with `main`
+  merged in after batches/Z reports (PR #4); the purchase line shows the last cost under the cost and the batch row below.
 - **Returns against credit invoices (2026-12-14)**: cash handed back is capped at what the customer paid on
   the invoice (less earlier refunds); the rest comes off their account (DECISIONS T50). The return dialog
   shows paid / on credit / already refunded / most cash to give back. Two new desktop tests; the e2e tour
