@@ -14,7 +14,7 @@ const ar = {
     vouchers: 'السندات', rates: 'سعر الصرف', reports: 'التقارير', settings: 'الإعدادات', logout: 'خروج',
     groupSell: 'البيع', groupGoods: 'البضاعة', groupMoney: 'المال', groupManage: 'الإدارة', collapse: 'طي القائمة', expand: 'توسيع القائمة',
   },
-  header: { rate: 'السعر', setAgo: 'منذ {{age}}', noRate: 'لا يوجد سعر', shiftOpen: 'وردية مفتوحة', noShift: 'لا وردية', sync: 'المزامنة', pending: 'بانتظار الرفع: {{n}}', offline: 'غير متصل', syncing: 'جارٍ المزامنة', synced: 'متزامن', syncError: 'خطأ مزامنة', syncOff: 'المزامنة متوقفة', unauthorised: 'الجهاز غير مسجل', stale: 'السعر قديم' },
+  header: { rate: 'السعر', setAgo: 'منذ {{age}}', setNow: 'الآن', noRate: 'لا يوجد سعر', shiftOpen: 'وردية مفتوحة', noShift: 'لا وردية', sync: 'المزامنة', pending: 'بانتظار الرفع: {{n}}', offline: 'غير متصل', syncing: 'جارٍ المزامنة', synced: 'متزامن', syncError: 'خطأ مزامنة', syncOff: 'المزامنة متوقفة', unauthorised: 'الجهاز غير مسجل', stale: 'السعر قديم' },
   age: { minutes: '{{n}} د', hours: '{{n}} س', days: '{{n}} يوم' },
   setup: {
     title: 'إعداد المتجر', welcome: 'أهلاً بك. هذا الجهاز غير مُعدّ بعد.', newShop: 'متجر جديد', joinShop: 'الانضمام إلى متجر موجود',

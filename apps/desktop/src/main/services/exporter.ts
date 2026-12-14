@@ -21,6 +21,12 @@ export interface ExportLabels {
   readonly sypUnit: SypUnit;
 }
 
+/** A calendar day written "YYYY-MM-DD" (report days, expiry dates) as [year, month, day]. */
+function calendarDay(v: unknown): [number, number, number] | null {
+  const m = typeof v === 'string' ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(v) : null;
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+}
+
 function currencyOf(c: Column, row: Record<string, unknown>): 'USD' | 'SYP' {
   if (!c.currency) return 'USD';
   return typeof c.currency === 'object' ? ((row[c.currency.field] as 'USD' | 'SYP') ?? 'USD') : c.currency;
@@ -45,7 +51,10 @@ function excelValue(c: Column, row: Record<string, unknown>, labels: ExportLabel
       return Number(v) / 10_000;
     case 'int':
       return Number(v);
-    case 'date':
+    case 'date': {
+      const d = calendarDay(v);
+      return d ? new Date(Date.UTC(d[0], d[1] - 1, d[2])) : typeof v === 'number' ? new Date(v) : String(v);
+    }
     case 'datetime':
       return typeof v === 'number' ? new Date(v) : String(v);
     default: {
@@ -93,7 +102,11 @@ function cellText(c: Column, row: Record<string, unknown>, labels: ExportLabels)
       return formatScaled(BigInt(Number(v)), 4);
     case 'bps':
       return `${formatScaled(BigInt(Number(v)), 2)}%`;
-    case 'date':
+    case 'date': {
+      const d = calendarDay(v);
+      const locale = labels.lang === 'ar' ? 'ar-SY-u-nu-latn' : 'en-GB';
+      return d ? new Date(d[0], d[1] - 1, d[2]).toLocaleDateString(locale) : typeof v === 'number' ? new Date(v).toLocaleDateString(locale) : String(v);
+    }
     case 'datetime':
       return typeof v === 'number' ? new Date(v).toLocaleString(labels.lang === 'ar' ? 'ar-SY-u-nu-latn' : 'en-GB') : String(v);
     default:

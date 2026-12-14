@@ -20,6 +20,8 @@ export interface SessionInfo {
   username: string;
   displayName: string;
   roleKey: string;
+  roleNameAr: string;
+  roleNameEn: string;
   permissions: string[];
   maxDiscountBps: number;
 }

@@ -13,7 +13,7 @@ const en: Strings = {
   },
   nav: { sale: 'Sale', shift: 'Shift', catalog: 'Items', parties: 'Customers & suppliers', purchases: 'Purchases', stock: 'Stock', vouchers: 'Vouchers', rates: 'Exchange rate', reports: 'Reports', settings: 'Settings', logout: 'Log out',
     groupSell: 'Selling', groupGoods: 'Goods', groupMoney: 'Money', groupManage: 'Management', collapse: 'Collapse menu', expand: 'Expand menu' },
-  header: { rate: 'Rate', setAgo: '{{age}} ago', noRate: 'No rate', shiftOpen: 'Shift open', noShift: 'No shift', sync: 'Sync', pending: 'Pending: {{n}}', offline: 'Offline', syncing: 'Syncing', synced: 'Synced', syncError: 'Sync error', syncOff: 'Sync off', unauthorised: 'Not enrolled', stale: 'Rate is old' },
+  header: { rate: 'Rate', setAgo: '{{age}} ago', setNow: 'just now', noRate: 'No rate', shiftOpen: 'Shift open', noShift: 'No shift', sync: 'Sync', pending: 'Pending: {{n}}', offline: 'Offline', syncing: 'Syncing', synced: 'Synced', syncError: 'Sync error', syncOff: 'Sync off', unauthorised: 'Not enrolled', stale: 'Rate is old' },
   age: { minutes: '{{n}} min', hours: '{{n}} h', days: '{{n}} d' },
   setup: {
     title: 'Shop setup', welcome: 'Welcome. This computer is not set up yet.', newShop: 'New shop', joinShop: 'Join an existing shop',

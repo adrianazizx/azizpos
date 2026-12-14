@@ -88,8 +88,9 @@ export function Catalog() {
                   <td onClick={(e) => e.stopPropagation()}><input type="checkbox" className="size-4 accent-brand-600" checked={selected.has(r.id)} onChange={(e) => toggle(r.id, e.target.checked)} /></td>
                   <td className="num text-ink-500">{r.code}</td>
                   <td>
-                    <span className="font-semibold text-ink-900">{r.nameAr}</span>
-                    {r.nameEn && <span className="ms-2 text-xs text-ink-400">{r.nameEn}</span>}
+                    {/* <bdi>: an Arabic name ending in a digit must not pull it into the English name beside it. */}
+                    <bdi className="font-semibold text-ink-900">{r.nameAr}</bdi>
+                    {r.nameEn && <bdi className="ms-2 text-xs text-ink-400">{r.nameEn}</bdi>}
                   </td>
                   <td className="text-end">
                     <span className={`num font-semibold ${r.stockQtyE3 < 0 ? 'text-red-600' : r.stockQtyE3 === 0 ? 'text-ink-400' : 'text-ink-800'}`}>{fmtQty(r.stockQtyE3, fmt)}</span>

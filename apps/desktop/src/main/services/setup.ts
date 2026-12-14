@@ -74,6 +74,16 @@ export function seedShop(ctx: AppContext): void {
   seedRow(ctx, 'cash_boxes', { id: seedId('cashbox:safe:SYP'), deviceId: null, kind: 'safe', currency: 'SYP', nameAr: 'الخزنة - ليرة', nameEn: 'Safe - SYP', accountId: accountIdForCode('1102'), active: true });
 }
 
+/**
+ * The till's cash-box name. A device is often already called "الصندوق ١" / "Till 1": then the name
+ * is used as it is instead of "صندوق الصندوق ١".
+ */
+export function tillName(deviceName: string, lang: 'ar' | 'en'): string {
+  const name = deviceName.trim();
+  if (lang === 'ar') return /^(ال)?صندوق/.test(name) ? name : `صندوق ${name}`;
+  return /^till\b/i.test(name) ? name : `Till ${name}`;
+}
+
 /** This till's rows: the device itself and one till cash box (with its account) per currency. */
 export function seedDevice(ctx: AppContext, id: DeviceIdentity): void {
   if (!ctx.repo.getById('devices', id.deviceId)) {
@@ -95,8 +105,8 @@ export function seedDevice(ctx: AppContext, id: DeviceIdentity): void {
       acc?.id ??
       ctx.repo.insert('accounts', {
         code,
-        nameAr: `صندوق ${id.deviceName} - ${currency === 'USD' ? 'دولار' : 'ليرة'}`,
-        nameEn: `Till ${id.deviceName} - ${currency}`,
+        nameAr: `${tillName(id.deviceName, 'ar')} - ${currency === 'USD' ? 'دولار' : 'ليرة'}`,
+        nameEn: `${tillName(id.deviceName, 'en')} - ${currency}`,
         type: 'asset',
         parentId: accountIdForCode('11'),
         role: 'cash',
@@ -108,8 +118,8 @@ export function seedDevice(ctx: AppContext, id: DeviceIdentity): void {
       deviceId: id.deviceId,
       kind: 'till',
       currency,
-      nameAr: `صندوق ${id.deviceName} - ${currency === 'USD' ? 'دولار' : 'ليرة'}`,
-      nameEn: `Till ${id.deviceName} - ${currency}`,
+      nameAr: `${tillName(id.deviceName, 'ar')} - ${currency === 'USD' ? 'دولار' : 'ليرة'}`,
+      nameEn: `${tillName(id.deviceName, 'en')} - ${currency}`,
       accountId,
       active: true,
     });

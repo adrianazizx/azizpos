@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { parseRate } from '@azizpos/core';
 import { call } from '../api';
 import { useApp } from '../state';
-import { bps, dateTime, money, qty as fmtQty, rate as fmtRate, unitPrice } from '../lib/format';
+import { bps, date, dateTime, dayText, money, qty as fmtQty, rate as fmtRate, unitPrice } from '../lib/format';
 import { Badge, Empty, Field, PickerButton, Segmented, useAction, useToast } from '../components/ui';
 import { Icon, type IconName } from '../components/icons';
 import { ItemSearch, PartyPicker, itemDetail, type PartyRow } from '../components/pickers';
@@ -94,7 +94,7 @@ export function Reports() {
       case 'rate': return fmtRate(Number(v), fmt);
       case 'bps': return bps(Number(v));
       case 'int': return String(v);
-      case 'date':
+      case 'date': return typeof v === 'number' ? date(v, fmt.lang) : dayText(String(v), fmt.lang);
       case 'datetime': return typeof v === 'number' ? dateTime(v, fmt.lang) : String(v);
       default: {
         const s = String(v);

@@ -22,6 +22,8 @@ ctx.session = {
   displayName: owner.displayName,
   roleId: owner.roleId,
   roleKey: 'owner',
+  roleNameAr: 'المالك',
+  roleNameEn: 'Owner',
   permissions: new Set(JSON.parse(owner.permissions) as string[]),
   maxDiscountBps: 10_000,
   startedAt: Date.now(),

@@ -39,7 +39,7 @@ const readCollapsed = () => {
 
 function Sidebar({ screen, setScreen, collapsed, setCollapsed }: { screen: Screen; setScreen: (s: Screen) => void; collapsed: boolean; setCollapsed: (v: boolean) => void }) {
   const { t } = useTranslation();
-  const { can, session, settings, setSession, info } = useApp();
+  const { can, session, settings, setSession, info, fmt } = useApp();
   const groups: { title: string; items: [Screen, boolean][] }[] = [
     { title: t('nav.groupSell'), items: [['sale', can('sale.create')], ['shift', can('shift.manage')]] },
     { title: t('nav.groupGoods'), items: [['catalog', true], ['stock', can('stock.adjust') || can('stocktake.post')], ['purchases', can('purchase.post')]] },
@@ -93,7 +93,7 @@ function Sidebar({ screen, setScreen, collapsed, setCollapsed }: { screen: Scree
           {!collapsed && (
             <div className="min-w-0 flex-1">
               <div className="truncate text-[13px] font-semibold text-white">{session?.displayName}</div>
-              <div className="truncate text-[11px] text-ink-400">{session?.username}</div>
+              <div className="truncate text-[11px] text-ink-400">{fmt.lang === 'en' ? session?.roleNameEn : session?.roleNameAr}</div>
             </div>
           )}
           <button className="grid size-8 place-items-center rounded-lg text-ink-400 hover:bg-white/10 hover:text-white" title={t('nav.logout')} aria-label={t('nav.logout')} onClick={() => void call('auth.logout').then(() => setSession(null))}>
@@ -127,7 +127,7 @@ function TopBar({ screen, setScreen }: { screen: Screen; setScreen: (s: Screen) 
           <Icon name={stale ? 'alert' : 'exchange'} className={`size-4 ${stale ? 'text-amber-600' : 'text-ink-400'}`} />
           <span className="text-xs text-ink-500">{t('header.rate')}</span>
           <b className="num text-[15px] text-ink-900">{rate ? fmtRate(rate.rateE4, fmt) : t('header.noRate')}</b>
-          {rate && <span className="text-[11px] text-ink-400">{t('header.setAgo', { age: age(rate.ageMs, t) })}</span>}
+          {rate && <span className="text-[11px] text-ink-400">{rate.ageMs < 60_000 ? t('header.setNow') : t('header.setAgo', { age: age(rate.ageMs, t) })}</span>}
         </button>
         <button onClick={() => setScreen('shift')} className={`flex h-9 items-center gap-2 rounded-lg border px-3 text-[13px] font-semibold transition ${shift ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100' : 'border-ink-150 bg-ink-25 text-ink-500 hover:bg-ink-50'}`}>
           <span className={`size-2 rounded-full ${shift ? 'bg-emerald-500' : 'bg-ink-300'}`} />

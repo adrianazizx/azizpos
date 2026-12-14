@@ -20,6 +20,11 @@ export const qty = (e3: number, f?: Fmt) => {
 export const bps = (b: number) => `${formatScaled(BigInt(b), 2)}%`;
 export const dateTime = (t: number | null | undefined, lang: 'ar' | 'en') => (t ? new Date(t).toLocaleString(lang === 'ar' ? 'ar-SY-u-nu-latn' : 'en-GB', { dateStyle: 'short', timeStyle: 'short' }) : '');
 export const date = (t: number | null | undefined, lang: 'ar' | 'en') => (t ? new Date(t).toLocaleDateString(lang === 'ar' ? 'ar-SY-u-nu-latn' : 'en-GB') : '');
+/** A calendar day written "YYYY-MM-DD" (report days, expiry dates) in the screen's date style. */
+export const dayText = (day: string, lang: 'ar' | 'en') => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
+  return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).toLocaleDateString(lang === 'ar' ? 'ar-SY-u-nu-latn' : 'en-GB') : day;
+};
 
 /** Parse what the cashier typed (honours old/new pounds and Arabic-Indic digits). */
 export const parseAmount = (text: string, currency: 'USD' | 'SYP', f: Fmt): Money | null => (text.trim() === '' ? { currency, minor: 0 } : parseMoney(text, currency, f.sypUnit));
