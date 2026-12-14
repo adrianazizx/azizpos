@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Callout, Empty } from './ui';
+import { Icon } from './icons';
 import { ItemSearch, itemDetail, type ItemDetail } from './pickers';
 
 export interface ItemLine {
@@ -12,8 +14,8 @@ export interface ItemLine {
   value: string;
 }
 
-/** A simple item-line editor used by purchases and stock documents. */
-export function ItemLines({ lines, onChange, valueLabel, showUnit = true, showValue = true }: { lines: ItemLine[]; onChange: (l: ItemLine[]) => void; valueLabel: string; showUnit?: boolean; showValue?: boolean }) {
+/** The item-line editor used by purchases and stock documents: a search box over a table of lines. */
+export function ItemLines({ lines, onChange, valueLabel, showUnit = true, showValue = true, emptyText }: { lines: ItemLine[]; onChange: (l: ItemLine[]) => void; valueLabel: string; showUnit?: boolean; showValue?: boolean; emptyText?: string }) {
   const { t } = useTranslation();
   const [err, setErr] = useState<string | null>(null);
   const add = async (hit: { itemId: string; unitId?: string }) => {
@@ -27,29 +29,43 @@ export function ItemLines({ lines, onChange, valueLabel, showUnit = true, showVa
   };
   const set = (i: number, patch: Partial<ItemLine>) => onChange(lines.map((l, j) => (j === i ? { ...l, ...patch } : l)));
   return (
-    <div className="space-y-2">
-      <ItemSearch placeholder={t('sale.scan')} onPick={(h) => void add(h)} />
-      {err && <p className="text-sm text-red-600">{err}</p>}
-      <table className="tbl">
-        <thead><tr><th>{t('sale.item')}</th>{showUnit && <th>{t('common.unit')}</th>}<th className="w-28">{t('common.qty')}</th>{showValue && <th className="w-36">{valueLabel}</th>}<th /></tr></thead>
-        <tbody>
-          {lines.map((l, i) => (
-            <tr key={i}>
-              <td>{l.code} — {l.name}</td>
-              {showUnit && (
+    <div>
+      <div className="border-b border-ink-100 p-3">
+        <ItemSearch placeholder={t('sale.scan')} onPick={(h) => void add(h)} />
+        {err && <div className="mt-2"><Callout tone="red">{err}</Callout></div>}
+      </div>
+      {lines.length === 0 ? (
+        <Empty icon="scan" text={emptyText ?? t('stock.emptyLines')} />
+      ) : (
+        <table className="tbl">
+          <thead><tr><th className="w-10 text-center">#</th><th>{t('sale.item')}</th>{showUnit && <th className="w-36">{t('common.unit')}</th>}<th className="w-28">{t('common.qty')}</th>{showValue && <th className="w-36">{valueLabel}</th>}<th className="w-12" /></tr></thead>
+          <tbody>
+            {lines.map((l, i) => (
+              <tr key={i} className="group">
+                <td className="num text-center text-xs text-ink-400">{i + 1}</td>
                 <td>
-                  <select className="input py-0.5" value={l.unitId} onChange={(e) => set(i, { unitId: e.target.value })}>
-                    {l.units.map((u) => <option key={u.id} value={u.id}>{u.nameAr}</option>)}
-                  </select>
+                  <div className="font-semibold text-ink-900">{l.name}</div>
+                  <div className="num text-xs text-ink-500">{l.code}</div>
                 </td>
-              )}
-              <td><input className="input num py-0.5" value={l.qty} onChange={(e) => set(i, { qty: e.target.value })} /></td>
-              {showValue && <td><input className="input num py-0.5" value={l.value} onChange={(e) => set(i, { value: e.target.value })} /></td>}
-              <td><button className="text-slate-400 hover:text-red-600" onClick={() => onChange(lines.filter((_, j) => j !== i))}>✕</button></td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+                {showUnit && (
+                  <td>
+                    {l.units.length > 1 ? (
+                      <select className="input input-sm" value={l.unitId} onChange={(e) => set(i, { unitId: e.target.value })}>
+                        {l.units.map((u) => <option key={u.id} value={u.id}>{u.nameAr}</option>)}
+                      </select>
+                    ) : (
+                      <span className="text-ink-600">{l.units[0]?.nameAr}</span>
+                    )}
+                  </td>
+                )}
+                <td><input className="input input-sm num text-center" aria-label={t('common.qty')} value={l.qty} onFocus={(e) => e.target.select()} onChange={(e) => set(i, { qty: e.target.value })} /></td>
+                {showValue && <td><input className="input input-sm num text-center" aria-label={valueLabel} value={l.value} onChange={(e) => set(i, { value: e.target.value })} /></td>}
+                <td><button className="btn btn-ghost btn-sm btn-icon opacity-60 group-hover:opacity-100 hover:!text-red-600" aria-label={t('common.delete')} onClick={() => onChange(lines.filter((_, j) => j !== i))}><Icon name="trash" /></button></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
     </div>
   );
 }

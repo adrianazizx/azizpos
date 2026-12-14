@@ -3,37 +3,41 @@ import { useTranslation } from 'react-i18next';
 import { call, onEvent } from '../api';
 import { useApp } from '../state';
 import { dateTime, moneyInput, parseAmount } from '../lib/format';
-import { Check, Dialog, Field, Tabs, useAction, useToast } from '../components/ui';
+import { Badge, Callout, Check, Dialog, Empty, Field, Section, Segmented, SideNav, initials, useAction, useToast } from '../components/ui';
+import { Icon, type IconName } from '../components/icons';
 import { applyLanguage } from '../i18n';
 
 type Tab = 'shop' | 'currency' | 'printing' | 'backup' | 'sync' | 'users' | 'roles' | 'import' | 'updates';
+const ICONS: Record<Tab, IconName> = { shop: 'store', currency: 'coins', printing: 'printer', backup: 'database', sync: 'cloud', users: 'users', roles: 'shield', import: 'upload', updates: 'download' };
 
 export function SettingsScreen() {
   const { t } = useTranslation();
   const { can } = useApp();
   const [tab, setTab] = useState<Tab>('shop');
-  const tabs: [Tab, string][] = [
-    ['shop', t('settings.shop')],
-    ['currency', t('settings.currency')],
-    ['printing', t('settings.printing')],
-    ['backup', t('settings.backup')],
-    ['sync', t('settings.sync')],
-    ...(can('users.manage') ? ([['users', t('settings.users')], ['roles', t('settings.roles')]] as [Tab, string][]) : []),
-    ...(can('import.run') ? ([['import', t('settings.import')]] as [Tab, string][]) : []),
-    ['updates', t('settings.updates')],
-  ];
+  const item = (key: Tab) => ({ key, label: t(`settings.${key}`), icon: ICONS[key] });
   return (
-    <div className="max-w-5xl">
-      <Tabs value={tab} onChange={setTab} tabs={tabs} />
-      {tab === 'shop' && <ShopTab />}
-      {tab === 'currency' && <CurrencyTab />}
-      {tab === 'printing' && <PrintingTab />}
-      {tab === 'backup' && <BackupTab />}
-      {tab === 'sync' && <SyncTab />}
-      {tab === 'users' && <UsersTab />}
-      {tab === 'roles' && <RolesTab />}
-      {tab === 'import' && <ImportTab />}
-      {tab === 'updates' && <UpdatesTab />}
+    <div className="mx-auto grid max-w-6xl grid-cols-[232px_minmax(0,1fr)] items-start gap-6">
+      <SideNav
+        value={tab}
+        onChange={setTab}
+        groups={[
+          { title: t('settings.groupGeneral'), items: [item('shop'), item('currency'), item('printing')] },
+          { title: t('settings.groupData'), items: [item('backup'), item('sync'), ...(can('import.run') ? [item('import')] : [])] },
+          ...(can('users.manage') ? [{ title: t('settings.groupPeople'), items: [item('users'), item('roles')] }] : []),
+          { title: t('settings.groupSystem'), items: [item('updates')] },
+        ]}
+      />
+      <div className="min-w-0">
+        {tab === 'shop' && <ShopTab />}
+        {tab === 'currency' && <CurrencyTab />}
+        {tab === 'printing' && <PrintingTab />}
+        {tab === 'backup' && <BackupTab />}
+        {tab === 'sync' && <SyncTab />}
+        {tab === 'users' && <UsersTab />}
+        {tab === 'roles' && <RolesTab />}
+        {tab === 'import' && <ImportTab />}
+        {tab === 'updates' && <UpdatesTab />}
+      </div>
     </div>
   );
 }
@@ -66,32 +70,35 @@ function ShopTab() {
     r.onload = () => void set('shop.logoDataUrl', String(r.result));
     r.readAsDataURL(file);
   };
+  const logoUrl = typeof s['shop.logoDataUrl'] === 'string' && s['shop.logoDataUrl'] ? String(s['shop.logoDataUrl']) : null;
   const lang = settings?.device.language ?? 'ar';
   return (
-    <div className="grid grid-cols-2 gap-4">
-      <div className="card grid grid-cols-2 gap-3">
-        <Field label={t('setup.shopNameAr')}><input className="input" value={f.nameAr} onChange={(e) => setF({ ...f, nameAr: e.target.value })} /></Field>
-        <Field label={t('setup.shopNameEn')}><input className="input" value={f.nameEn} onChange={(e) => setF({ ...f, nameEn: e.target.value })} /></Field>
-        <Field label={t('settings.address')} className="col-span-2"><input className="input" value={f.address} onChange={(e) => setF({ ...f, address: e.target.value })} /></Field>
-        <Field label={t('settings.phone')}><input className="input num" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} /></Field>
-        <Field label={t('settings.logo')}><input type="file" accept="image/png,image/jpeg" className="text-xs" onChange={(e) => logo(e.target.files?.[0])} /></Field>
-        <Field label={t('settings.footer')} className="col-span-2"><input className="input" value={f.footer} onChange={(e) => setF({ ...f, footer: e.target.value })} /></Field>
-        <div className="col-span-2 flex justify-end"><button className="btn btn-primary" onClick={() => void save()}>{t('common.save')}</button></div>
-      </div>
-      <div className="space-y-4">
-        <div className="card">
-          <Field label={t('settings.language')}>
-            <select className="input" value={lang} onChange={(e) => void act(async () => { const l = e.target.value as 'ar' | 'en'; await call('settings.setDevice', { language: l }); applyLanguage(l); await refresh(); })}>
-              <option value="ar">العربية</option><option value="en">English</option>
-            </select>
-          </Field>
+    <div className="space-y-5">
+      <Section title={t('settings.shop')} icon="store">
+        <div className="grid grid-cols-2 gap-4">
+          <Field label={t('setup.shopNameAr')}><input className="input" value={f.nameAr} onChange={(e) => setF({ ...f, nameAr: e.target.value })} /></Field>
+          <Field label={t('setup.shopNameEn')}><input className="input" dir="ltr" value={f.nameEn} onChange={(e) => setF({ ...f, nameEn: e.target.value })} /></Field>
+          <Field label={t('settings.address')}><input className="input" value={f.address} onChange={(e) => setF({ ...f, address: e.target.value })} /></Field>
+          <Field label={t('settings.phone')}><input className="input num" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} /></Field>
+          <Field label={t('settings.footer')} className="col-span-2"><input className="input" value={f.footer} onChange={(e) => setF({ ...f, footer: e.target.value })} /></Field>
+          <div className="col-span-2 flex items-center gap-4">
+            <span className="grid size-16 shrink-0 place-items-center overflow-hidden rounded-xl border border-dashed border-ink-300 bg-ink-25">{logoUrl ? <img src={logoUrl} alt="" className="size-full object-contain" /> : <Icon name="store" className="size-6 text-ink-300" />}</span>
+            <label className="btn cursor-pointer"><Icon name="upload" />{t('settings.logo')}<input type="file" accept="image/png,image/jpeg" className="hidden" onChange={(e) => logo(e.target.files?.[0])} /></label>
+            <button className="btn btn-primary ms-auto min-w-28" onClick={() => void save()}><Icon name="check" />{t('common.save')}</button>
+          </div>
         </div>
-        <div className="card space-y-2">
-          <h3 className="font-semibold">{t('settings.changePassword')}</h3>
-          <input className="input" type="password" placeholder={t('settings.current')} value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} />
-          <input className="input" type="password" placeholder={t('settings.password')} value={pw.next} onChange={(e) => setPw({ ...pw, next: e.target.value })} />
-          <button className="btn" onClick={() => void act(async () => { await call('auth.changePassword', pw); setPw({ current: '', next: '' }); }, t('common.saved'))}>{t('common.save')}</button>
-        </div>
+      </Section>
+      <div className="grid grid-cols-2 gap-5">
+        <Section title={t('settings.language')} icon="globe">
+          <Segmented className="w-full" value={lang} onChange={(l) => void act(async () => { await call('settings.setDevice', { language: l }); applyLanguage(l); await refresh(); })} options={[['ar', 'العربية'], ['en', 'English']]} />
+        </Section>
+        <Section title={t('settings.changePassword')} icon="key">
+          <div className="space-y-2.5">
+            <input className="input" type="password" placeholder={t('settings.current')} value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} />
+            <input className="input" type="password" placeholder={t('settings.password')} value={pw.next} onChange={(e) => setPw({ ...pw, next: e.target.value })} />
+            <button className="btn" disabled={!pw.current || !pw.next} onClick={() => void act(async () => { await call('auth.changePassword', pw); setPw({ current: '', next: '' }); }, t('common.saved'))}>{t('common.save')}</button>
+          </div>
+        </Section>
       </div>
     </div>
   );
@@ -108,36 +115,47 @@ function CurrencyTab() {
   const stepText = (minor: number) => moneyInput({ currency: 'SYP', minor }, fmt);
   const parseStep = (text: string) => parseAmount(text, 'SYP', fmt)?.minor ?? null;
   return (
-    <div className="card grid grid-cols-2 gap-4">
-      <Field label={t('settings.sypUnit')}>
-        <select className="input" value={String(s['currency.sypUnit'])} onChange={(e) => void set('currency.sypUnit', e.target.value)}><option value="new">{t('settings.sypNew')}</option><option value="old">{t('settings.sypOld')}</option></select>
-      </Field>
-      <Field label={t('settings.digits')}>
-        <select className="input" value={String(s['currency.digits'])} onChange={(e) => void set('currency.digits', e.target.value)}><option value="latn">{t('settings.latn')}</option><option value="arab">{t('settings.arab')}</option></select>
-      </Field>
-      <Field label={t('settings.priceStep')}>
-        <div className="flex gap-2">
-          <input className="input num" defaultValue={stepText(price.stepMinor)} onBlur={(e) => { const v = parseStep(e.target.value); if (v && v > 0) void set('currency.priceRounding', { ...price, stepMinor: v }); }} />
-          <select className="input" value={price.mode} onChange={(e) => void set('currency.priceRounding', { ...price, mode: e.target.value })}><option value="nearest">{t('settings.nearest')}</option><option value="up">↑</option></select>
+    <div className="space-y-5">
+      <Section title={t('settings.currency')} icon="coins">
+        <div className="grid grid-cols-2 gap-4">
+          <div>
+            <span className="label">{t('settings.sypUnit')}</span>
+            <Segmented className="w-full" value={String(s['currency.sypUnit']) as 'new' | 'old'} onChange={(v) => void set('currency.sypUnit', v)} options={[['new', t('settings.sypNew')], ['old', t('settings.sypOld')]]} />
+          </div>
+          <div>
+            <span className="label">{t('settings.digits')}</span>
+            <Segmented className="w-full" value={String(s['currency.digits']) as 'latn' | 'arab'} onChange={(v) => void set('currency.digits', v)} options={[['latn', t('settings.latn')], ['arab', t('settings.arab')]]} />
+          </div>
+          <div>
+            <span className="label">{t('settings.defaultInvoiceCurrency')}</span>
+            <Segmented className="w-full" value={String(s['currency.defaultInvoiceCurrency']) as 'USD' | 'SYP'} onChange={(v) => void set('currency.defaultInvoiceCurrency', v)} options={[['USD', t('common.usd')], ['SYP', t('common.syp')]]} />
+          </div>
+          <Field label={t('settings.staleHours')}><input className="input num" defaultValue={String(s['currency.rateStaleHours'])} onBlur={(e) => void set('currency.rateStaleHours', Number(e.target.value) || 24)} /></Field>
         </div>
-      </Field>
-      <Field label={t('settings.cashStep')}>
-        <div className="flex gap-2">
-          <input className="input num" defaultValue={stepText(cash.SYP.stepMinor)} onBlur={(e) => { const v = parseStep(e.target.value); if (v && v > 0) void set('currency.cashRounding', { ...cash, SYP: { ...cash.SYP, stepMinor: v } }); }} />
-          <select className="input" value={cash.SYP.direction} onChange={(e) => void set('currency.cashRounding', { ...cash, SYP: { ...cash.SYP, direction: e.target.value } })}>
-            <option value="nearest">{t('settings.nearest')}</option><option value="customer">{t('settings.customerFavour')}</option><option value="shop">{t('settings.shopFavour')}</option>
-          </select>
+      </Section>
+      <Section title={t('settings.priceStep')} icon="tag">
+        <div className="grid grid-cols-2 gap-4">
+          <Field label={t('settings.priceStep')}>
+            <div className="flex gap-2">
+              <input className="input num" defaultValue={stepText(price.stepMinor)} onBlur={(e) => { const v = parseStep(e.target.value); if (v && v > 0) void set('currency.priceRounding', { ...price, stepMinor: v }); }} />
+              <select className="input w-40" value={price.mode} onChange={(e) => void set('currency.priceRounding', { ...price, mode: e.target.value })}><option value="nearest">{t('settings.nearest')}</option><option value="up">↑</option></select>
+            </div>
+          </Field>
+          <Field label={t('settings.cashStep')}>
+            <div className="flex gap-2">
+              <input className="input num" defaultValue={stepText(cash.SYP.stepMinor)} onBlur={(e) => { const v = parseStep(e.target.value); if (v && v > 0) void set('currency.cashRounding', { ...cash, SYP: { ...cash.SYP, stepMinor: v } }); }} />
+              <select className="input w-40" value={cash.SYP.direction} onChange={(e) => void set('currency.cashRounding', { ...cash, SYP: { ...cash.SYP, direction: e.target.value } })}>
+                <option value="nearest">{t('settings.nearest')}</option><option value="customer">{t('settings.customerFavour')}</option><option value="shop">{t('settings.shopFavour')}</option>
+              </select>
+            </div>
+          </Field>
+          <Field label={t('settings.marginThreshold')}><input className="input num" defaultValue={String(Number(s['currency.marginThresholdBps']) / 100)} onBlur={(e) => void set('currency.marginThresholdBps', Math.trunc(Number(e.target.value) * 100))} /></Field>
+          <div className="space-y-3 pt-6">
+            <Check label={t('settings.confirmRateOnShift')} checked={!!s['currency.confirmRateOnShiftOpen']} onChange={(v) => void set('currency.confirmRateOnShiftOpen', v)} />
+            <Check label={t('settings.allowNegative')} checked={!!s['sales.allowNegativeStock']} onChange={(v) => void set('sales.allowNegativeStock', v)} />
+          </div>
         </div>
-      </Field>
-      <Field label={t('settings.defaultInvoiceCurrency')}>
-        <select className="input" value={String(s['currency.defaultInvoiceCurrency'])} onChange={(e) => void set('currency.defaultInvoiceCurrency', e.target.value)}><option value="USD">USD</option><option value="SYP">SYP</option></select>
-      </Field>
-      <Field label={t('settings.marginThreshold')}><input className="input num" defaultValue={String(Number(s['currency.marginThresholdBps']) / 100)} onBlur={(e) => void set('currency.marginThresholdBps', Math.trunc(Number(e.target.value) * 100))} /></Field>
-      <Field label={t('settings.staleHours')}><input className="input num" defaultValue={String(s['currency.rateStaleHours'])} onBlur={(e) => void set('currency.rateStaleHours', Number(e.target.value) || 24)} /></Field>
-      <div className="space-y-2 pt-5">
-        <Check label={t('settings.confirmRateOnShift')} checked={!!s['currency.confirmRateOnShiftOpen']} onChange={(v) => void set('currency.confirmRateOnShiftOpen', v)} />
-        <Check label={t('settings.allowNegative')} checked={!!s['sales.allowNegativeStock']} onChange={(v) => void set('sales.allowNegativeStock', v)} />
-      </div>
+      </Section>
     </div>
   );
 }
@@ -158,20 +176,26 @@ function PrintingTab() {
   const d = settings?.device as Record<string, unknown> | undefined;
   if (!d) return null;
   return (
-    <div className="card grid grid-cols-2 gap-4">
-      <Field label={t('settings.printer')}>
-        <select className="input" value={String(d.printerName ?? '')} onChange={(e) => void set({ printerName: e.target.value || null })}><option value="" />{printers.map((p) => <option key={p.name} value={p.name}>{p.displayName}</option>)}</select>
-      </Field>
-      <Field label={t('settings.driver')}>
-        <select className="input" value={String(d.printerDriver)} onChange={(e) => void set({ printerDriver: e.target.value })}><option value="html">{t('settings.driverHtml')}</option><option value="escpos">{t('settings.driverEscpos')}</option></select>
-      </Field>
-      <Field label={t('settings.paper')}>
-        <select className="input" value={String(d.paperWidthMm)} onChange={(e) => void set({ paperWidthMm: Number(e.target.value) })}><option value="80">80 mm</option><option value="58">58 mm</option></select>
-      </Field>
-      <Field label={t('settings.copies')}><input className="input num" defaultValue={String(d.receiptCopies)} onBlur={(e) => void set({ receiptCopies: Math.max(1, Number(e.target.value) || 1) })} /></Field>
-      <Check label={t('settings.autoPrint')} checked={!!d.autoPrint} onChange={(v) => void set({ autoPrint: v })} />
-      <Check label={t('settings.openDrawer')} checked={!!d.openDrawerOnCash} onChange={(v) => void set({ openDrawerOnCash: v })} />
-    </div>
+    <Section title={t('settings.printing')} icon="printer">
+      <div className="grid grid-cols-2 gap-4">
+        <Field label={t('settings.printer')}>
+          <select className="input" value={String(d.printerName ?? '')} onChange={(e) => void set({ printerName: e.target.value || null })}><option value="">—</option>{printers.map((p) => <option key={p.name} value={p.name}>{p.displayName}</option>)}</select>
+        </Field>
+        <div>
+          <span className="label">{t('settings.driver')}</span>
+          <Segmented className="w-full" value={String(d.printerDriver) as 'html' | 'escpos'} onChange={(v) => void set({ printerDriver: v })} options={[['html', t('settings.driverHtml')], ['escpos', t('settings.driverEscpos')]]} />
+        </div>
+        <div>
+          <span className="label">{t('settings.paper')}</span>
+          <Segmented className="w-full" value={String(d.paperWidthMm) as '80' | '58'} onChange={(v) => void set({ paperWidthMm: Number(v) })} options={[['80', '80 mm'], ['58', '58 mm']]} />
+        </div>
+        <Field label={t('settings.copies')}><input className="input num" defaultValue={String(d.receiptCopies)} onBlur={(e) => void set({ receiptCopies: Math.max(1, Number(e.target.value) || 1) })} /></Field>
+        <div className="col-span-2 flex gap-8 border-t border-ink-100 pt-4">
+          <Check label={t('settings.autoPrint')} checked={!!d.autoPrint} onChange={(v) => void set({ autoPrint: v })} />
+          <Check label={t('settings.openDrawer')} checked={!!d.openDrawerOnCash} onChange={(v) => void set({ openDrawerOnCash: v })} />
+        </div>
+      </div>
+    </Section>
   );
 }
 
@@ -186,26 +210,32 @@ function BackupTab() {
   const load = () => void call<NonNullable<typeof data>>('backup.list').then(setData);
   useEffect(load, []);
   return (
-    <div className="space-y-4">
-      <div className="card space-y-3">
-        <Field label={t('settings.backupDir')}>
-          <div className="flex gap-2"><input className="input num" readOnly value={data?.dir ?? ''} /><button className="btn" onClick={() => void act(async () => { await call('backup.chooseDir'); load(); })}>{t('settings.chooseDir')}</button></div>
-        </Field>
-        <Field label={t('settings.keep')}><input className="input num w-24" defaultValue={String(settings?.device.backupKeep ?? 14)} onBlur={(e) => void set({ backupKeep: Math.max(1, Number(e.target.value) || 14) })} /></Field>
-        <div className="flex flex-wrap gap-2">
-          <button className="btn btn-primary" onClick={() => void act(async () => { await call('backup.create'); load(); }, t('common.done'))}>{t('settings.backupNow')}</button>
-          {can('backup.restore') && <button className="btn" onClick={() => void act(async () => { const f = await call<string | null>('backup.pickFile'); if (f) { await call('backup.verify', { file: f }); setConfirmFile(f); } })}>{t('settings.restore')}</button>}
-          <button className="btn" onClick={() => void act(async () => { const r = await call<{ rows: number } | null>('backup.exportAll'); if (r) toast(t('common.done')); })}>{t('settings.exportAll')}</button>
+    <div className="space-y-5">
+      <Section
+        title={t('settings.backup')}
+        icon="database"
+        actions={<button className="btn btn-primary" onClick={() => void act(async () => { await call('backup.create'); load(); }, t('common.done'))}><Icon name="database" />{t('settings.backupNow')}</button>}
+      >
+        <div className="grid grid-cols-[1fr_auto] items-end gap-4">
+          <Field label={t('settings.backupDir')}>
+            <div className="flex gap-2"><input className="input num text-xs" readOnly value={data?.dir ?? ''} /><button className="btn" onClick={() => void act(async () => { await call('backup.chooseDir'); load(); })}>{t('settings.chooseDir')}</button></div>
+          </Field>
+          <Field label={t('settings.keep')}><input className="input num w-24 text-center" defaultValue={String(settings?.device.backupKeep ?? 14)} onBlur={(e) => void set({ backupKeep: Math.max(1, Number(e.target.value) || 14) })} /></Field>
         </div>
-      </div>
-      <div className="card">
-        <h3 className="mb-2 font-semibold">{t('settings.lastBackups')}</h3>
-        <table className="tbl"><tbody>{data?.files.map((f) => <tr key={f.file}><td className="num text-xs">{f.file}</td><td>{f.kind}</td><td>{dateTime(f.createdAt, fmt.lang)}</td><td className="num text-end">{Math.ceil(f.sizeBytes / 1024)} KB</td></tr>)}</tbody></table>
-      </div>
+        <div className="mt-4 flex flex-wrap gap-2 border-t border-ink-100 pt-4">
+          {can('backup.restore') && <button className="btn" onClick={() => void act(async () => { const f = await call<string | null>('backup.pickFile'); if (f) { await call('backup.verify', { file: f }); setConfirmFile(f); } })}><Icon name="refresh" />{t('settings.restore')}</button>}
+          <button className="btn" onClick={() => void act(async () => { const r = await call<{ rows: number } | null>('backup.exportAll'); if (r) toast(t('common.done')); })}><Icon name="sheet" />{t('settings.exportAll')}</button>
+        </div>
+      </Section>
+      <Section flush title={t('settings.lastBackups')} icon="calendar">
+        {!data?.files.length ? <Empty icon="database" text={t('common.none')} /> : (
+          <table className="tbl"><tbody>{data.files.map((f) => <tr key={f.file}><td className="num text-xs text-ink-600">{f.file}</td><td><Badge>{f.kind}</Badge></td><td className="text-ink-600">{dateTime(f.createdAt, fmt.lang)}</td><td className="num text-end text-ink-500">{Math.ceil(f.sizeBytes / 1024)} KB</td></tr>)}</tbody></table>
+        )}
+      </Section>
       {confirmFile && (
-        <Dialog title={t('settings.restore')} onClose={() => setConfirmFile(null)} footer={<><button className="btn" onClick={() => setConfirmFile(null)}>{t('common.cancel')}</button><button className="btn btn-danger" onClick={() => void act(async () => { await call('backup.restore', { file: confirmFile }); setConfirmFile(null); await refresh(); }, t('common.done'))}>{t('common.confirm')}</button></>}>
-          <p className="text-sm">{t('settings.restoreConfirm')}</p>
-          <p className="mt-2 break-all text-xs text-slate-500">{confirmFile}</p>
+        <Dialog title={t('settings.restore')} icon="alert" onClose={() => setConfirmFile(null)} footer={<><button className="btn" onClick={() => setConfirmFile(null)}>{t('common.cancel')}</button><button className="btn btn-danger" onClick={() => void act(async () => { await call('backup.restore', { file: confirmFile }); setConfirmFile(null); await refresh(); }, t('common.done'))}>{t('common.confirm')}</button></>}>
+          <Callout tone="amber">{t('settings.restoreConfirm')}</Callout>
+          <p className="mt-3 break-all text-xs text-ink-500">{confirmFile}</p>
         </Dialog>
       )}
     </div>
@@ -223,44 +253,52 @@ function SyncTab() {
   const [note, setNote] = useState('');
   const loadConflicts = () => void call<typeof conflicts>('sync.conflicts').then(setConflicts);
   useEffect(loadConflicts, []);
+  const st = sync?.status?.state;
+  const stateLabel = !sync?.enrolled ? t('header.syncOff') : st === 'syncing' ? t('header.syncing') : st === 'offline' ? t('header.offline') : st === 'error' ? t('header.syncError') : st === 'unauthorised' ? t('header.unauthorised') : t('header.synced');
+  const tone = !sync?.enrolled ? 'neutral' : st === 'idle' ? 'green' : st === 'syncing' ? 'blue' : st === 'offline' ? 'amber' : 'red';
   return (
-    <div className="space-y-4">
-      <div className="card grid grid-cols-3 items-end gap-3">
-        <Field label={t('settings.apiUrl')}><input className="input num" value={apiUrl} onChange={(e) => setApiUrl(e.target.value)} /></Field>
-        <Field label={t('settings.enrolCode')}><input className="input num" value={code} onChange={(e) => setCode(e.target.value)} /></Field>
-        <button className="btn btn-primary" onClick={() => void act(async () => { await call('sync.enrol', { apiUrl, code }); await refresh(); }, t('common.done'))}>{t('settings.enrol')}</button>
-      </div>
-      <div className="card space-y-2 text-sm">
-        <div>{t('common.status')}: <b>{sync?.status?.state ?? '—'}</b> · {t('header.pending', { n: sync?.pending ?? 0 })}</div>
-        <div>{t('settings.lastSync')}: {dateTime(sync?.status?.lastSuccessAt ?? null, fmt.lang) || '—'}</div>
-        {sync?.status?.lastError && <div className="text-red-600">{sync.status.lastError}</div>}
-        <button className="btn" onClick={() => void act(async () => { await call('sync.now'); await refresh(); })}>{t('settings.syncNow')}</button>
-      </div>
-      <div className="card">
-        <h3 className="mb-2 font-semibold">{t('settings.conflicts')}</h3>
-        <table className="tbl">
-          <tbody>
-            {conflicts.map((c) => (
-              <tr key={c.id}>
-                <td>{dateTime(c.createdAt, fmt.lang)}</td><td>{c.kind}</td><td>{c.entity}</td>
-                <td className="max-w-80 truncate text-xs">{JSON.stringify(c.details)}</td>
-                <td className="text-end">
-                  {c.resolvedAt ? (
-                    <span className="text-xs text-emerald-700">{t('settings.resolved')}{c.resolution ? `: ${c.resolution}` : ''}</span>
-                  ) : (
-                    <button className="btn" onClick={() => setResolving(c.id)}>{t('settings.resolve')}</button>
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        {resolving && (
-          <Dialog title={t('settings.resolve')} onClose={() => setResolving(null)} footer={<button className="btn btn-primary" disabled={!note.trim()} onClick={() => void act(async () => { await call('sync.resolveConflict', { id: resolving, resolution: note.trim() }); setResolving(null); setNote(''); loadConflicts(); }, t('common.saved'))}>{t('common.save')}</button>}>
-            <Field label={t('settings.resolution')}><input className="input" autoFocus value={note} onChange={(e) => setNote(e.target.value)} /></Field>
-          </Dialog>
+    <div className="space-y-5">
+      <Section
+        title={t('settings.sync')}
+        icon="cloud"
+        actions={<button className="btn" onClick={() => void act(async () => { await call('sync.now'); await refresh(); })}><Icon name="refresh" />{t('settings.syncNow')}</button>}
+      >
+        <div className="flex flex-wrap items-center gap-3 text-[13px]">
+          <Badge tone={tone} dot>{stateLabel}</Badge>
+          <span className="text-ink-500">{t('header.pending', { n: sync?.pending ?? 0 })}</span>
+          <span className="text-ink-500">{t('settings.lastSync')}: <span className="num">{dateTime(sync?.status?.lastSuccessAt ?? null, fmt.lang) || '—'}</span></span>
+        </div>
+        {sync?.status?.lastError && <div className="mt-3"><Callout tone="red">{sync.status.lastError}</Callout></div>}
+      </Section>
+      <Section title={t('settings.enrol')} icon="key">
+        <div className="grid grid-cols-[1.4fr_1fr_auto] items-end gap-3">
+          <Field label={t('settings.apiUrl')}><input className="input num" value={apiUrl} onChange={(e) => setApiUrl(e.target.value)} /></Field>
+          <Field label={t('settings.enrolCode')}><input className="input num" value={code} onChange={(e) => setCode(e.target.value)} /></Field>
+          <button className="btn btn-primary" onClick={() => void act(async () => { await call('sync.enrol', { apiUrl, code }); await refresh(); }, t('common.done'))}>{t('settings.enrol')}</button>
+        </div>
+      </Section>
+      <Section flush title={t('settings.conflicts')} icon="alert">
+        {conflicts.length === 0 ? <Empty icon="checkCircle" text={t('common.none')} /> : (
+          <table className="tbl">
+            <tbody>
+              {conflicts.map((c) => (
+                <tr key={c.id}>
+                  <td className="text-ink-600">{dateTime(c.createdAt, fmt.lang)}</td><td>{c.kind}</td><td>{c.entity}</td>
+                  <td className="max-w-80 truncate text-xs text-ink-500">{JSON.stringify(c.details)}</td>
+                  <td className="text-end">
+                    {c.resolvedAt ? <Badge tone="green" icon="check">{t('settings.resolved')}{c.resolution ? `: ${c.resolution}` : ''}</Badge> : <button className="btn btn-sm" onClick={() => setResolving(c.id)}>{t('settings.resolve')}</button>}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         )}
-      </div>
+      </Section>
+      {resolving && (
+        <Dialog title={t('settings.resolve')} onClose={() => setResolving(null)} footer={<><button className="btn" onClick={() => setResolving(null)}>{t('common.cancel')}</button><button className="btn btn-primary" disabled={!note.trim()} onClick={() => void act(async () => { await call('sync.resolveConflict', { id: resolving, resolution: note.trim() }); setResolving(null); setNote(''); loadConflicts(); }, t('common.saved'))}>{t('common.save')}</button></>}>
+          <Field label={t('settings.resolution')}><input className="input" autoFocus value={note} onChange={(e) => setNote(e.target.value)} /></Field>
+        </Dialog>
+      )}
     </div>
   );
 }
@@ -297,22 +335,41 @@ function UsersTab() {
   useEffect(load, []);
   const roleName = (id: string) => { const r = roles.find((x) => x.id === id); return r ? (fmt.lang === 'en' ? r.nameEn : r.nameAr) : ''; };
   return (
-    <div className="card space-y-2">
-      <button className="btn btn-primary" onClick={() => setEdit({ active: true, roleId: roles.find((r) => r.key === 'cashier')?.id })}>{t('settings.newUser')}</button>
-      <table className="tbl"><tbody>{users.map((u) => <tr key={u.id} onDoubleClick={() => setEdit(u)} className="hover:bg-slate-50"><td>{u.username}</td><td>{u.displayName}</td><td>{roleName(u.roleId)}</td><td>{u.active ? '' : t('common.inactive')}</td><td className="text-end"><button className="btn" onClick={() => setEdit(u)}>{t('common.edit')}</button></td></tr>)}</tbody></table>
+    <Section flush title={t('settings.users')} icon="users" actions={<button className="btn btn-primary" onClick={() => setEdit({ active: true, roleId: roles.find((r) => r.key === 'cashier')?.id })}><Icon name="plus" />{t('settings.newUser')}</button>}>
+      <table className="tbl">
+        <tbody>
+          {users.map((u) => (
+            <tr key={u.id} className="row-link" onClick={() => setEdit(u)}>
+              <td>
+                <div className="flex items-center gap-3">
+                  <span className="grid size-9 place-items-center rounded-full bg-brand-50 text-[13px] font-bold text-brand-800">{initials(u.displayName)}</span>
+                  <div>
+                    <div className="font-semibold">{u.displayName}</div>
+                    <div className="text-xs text-ink-500">{u.username}</div>
+                  </div>
+                </div>
+              </td>
+              <td><Badge tone="brand" icon="shield">{roleName(u.roleId)}</Badge></td>
+              <td>{u.hasPin && <Badge icon="key">PIN</Badge>}</td>
+              <td>{u.active ? <Badge tone="green" dot>{t('common.active')}</Badge> : <Badge>{t('common.inactive')}</Badge>}</td>
+              <td className="w-12"><Icon name="chevronLeft" className="size-4 text-ink-300" /></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
       {edit && (
-        <Dialog title={edit.username ?? t('settings.newUser')} onClose={() => setEdit(null)} footer={<button className="btn btn-primary" onClick={() => void act(async () => { await call('users.save', { id: edit.id ?? null, username: edit.username, displayName: edit.displayName, roleId: edit.roleId, active: edit.active ?? true, password: edit.password || undefined, pin: edit.pin || undefined }); setEdit(null); load(); }, t('common.saved'))}>{t('common.save')}</button>}>
-          <div className="space-y-2">
+        <Dialog title={edit.username ?? t('settings.newUser')} icon="user" onClose={() => setEdit(null)} footer={<><button className="btn" onClick={() => setEdit(null)}>{t('common.cancel')}</button><button className="btn btn-primary min-w-28" onClick={() => void act(async () => { await call('users.save', { id: edit.id ?? null, username: edit.username, displayName: edit.displayName, roleId: edit.roleId, active: edit.active ?? true, password: edit.password || undefined, pin: edit.pin || undefined }); setEdit(null); load(); }, t('common.saved'))}><Icon name="check" />{t('common.save')}</button></>}>
+          <div className="grid grid-cols-2 gap-3">
             <Field label={t('settings.username')}><input className="input" value={edit.username ?? ''} onChange={(e) => setEdit({ ...edit, username: e.target.value })} /></Field>
             <Field label={t('settings.displayName')}><input className="input" value={edit.displayName ?? ''} onChange={(e) => setEdit({ ...edit, displayName: e.target.value })} /></Field>
-            <Field label={t('settings.role')}><select className="input" value={edit.roleId ?? ''} onChange={(e) => setEdit({ ...edit, roleId: e.target.value })}>{roles.map((r) => <option key={r.id} value={r.id}>{fmt.lang === 'en' ? r.nameEn : r.nameAr}</option>)}</select></Field>
+            <Field label={t('settings.role')} className="col-span-2"><select className="input" value={edit.roleId ?? ''} onChange={(e) => setEdit({ ...edit, roleId: e.target.value })}>{roles.map((r) => <option key={r.id} value={r.id}>{fmt.lang === 'en' ? r.nameEn : r.nameAr}</option>)}</select></Field>
             <Field label={t('settings.password')}><input className="input" type="password" value={edit.password ?? ''} onChange={(e) => setEdit({ ...edit, password: e.target.value })} /></Field>
             <Field label={t('settings.pin')}><input className="input" type="password" inputMode="numeric" value={edit.pin ?? ''} onChange={(e) => setEdit({ ...edit, pin: e.target.value })} /></Field>
-            <Check label={t('common.active')} checked={edit.active ?? true} onChange={(v) => setEdit({ ...edit, active: v })} />
+            <div className="col-span-2"><Check label={t('common.active')} checked={edit.active ?? true} onChange={(v) => setEdit({ ...edit, active: v })} /></div>
           </div>
         </Dialog>
       )}
-    </div>
+    </Section>
   );
 }
 
@@ -329,24 +386,34 @@ function RolesTab() {
   };
   useEffect(load, []);
   return (
-    <div className="card space-y-2">
-      <button className="btn btn-primary" onClick={() => setEdit({ key: '', nameAr: '', nameEn: '', permissions: ['sale.create'], maxDiscountBps: 0 })}>{t('settings.newRole')}</button>
-      <table className="tbl"><tbody>{roles.map((r) => <tr key={r.id}><td>{fmt.lang === 'en' ? r.nameEn : r.nameAr}</td><td className="text-xs text-slate-500">{r.permissions.length}</td><td className="text-end">{r.key !== 'owner' && <button className="btn" onClick={() => setEdit(r)}>{t('common.edit')}</button>}</td></tr>)}</tbody></table>
+    <Section flush title={t('settings.roles')} icon="shield" actions={<button className="btn btn-primary" onClick={() => setEdit({ key: '', nameAr: '', nameEn: '', permissions: ['sale.create'], maxDiscountBps: 0 })}><Icon name="plus" />{t('settings.newRole')}</button>}>
+      <table className="tbl">
+        <tbody>
+          {roles.map((r) => (
+            <tr key={r.id} className={r.key !== 'owner' ? 'row-link' : ''} onClick={() => r.key !== 'owner' && setEdit(r)}>
+              <td className="font-semibold">{fmt.lang === 'en' ? r.nameEn : r.nameAr}</td>
+              <td><Badge>{r.permissions.length} {t('settings.permissions')}</Badge></td>
+              <td className="w-12">{r.key === 'owner' ? <Icon name="lock" className="size-4 text-ink-300" /> : <Icon name="chevronLeft" className="size-4 text-ink-300" />}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
       {edit && (
-        <Dialog title={edit.nameAr || t('settings.newRole')} onClose={() => setEdit(null)} wide footer={<button className="btn btn-primary" onClick={() => void act(async () => { await call('roles.save', { id: edit.id ?? null, key: edit.key || `custom_${Date.now()}`, nameAr: edit.nameAr, nameEn: edit.nameEn || edit.nameAr, permissions: edit.permissions, maxDiscountBps: edit.maxDiscountBps ?? 0 }); setEdit(null); load(); }, t('common.saved'))}>{t('common.save')}</button>}>
-          <div className="mb-3 grid grid-cols-3 gap-2">
+        <Dialog title={edit.nameAr || t('settings.newRole')} icon="shield" onClose={() => setEdit(null)} wide footer={<><button className="btn" onClick={() => setEdit(null)}>{t('common.cancel')}</button><button className="btn btn-primary min-w-28" onClick={() => void act(async () => { await call('roles.save', { id: edit.id ?? null, key: edit.key || `custom_${Date.now()}`, nameAr: edit.nameAr, nameEn: edit.nameEn || edit.nameAr, permissions: edit.permissions, maxDiscountBps: edit.maxDiscountBps ?? 0 }); setEdit(null); load(); }, t('common.saved'))}><Icon name="check" />{t('common.save')}</button></>}>
+          <div className="mb-4 grid grid-cols-3 gap-3">
             <Field label={t('common.nameAr')}><input className="input" value={edit.nameAr ?? ''} onChange={(e) => setEdit({ ...edit, nameAr: e.target.value })} /></Field>
             <Field label={t('common.nameEn')}><input className="input" value={edit.nameEn ?? ''} onChange={(e) => setEdit({ ...edit, nameEn: e.target.value })} /></Field>
             <Field label={t('settings.maxDiscount')}><input className="input num" value={String((edit.maxDiscountBps ?? 0) / 100)} onChange={(e) => setEdit({ ...edit, maxDiscountBps: Math.max(0, Math.min(10_000, Math.trunc(Number(e.target.value) * 100) || 0)) })} /></Field>
           </div>
-          <div className="grid grid-cols-3 gap-1">
+          <div className="label">{t('settings.permissions')}</div>
+          <div className="grid grid-cols-3 gap-x-4 gap-y-2.5 rounded-xl border border-ink-150 p-4">
             {perms.map((p) => (
               <Check key={p} label={t(`permissions.${p}`)} checked={!!edit.permissions?.includes(p)} onChange={(v) => setEdit({ ...edit, permissions: v ? [...(edit.permissions ?? []), p] : (edit.permissions ?? []).filter((x) => x !== p) })} />
             ))}
           </div>
         </Dialog>
       )}
-    </div>
+    </Section>
   );
 }
 
@@ -374,20 +441,25 @@ function ImportTab() {
 
   const options = () => ({ target, sheet, mapping, ...opts });
   return (
-    <div className="space-y-3">
-      <div className="card flex flex-wrap items-end gap-3">
-        <button className="btn" onClick={() => void act(async () => { const f = await call<typeof file>('import.pickFile'); if (f) { setFile(f); setSheet(f.sheets[0]?.name ?? ''); setReport(null); } })}>{t('settings.chooseFile')}</button>
-        {file && <span className="text-sm">{file.name}</span>}
-        <Field label={t('settings.target')}><select className="input" value={target} onChange={(e) => setTarget(e.target.value as typeof target)}><option value="items">{t('settings.items')}</option><option value="customers">{t('settings.customers')}</option><option value="suppliers">{t('settings.suppliers')}</option></select></Field>
-        {file && <Field label={t('settings.sheet')}><select className="input" value={sheet} onChange={(e) => setSheet(e.target.value)}>{file.sheets.map((s) => <option key={s.name}>{s.name}</option>)}</select></Field>}
-        <Field label={t('common.currency')}><select className="input" value={opts.defaultCurrency} onChange={(e) => setOpts({ ...opts, defaultCurrency: e.target.value as 'USD' | 'SYP' })}><option value="USD">USD</option><option value="SYP">SYP</option></select></Field>
-        <Field label={t('settings.fileSypUnit')}><select className="input" value={opts.sypUnit} onChange={(e) => setOpts({ ...opts, sypUnit: e.target.value as 'new' | 'old' })}><option value="new">{t('settings.sypNew')}</option><option value="old">{t('settings.sypOld')}</option></select></Field>
-        <Check label={t('settings.updateExisting')} checked={opts.updateExisting} onChange={(v) => setOpts({ ...opts, updateExisting: v })} />
-      </div>
+    <div className="space-y-5">
+      <Section title={t('settings.import')} icon="upload">
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center gap-3">
+            <Segmented value={target} onChange={setTarget} options={[['items', t('settings.items')], ['customers', t('settings.customers')], ['suppliers', t('settings.suppliers')]]} />
+            <button className="btn" onClick={() => void act(async () => { const f = await call<typeof file>('import.pickFile'); if (f) { setFile(f); setSheet(f.sheets[0]?.name ?? ''); setReport(null); } })}><Icon name="sheet" />{t('settings.chooseFile')}</button>
+            {file && <Badge tone="brand" icon="file">{file.name}</Badge>}
+          </div>
+          <div className="grid grid-cols-3 items-end gap-3">
+            {file && <Field label={t('settings.sheet')}><select className="input" value={sheet} onChange={(e) => setSheet(e.target.value)}>{file.sheets.map((s) => <option key={s.name}>{s.name}</option>)}</select></Field>}
+            <Field label={t('common.currency')}><select className="input" value={opts.defaultCurrency} onChange={(e) => setOpts({ ...opts, defaultCurrency: e.target.value as 'USD' | 'SYP' })}><option value="USD">USD</option><option value="SYP">SYP</option></select></Field>
+            <Field label={t('settings.fileSypUnit')}><select className="input" value={opts.sypUnit} onChange={(e) => setOpts({ ...opts, sypUnit: e.target.value as 'new' | 'old' })}><option value="new">{t('settings.sypNew')}</option><option value="old">{t('settings.sypOld')}</option></select></Field>
+          </div>
+          <Check label={t('settings.updateExisting')} checked={opts.updateExisting} onChange={(v) => setOpts({ ...opts, updateExisting: v })} />
+        </div>
+      </Section>
       {current && (
-        <div className="card">
-          <h3 className="mb-2 font-semibold">{t('settings.mapping')} · {t('settings.rows')}: {current.rowCount}</h3>
-          <div className="grid grid-cols-4 gap-2">
+        <Section title={t('settings.mapping')} sub={`${t('settings.rows')}: ${current.rowCount}`} icon="grid">
+          <div className="grid grid-cols-4 gap-3">
             {fields.map((f) => (
               <Field key={f} label={f}>
                 <select className="input" value={mapping[f] ?? ''} onChange={(e) => { const m = { ...mapping }; if (e.target.value === '') delete m[f]; else m[f] = Number(e.target.value); setMapping(m); }}>
@@ -397,20 +469,25 @@ function ImportTab() {
               </Field>
             ))}
           </div>
-          <div className="mt-3 flex gap-2">
-            <button className="btn" onClick={() => void act(async () => setReport(await call<NonNullable<typeof report>>('import.dryRun', { file: file?.file, options: options() })))}>{t('settings.dryRun')}</button>
-            <button className="btn btn-primary" disabled={!report || report.summary.error === report.rows.length} onClick={() => void act(async () => { setProgress('…'); const r = await call<NonNullable<typeof report>>('import.run', { file: file?.file, options: options() }); setReport(r); setProgress(null); toast(t('common.done')); })}>{t('settings.runImport')}</button>
-            {progress && <span className="text-sm text-slate-500">{progress}</span>}
+          <div className="mt-4 flex items-center gap-2 border-t border-ink-100 pt-4">
+            <button className="btn" onClick={() => void act(async () => setReport(await call<NonNullable<typeof report>>('import.dryRun', { file: file?.file, options: options() })))}><Icon name="search" />{t('settings.dryRun')}</button>
+            <button className="btn btn-primary" disabled={!report || report.summary.error === report.rows.length} onClick={() => void act(async () => { setProgress('…'); const r = await call<NonNullable<typeof report>>('import.run', { file: file?.file, options: options() }); setReport(r); setProgress(null); toast(t('common.done')); })}><Icon name="upload" />{t('settings.runImport')}</button>
+            {progress && <span className="num text-[13px] text-ink-500">{progress}</span>}
           </div>
-        </div>
+        </Section>
       )}
       {report && (
-        <div className="card">
-          <div className="mb-2 flex gap-4 text-sm">{(['create', 'update', 'skip', 'error'] as const).map((k) => <span key={k}>{t(`settings.${k}`)}: <b>{report.summary[k] ?? 0}</b></span>)}</div>
-          <div className="max-h-80 overflow-auto">
-            <table className="tbl"><tbody>{report.rows.filter((r) => r.errors.length).map((r) => <tr key={r.row}><td className="num">{r.row}</td><td>{r.code}</td><td>{t(`settings.${r.action}`)}</td><td>{r.errors.map((e) => t(e)).join('، ')}</td></tr>)}</tbody></table>
+        <Section flush title={t('settings.dryRun')} icon="checkCircle">
+          <div className="flex flex-wrap gap-2 px-5 py-3">
+            <Badge tone="green">{t('settings.create')}: {report.summary.create ?? 0}</Badge>
+            <Badge tone="blue">{t('settings.update')}: {report.summary.update ?? 0}</Badge>
+            <Badge>{t('settings.skip')}: {report.summary.skip ?? 0}</Badge>
+            <Badge tone="red">{t('settings.error')}: {report.summary.error ?? 0}</Badge>
           </div>
-        </div>
+          <div className="max-h-80 overflow-auto border-t border-ink-100">
+            <table className="tbl"><tbody>{report.rows.filter((r) => r.errors.length).map((r) => <tr key={r.row}><td className="num text-ink-500">{r.row}</td><td className="num">{r.code}</td><td>{t(`settings.${r.action}`)}</td><td className="text-red-700">{r.errors.map((e) => t(e)).join('، ')}</td></tr>)}</tbody></table>
+          </div>
+        </Section>
       )}
     </div>
   );
@@ -426,14 +503,21 @@ function UpdatesTab() {
     return onEvent((e) => e.type === 'update-status' && setState(e.state as typeof state));
   }, []);
   return (
-    <div className="card space-y-3">
-      <div>{t('app.version')}: <b className="num">{info?.version}</b></div>
-      <div className="text-sm text-slate-600">{state.kind === 'ready' ? t('settings.updateReady', { version: state.version }) : state.kind === 'downloading' ? `${state.percent ?? 0}%` : state.kind === 'error' ? state.message : state.kind}</div>
-      <div className="flex gap-2">
-        <button className="btn" onClick={() => void act(async () => setState(await call('update.check')))}>{t('settings.checkUpdates')}</button>
-        <button className="btn btn-primary" disabled={state.kind !== 'ready'} onClick={() => void act(async () => { const r = await call<{ ok: boolean; reason?: string }>('update.install'); if (!r.ok && r.reason) throw new Error(t(r.reason)); })}>{t('settings.installUpdate')}</button>
-        <button className="btn" onClick={() => void act(async () => { const r = await call<{ ok: boolean; reason?: string }>('update.fromFile'); if (!r.ok && r.reason && r.reason !== 'cancelled') throw new Error(t(r.reason)); })}>{t('settings.fromUsb')}</button>
+    <Section title={t('settings.updates')} icon="download">
+      <div className="flex items-center gap-4">
+        <div>
+          <div className="text-xs text-ink-500">{t('app.version')}</div>
+          <div className="num text-start text-[26px] font-bold">{info?.version}</div>
+        </div>
+        <div className="ms-auto">
+          {state.kind === 'ready' ? <Badge tone="green" icon="check">{t('settings.updateReady', { version: state.version })}</Badge> : state.kind === 'downloading' ? <Badge tone="blue">{`${state.percent ?? 0}%`}</Badge> : state.kind === 'error' ? <Badge tone="red">{state.message}</Badge> : state.kind !== 'idle' ? <Badge>{state.kind}</Badge> : null}
+        </div>
       </div>
-    </div>
+      <div className="mt-4 flex gap-2 border-t border-ink-100 pt-4">
+        <button className="btn" onClick={() => void act(async () => setState(await call('update.check')))}><Icon name="refresh" />{t('settings.checkUpdates')}</button>
+        <button className="btn btn-primary" disabled={state.kind !== 'ready'} onClick={() => void act(async () => { const r = await call<{ ok: boolean; reason?: string }>('update.install'); if (!r.ok && r.reason) throw new Error(t(r.reason)); })}><Icon name="download" />{t('settings.installUpdate')}</button>
+        <button className="btn" onClick={() => void act(async () => { const r = await call<{ ok: boolean; reason?: string }>('update.fromFile'); if (!r.ok && r.reason && r.reason !== 'cancelled') throw new Error(t(r.reason)); })}><Icon name="upload" />{t('settings.fromUsb')}</button>
+      </div>
+    </Section>
   );
 }

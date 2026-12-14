@@ -9,7 +9,14 @@ import { Recovery } from './screens/Recovery';
 function Router() {
   const { t } = useTranslation();
   const { info, session } = useApp();
-  if (!info) return <div className="flex h-full items-center justify-center text-slate-500">{t('app.loading')}</div>;
+  if (!info) {
+    return (
+      <div className="flex h-full flex-col items-center justify-center gap-3 text-ink-500">
+        <span className="size-8 animate-spin rounded-full border-[3px] border-ink-200 border-t-brand-600" />
+        {t('app.loading')}
+      </div>
+    );
+  }
   if (info.db.kind !== 'ok') return <Recovery />;
   if (!info.setUp || info.needsJoin) return <Setup />;
   if (!session) return <Login />;

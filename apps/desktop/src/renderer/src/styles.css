@@ -1,27 +1,115 @@
 @import 'tailwindcss';
 @import '@fontsource/noto-sans-arabic/400.css';
+@import '@fontsource/noto-sans-arabic/500.css';
 @import '@fontsource/noto-sans-arabic/600.css';
 @import '@fontsource/noto-sans-arabic/700.css';
 
+/*
+ * Design tokens. One brand colour (deep green), one neutral scale ("ink") with a hint of green,
+ * and the usual status colours. Screens use these names only, never raw hex values.
+ */
 @theme {
   --font-sans: 'Noto Sans Arabic', 'Segoe UI', Tahoma, sans-serif;
-  --color-brand-50: #ecfdf5;
-  --color-brand-600: #059669;
-  --color-brand-700: #047857;
+
+  --color-brand-50: #eefaf5;
+  --color-brand-100: #d5f2e6;
+  --color-brand-200: #aee4cf;
+  --color-brand-300: #78cdb0;
+  --color-brand-400: #42b08c;
+  --color-brand-500: #1f9473;
+  --color-brand-600: #12775d;
+  --color-brand-700: #0f604c;
+  --color-brand-800: #0f4d3f;
+  --color-brand-900: #0d3f35;
+  --color-brand-950: #06241e;
+
+  --color-ink-25: #fbfcfb;
+  --color-ink-50: #f5f7f6;
+  --color-ink-100: #edf0ee;
+  --color-ink-150: #e4e8e5;
+  --color-ink-200: #d9dfdb;
+  --color-ink-300: #c0c8c3;
+  --color-ink-400: #949e98;
+  --color-ink-500: #6c7771;
+  --color-ink-600: #515b55;
+  --color-ink-700: #3c4540;
+  --color-ink-800: #283029;
+  --color-ink-900: #18201b;
+  --color-ink-950: #0e1411;
+
+  --radius-xl: 0.875rem;
+  --radius-2xl: 1.125rem;
+
+  --shadow-card: 0 1px 2px rgb(14 20 17 / 0.04), 0 1px 3px rgb(14 20 17 / 0.06);
+  --shadow-pop: 0 12px 32px -8px rgb(14 20 17 / 0.22), 0 4px 10px -4px rgb(14 20 17 / 0.12);
+
+  --animate-pop-in: pop-in 140ms ease-out;
+  --animate-fade-in: fade-in 140ms ease-out;
+  @keyframes pop-in {
+    from { opacity: 0; transform: translateY(6px) scale(0.985); }
+    to { opacity: 1; transform: none; }
+  }
+  @keyframes fade-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
 }
 
 html, body, #root { height: 100%; }
-body { @apply bg-slate-100 text-slate-900 antialiased; user-select: none; }
+body { @apply bg-ink-50 text-[14px] text-ink-900 antialiased; user-select: none; }
 input, textarea, select { user-select: text; }
+:focus-visible { outline: 2px solid var(--color-brand-500); outline-offset: 2px; }
+::selection { background: var(--color-brand-200); }
+* { scrollbar-width: thin; scrollbar-color: var(--color-ink-300) transparent; }
+
+/* Numbers: tabular, always left-to-right inside Arabic text. */
 .num { font-variant-numeric: tabular-nums; direction: ltr; unicode-bidi: isolate; }
-.btn { @apply inline-flex items-center justify-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium shadow-sm hover:bg-slate-50 disabled:opacity-50; }
-.btn-primary { @apply border-brand-700 bg-brand-600 text-white hover:bg-brand-700; }
-.btn-danger { @apply border-red-700 bg-red-600 text-white hover:bg-red-700; }
-.input { @apply w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm outline-none focus:border-brand-600 focus:ring-2 focus:ring-brand-600/20; }
-.label { @apply mb-1 block text-xs font-semibold text-slate-600; }
-.card { @apply rounded-xl border border-slate-200 bg-white p-4 shadow-sm; }
-.tbl { @apply w-full border-collapse text-sm; }
-.tbl th { @apply sticky top-0 z-10 border-b border-slate-200 bg-slate-50 px-2 py-1.5 text-start text-xs font-semibold text-slate-600; }
-.tbl td { @apply border-b border-slate-100 px-2 py-1.5; }
-.tbl tr.sel td { @apply bg-brand-50; }
-.kbd { @apply rounded border border-slate-300 bg-slate-50 px-1 text-[10px] font-semibold text-slate-500; }
+
+@layer components {
+  /* Buttons */
+  .btn {
+    @apply inline-flex h-9 shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-ink-200 bg-white px-3.5 text-[13px] font-semibold text-ink-800 shadow-[0_1px_1px_rgb(14_20_17/0.04)] transition-colors select-none;
+    @apply hover:border-ink-300 hover:bg-ink-50 active:bg-ink-100 disabled:pointer-events-none disabled:opacity-45;
+  }
+  .btn svg { @apply size-4 shrink-0; }
+  .btn-primary { @apply border-brand-700 bg-brand-600 text-white shadow-[0_1px_2px_rgb(15_96_76/0.35)] hover:border-brand-800 hover:bg-brand-700 active:bg-brand-800; }
+  .btn-danger { @apply border-red-700 bg-red-600 text-white hover:border-red-800 hover:bg-red-700 active:bg-red-800; }
+  .btn-soft { @apply border-transparent bg-brand-50 text-brand-700 shadow-none hover:border-transparent hover:bg-brand-100; }
+  .btn-ghost { @apply border-transparent bg-transparent text-ink-600 shadow-none hover:border-transparent hover:bg-ink-100 hover:text-ink-900; }
+  .btn-sm { @apply h-7 rounded-md px-2.5 text-xs; }
+  .btn-lg { @apply h-11 rounded-xl px-5 text-[15px]; }
+  .btn-icon { @apply w-9 px-0; }
+  .btn-sm.btn-icon { @apply w-7; }
+
+  /* Form controls */
+  .input {
+    @apply h-9 w-full rounded-lg border border-ink-200 bg-white px-3 text-[13.5px] text-ink-900 shadow-[inset_0_1px_1px_rgb(14_20_17/0.03)] outline-none transition placeholder:text-ink-400;
+    @apply hover:border-ink-300 focus:border-brand-500 focus:ring-3 focus:ring-brand-500/15 disabled:bg-ink-50 disabled:text-ink-400;
+  }
+  textarea.input { @apply h-auto py-2; }
+  select.input { @apply cursor-pointer pe-8; }
+  .input-sm { @apply h-8 rounded-md px-2 text-[13px]; }
+  .input-lg { @apply h-12 rounded-xl px-4 text-base; }
+  .label { @apply mb-1.5 block text-xs font-semibold text-ink-600; }
+  .hint { @apply mt-1 block text-xs text-ink-500; }
+
+  /* Surfaces */
+  .card { @apply rounded-xl border border-ink-150 bg-white p-5 shadow-card; }
+  .card-flush { @apply overflow-hidden rounded-xl border border-ink-150 bg-white shadow-card; }
+  .card-title { @apply text-[15px] font-bold text-ink-900; }
+  .card-sub { @apply mt-0.5 text-xs text-ink-500; }
+  .divider { @apply border-t border-ink-100; }
+
+  /* Tables */
+  .tbl { @apply w-full border-collapse text-[13.5px]; }
+  .tbl th { @apply sticky top-0 z-10 border-b border-ink-150 bg-ink-25 px-3 py-2.5 text-start text-[11.5px] font-semibold tracking-wide text-ink-500; }
+  .tbl td { @apply border-b border-ink-100 px-3 py-2.5 align-middle; }
+  .tbl tbody tr:last-child td { @apply border-b-0; }
+  .tbl tbody tr.row-link { @apply cursor-pointer; }
+  .tbl tbody tr.row-link:hover td { @apply bg-ink-25; }
+  .tbl tr.sel td { @apply bg-brand-50; }
+  .tbl tfoot td { @apply border-t border-ink-200 bg-ink-25 px-3 py-2.5 font-bold; }
+
+  .kbd { @apply inline-flex h-5 min-w-5 items-center justify-center rounded border border-ink-200 border-b-2 bg-white px-1 font-sans text-[10.5px] font-semibold leading-none text-ink-500; }
+  .badge { @apply inline-flex h-6 items-center gap-1 whitespace-nowrap rounded-full px-2.5 text-xs font-semibold; }
+}

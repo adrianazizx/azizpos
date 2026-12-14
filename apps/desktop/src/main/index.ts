@@ -15,9 +15,11 @@ import createIntegrityWorker from './db/integrity.worker?nodeWorker';
 import type { TokenVault } from './services/sync';
 
 const isDev = !app.isPackaged && !!process.env.ELECTRON_RENDERER_URL;
+// The dev server needs Vite's inline React refresh preamble and its blob worker (see the matching
+// index.html rewrite in electron.vite.config.ts); built and packaged apps never get these.
 const CSP = [
   "default-src 'self'",
-  "script-src 'self'",
+  isDev ? "script-src 'self' 'unsafe-inline'; worker-src 'self' blob:" : "script-src 'self'",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob:",
   "font-src 'self' data:",
@@ -65,7 +67,7 @@ function createWindow(): void {
     minWidth: 1024,
     minHeight: 640,
     show: false,
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#f5f7f6',
     title: 'AzizPOS',
     autoHideMenuBar: true,
     webPreferences: {

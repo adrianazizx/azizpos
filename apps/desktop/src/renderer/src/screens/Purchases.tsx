@@ -4,7 +4,8 @@ import { parseRate } from '@azizpos/core';
 import { call } from '../api';
 import { useApp } from '../state';
 import { money, parseAmount, parseQty, parseUnitPrice } from '../lib/format';
-import { Check, Field, Tabs, useAction, useWithApproval } from '../components/ui';
+import { Check, Field, MoneyInput, PickerButton, Section, Segmented, Toolbar, currencyMark, useAction, useWithApproval } from '../components/ui';
+import { Icon } from '../components/icons';
 import { PartyPicker, type PartyRow } from '../components/pickers';
 import { ItemLines, type ItemLine } from '../components/lines';
 
@@ -51,23 +52,41 @@ export function Purchases() {
   }, t('common.saved'));
 
   return (
-    <div className="max-w-5xl space-y-3">
-      <Tabs value={kind} onChange={setKind} tabs={[['purchase', t('purchases.purchase')], ['return', t('purchases.return')]]} />
-      <div className="card grid grid-cols-4 gap-3">
-        <Field label={t('purchases.supplier')}><button className="input text-start" onClick={() => setPick(true)}>{supplier?.nameAr ?? '—'}</button></Field>
-        <Field label={t('common.currency')}>
-          <select className="input" value={currency} onChange={(e) => setCurrency(e.target.value as 'USD' | 'SYP')}><option value="USD">USD</option><option value="SYP">SYP</option></select>
-        </Field>
-        <Field label={t('purchases.rate')}><input className="input num" placeholder={t('common.optional')} value={rate} onChange={(e) => setRate(e.target.value)} /></Field>
-        <Field label={t('purchases.supplierInvoice')}><input className="input num" value={invoiceNo} onChange={(e) => setInvoiceNo(e.target.value)} /></Field>
-      </div>
-      <div className="card"><ItemLines lines={lines} onChange={setLines} valueLabel={t('purchases.unitCost')} /></div>
-      <div className="card grid grid-cols-4 items-end gap-3">
-        <div className="text-lg">{t('common.total')}: <b className="num">{preview ? money(preview.totals.total, fmt) : '—'}</b></div>
-        <Field label={`${t('purchases.paid')} USD`}><input className="input num" value={paidUsd} onChange={(e) => setPaidUsd(e.target.value)} /></Field>
-        <Field label={`${t('purchases.paid')} SYP`}><input className="input num" value={paidSyp} onChange={(e) => setPaidSyp(e.target.value)} /></Field>
-        <Check label={t('purchases.onCredit')} checked={credit} onChange={setCredit} />
-        <div className="col-span-4 flex justify-end"><button className="btn btn-primary" disabled={!preview} onClick={() => void post()}>{t('purchases.post')}</button></div>
+    <div className="mx-auto max-w-7xl">
+      <Toolbar>
+        <Segmented value={kind} onChange={setKind} options={[['purchase', <><Icon name="truck" />{t('purchases.purchase')}</>], ['return', <><Icon name="undo" />{t('purchases.return')}</>]]} />
+      </Toolbar>
+      <div className="grid grid-cols-3 items-start gap-5">
+        <Section flush title={t('purchases.items')} icon="box" className="col-span-2">
+          <ItemLines lines={lines} onChange={setLines} valueLabel={`${t('purchases.unitCost')} (${currencyMark(currency)})`} emptyText={t('purchases.emptyLines')} />
+        </Section>
+        <div className="space-y-5">
+          <Section title={t('purchases.details')} icon="file">
+            <div className="space-y-3">
+              <Field label={t('purchases.supplier')}><PickerButton icon="truck" value={supplier?.nameAr} placeholder={t('purchases.chooseSupplier')} onClick={() => setPick(true)} /></Field>
+              <div>
+                <span className="label">{t('common.currency')}</span>
+                <Segmented className="w-full" value={currency} onChange={setCurrency} options={[['USD', t('common.usd')], ['SYP', t('common.syp')]]} />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <Field label={t('purchases.rate')} hint={t('purchases.rateHint')}><input className="input num" placeholder={t('common.optional')} value={rate} onChange={(e) => setRate(e.target.value)} /></Field>
+                <Field label={t('purchases.supplierInvoice')}><input className="input num" value={invoiceNo} onChange={(e) => setInvoiceNo(e.target.value)} /></Field>
+              </div>
+            </div>
+          </Section>
+          <Section title={t('purchases.payment')} icon="banknote">
+            <div className="mb-4 rounded-xl bg-ink-50 px-4 py-3">
+              <div className="text-xs font-semibold text-ink-500">{t('common.total')}</div>
+              <div className="num text-start text-[26px] font-bold">{preview ? money(preview.totals.total, fmt) : '—'}</div>
+            </div>
+            <div className="space-y-3">
+              <Field label={`${t('purchases.paid')} — ${t('common.usd')}`}><MoneyInput currency="USD" value={paidUsd} onChange={setPaidUsd} /></Field>
+              <Field label={`${t('purchases.paid')} — ${t('common.syp')}`}><MoneyInput currency="SYP" value={paidSyp} onChange={setPaidSyp} /></Field>
+              <Check label={t('purchases.onCredit')} checked={credit} onChange={setCredit} />
+              <button className="btn btn-primary btn-lg w-full" disabled={!preview} onClick={() => void post()}><Icon name="check" />{t('purchases.post')}</button>
+            </div>
+          </Section>
+        </div>
       </div>
       {pick && <PartyPicker kind="supplier" onClose={() => setPick(false)} onPick={(p) => { setSupplier(p); setPick(false); }} />}
     </div>

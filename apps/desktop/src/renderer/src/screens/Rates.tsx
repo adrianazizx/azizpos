@@ -4,7 +4,8 @@ import { parseDecimal, parseRate } from '@azizpos/core';
 import { call } from '../api';
 import { useApp } from '../state';
 import { bps, dateTime, money, rate as fmtRate, unitPrice } from '../lib/format';
-import { Dialog, Field, useAction, useWithApproval } from '../components/ui';
+import { Badge, Callout, Dialog, Empty, Field, Section, Segmented, Stat, useAction, useWithApproval } from '../components/ui';
+import { Icon } from '../components/icons';
 
 interface Preview {
   change: { oldRateE4: number; newRateE4: number; changeBps: number };
@@ -51,33 +52,65 @@ export function Rates() {
 
   const flagged = (preview?.impact?.rows ?? []).filter((r) => r.flagged);
   return (
-    <div className="grid max-w-4xl grid-cols-2 gap-4">
-      <div className="card space-y-3">
-        <div className="text-sm text-slate-500">{t('rates.current')}</div>
-        <div className="num text-4xl font-bold">{rate ? fmtRate(rate.rateE4, fmt) : '—'}</div>
-        <Field label={t('rates.newRate')}><input className="input num text-lg" value={value} onChange={(e) => setValue(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void ask()} /></Field>
-        <Field label={t('rates.note')}><input className="input" value={note} onChange={(e) => setNote(e.target.value)} /></Field>
-        <button className="btn btn-primary" onClick={() => void ask()}>{t('rates.set')}</button>
-      </div>
-      <div className="card">
-        <h2 className="mb-2 font-bold">{t('rates.history')}</h2>
-        <div className="max-h-[60vh] overflow-auto">
-          <table className="tbl"><tbody>{history.map((h) => <tr key={h.id}><td>{dateTime(h.effectiveAt, fmt.lang)}</td><td className="num text-end font-semibold">{fmtRate(h.rateE4, fmt)}</td><td className="text-slate-500">{h.note}</td></tr>)}</tbody></table>
-        </div>
+    <div className="mx-auto max-w-6xl space-y-5">
+      <div className="grid grid-cols-5 gap-5">
+        <Section className="col-span-3" icon="exchange" title={t('rates.current')} sub={t('rates.hint')}>
+          <div className="flex items-end gap-6">
+            <div>
+              <div className="num text-start text-[56px] font-bold leading-none tracking-tight text-ink-900">{rate ? fmtRate(rate.rateE4, fmt) : '—'}</div>
+              <div className="mt-2 text-[13px] text-ink-500">{t('common.syp')} / 1 {t('common.usd')}{rate && <> · {dateTime(rate.effectiveAt, fmt.lang)}</>}</div>
+            </div>
+          </div>
+          <div className="mt-6 grid grid-cols-[1fr_1.4fr_auto] items-end gap-3 border-t border-ink-100 pt-5">
+            <Field label={t('rates.newRate')}><input className="input input-lg num text-center text-lg font-semibold" value={value} onChange={(e) => setValue(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void ask()} /></Field>
+            <Field label={t('rates.note')}><input className="input input-lg" placeholder={t('common.optional')} value={note} onChange={(e) => setNote(e.target.value)} /></Field>
+            <button className="btn btn-primary btn-lg" disabled={!value} onClick={() => void ask()}><Icon name="refresh" />{t('rates.set')}</button>
+          </div>
+        </Section>
+        <Section flush className="col-span-2" icon="calendar" title={t('rates.history')}>
+          <div className="max-h-[22rem] overflow-auto">
+            {history.length === 0 ? <Empty icon="calendar" text={t('common.none')} /> : (
+              <table className="tbl">
+                <tbody>
+                  {history.map((h, i) => {
+                    const prev = history[i + 1];
+                    const up = prev ? h.rateE4 > prev.rateE4 : null;
+                    return (
+                      <tr key={h.id}>
+                        <td>
+                          <div className="text-[13px] text-ink-700">{dateTime(h.effectiveAt, fmt.lang)}</div>
+                          {h.note && <div className="text-xs text-ink-500">{h.note}</div>}
+                        </td>
+                        <td className="text-end">
+                          <span className="num text-[15px] font-bold">{fmtRate(h.rateE4, fmt)}</span>
+                          {up !== null && <span className={`ms-2 text-xs font-semibold ${up ? 'text-red-600' : 'text-emerald-600'}`}>{up ? '▲' : '▼'}</span>}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </Section>
       </div>
       <Reprice />
       {preview && (
-        <Dialog title={t('rates.confirmTitle')} onClose={() => setPreview(null)} wide footer={<><button className="btn" onClick={() => setPreview(null)}>{t('common.cancel')}</button><button className="btn btn-primary" onClick={() => void confirm()}>{t('common.confirm')}</button></>}>
-          <div className="grid grid-cols-3 gap-3 text-center">
-            <div><div className="text-xs text-slate-500">{t('rates.old')}</div><div className="num text-2xl font-bold">{fmtRate(preview.change.oldRateE4, fmt)}</div></div>
-            <div><div className="text-xs text-slate-500">{t('rates.new')}</div><div className="num text-2xl font-bold text-emerald-700">{fmtRate(preview.change.newRateE4, fmt)}</div></div>
-            <div><div className="text-xs text-slate-500">{t('rates.change')}</div><div className={`num text-2xl font-bold ${preview.change.changeBps > 0 ? 'text-red-700' : 'text-emerald-700'}`}>{bps(preview.change.changeBps)}</div></div>
+        <Dialog title={t('rates.confirmTitle')} icon="exchange" onClose={() => setPreview(null)} wide footer={<><button className="btn" onClick={() => setPreview(null)}>{t('common.cancel')}</button><button className="btn btn-primary min-w-32" onClick={() => void confirm()}><Icon name="check" />{t('common.confirm')}</button></>}>
+          <div className="grid grid-cols-3 gap-3">
+            <Stat label={t('rates.old')} value={fmtRate(preview.change.oldRateE4, fmt)} />
+            <Stat label={t('rates.new')} value={fmtRate(preview.change.newRateE4, fmt)} tone="brand" />
+            <Stat label={t('rates.change')} value={bps(preview.change.changeBps)} tone={preview.change.changeBps > 0 ? 'bad' : 'good'} />
           </div>
-          <h3 className="mt-4 font-semibold">{t('rates.impact')}</h3>
-          {preview.unrealisedGainUsd !== null && <p className="text-sm">{t('rates.unrealised')}: <b className="num">{money({ currency: 'USD', minor: preview.unrealisedGainUsd }, fmt)}</b></p>}
-          {preview.impact && <p className="text-sm">{t('rates.flagged')}: <b>{flagged.length}</b> / {preview.impact.rows.length}</p>}
+          <h3 className="mt-5 mb-2 text-[13px] font-bold text-ink-700">{t('rates.impact')}</h3>
+          <div className="space-y-2">
+            {preview.unrealisedGainUsd !== null && <Callout tone="blue" icon="info">{t('rates.unrealised')}: <b className="num">{money({ currency: 'USD', minor: preview.unrealisedGainUsd }, fmt)}</b></Callout>}
+            {preview.impact && <Callout tone={flagged.length ? 'amber' : 'brand'} icon={flagged.length ? 'alert' : 'checkCircle'}>{t('rates.flagged')}: <b>{flagged.length}</b> / {preview.impact.rows.length}</Callout>}
+          </div>
           {flagged.length > 0 && (
-            <table className="tbl mt-2"><tbody>{flagged.slice(0, 30).map((r, i) => <tr key={i}><td>{String(r.code)}</td><td>{String(r.label)}</td><td className="num text-end">{bps(Number(r.marginNewBps ?? 0))}</td></tr>)}</tbody></table>
+            <div className="card-flush mt-3 max-h-64 overflow-auto">
+              <table className="tbl"><tbody>{flagged.slice(0, 30).map((r, i) => <tr key={i}><td className="num text-ink-500">{String(r.code)}</td><td>{String(r.label)}</td><td className="num text-end font-semibold text-amber-700">{bps(Number(r.marginNewBps ?? 0))}</td></tr>)}</tbody></table>
+            </div>
           )}
         </Dialog>
       )}
@@ -104,18 +137,18 @@ function Reprice() {
     return { priceLevelId: level, mode, bps: Number(v) };
   };
   return (
-    <div className="card col-span-2 space-y-3">
-      <h2 className="font-bold">{t('rates.reprice')}</h2>
-      <div className="grid grid-cols-4 items-end gap-3">
+    <Section icon="tag" title={t('rates.reprice')} sub={t('rates.repriceHint')}>
+      <div className="grid grid-cols-[1fr_1.6fr_0.8fr_auto] items-end gap-3">
         <Field label={t('rates.level')}>
           <select className="input" value={level} onChange={(e) => setLevel(e.target.value)}>{levels.map((l) => <option key={l.id} value={l.id}>{fmt.lang === 'en' ? l.nameEn : l.nameAr}</option>)}</select>
         </Field>
-        <Field label={t('common.type')}>
-          <select className="input" value={mode} onChange={(e) => setMode(e.target.value as 'percent' | 'margin')}><option value="percent">{t('rates.byPercent')}</option><option value="margin">{t('rates.toMargin')}</option></select>
-        </Field>
-        <Field label={t('rates.value')}><input className="input num" value={value} onChange={(e) => setValue(e.target.value)} placeholder={mode === 'percent' ? '8.7' : '25'} /></Field>
+        <div>
+          <span className="label">{t('common.type')}</span>
+          <Segmented className="w-full" value={mode} onChange={setMode} options={[['percent', t('rates.byPercent')], ['margin', t('rates.toMargin')]]} />
+        </div>
+        <Field label={t('rates.value')}><input className="input num text-center" value={value} onChange={(e) => setValue(e.target.value)} placeholder={mode === 'percent' ? '8.7' : '25'} /></Field>
         <div className="flex gap-2">
-          <button className="btn" onClick={() => void act(async () => setRows(await call<NonNullable<typeof rows>>('reprice.preview', input())))}>{t('rates.preview')}</button>
+          <button className="btn" disabled={!value} onClick={() => void act(async () => setRows(await call<NonNullable<typeof rows>>('reprice.preview', input())))}><Icon name="search" />{t('rates.preview')}</button>
           <button
             className="btn btn-primary"
             disabled={!rows || rows.length === 0}
@@ -127,19 +160,20 @@ function Reprice() {
               }, t('common.saved'))
             }
           >
-            {t('rates.apply')}
+            <Icon name="check" />{t('rates.apply')}
           </button>
         </div>
       </div>
-      {rows && rows.length === 0 && <p className="text-sm text-slate-500">{t('rates.noChanges')}</p>}
+      {rows && rows.length === 0 && <div className="mt-4"><Callout tone="blue" icon="info">{t('rates.noChanges')}</Callout></div>}
       {rows && rows.length > 0 && (
-        <div className="max-h-80 overflow-auto">
+        <div className="card-flush mt-4 max-h-80 overflow-auto">
+          <div className="border-b border-ink-100 px-4 py-2.5"><Badge tone="brand">{t('reports.rows', { n: rows.length })}</Badge></div>
           <table className="tbl">
-            <thead><tr><th>{t('common.code')}</th><th>{t('common.name')}</th><th className="text-end">{t('rates.oldPrice')}</th><th className="text-end">{t('rates.newPrice')}</th></tr></thead>
-            <tbody>{rows.map((r) => <tr key={r.priceId}><td className="num">{r.code}</td><td>{r.nameAr}</td><td className="num text-end">{unitPrice('SYP', r.oldE4, fmt)}</td><td className="num text-end font-semibold">{unitPrice('SYP', r.newE4, fmt)}</td></tr>)}</tbody>
+            <thead><tr><th className="w-28">{t('common.code')}</th><th>{t('common.name')}</th><th className="text-end">{t('rates.oldPrice')}</th><th className="text-end">{t('rates.newPrice')}</th></tr></thead>
+            <tbody>{rows.map((r) => <tr key={r.priceId}><td className="num text-ink-500">{r.code}</td><td className="font-semibold">{r.nameAr}</td><td className="num text-end text-ink-500 line-through decoration-ink-300">{unitPrice('SYP', r.oldE4, fmt)}</td><td className="num text-end font-bold">{unitPrice('SYP', r.newE4, fmt)}</td></tr>)}</tbody>
           </table>
         </div>
       )}
-    </div>
+    </Section>
   );
 }

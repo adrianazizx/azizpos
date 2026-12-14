@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { call } from '../api';
 import { useApp } from '../state';
-import { qty, unitPrice } from '../lib/format';
-import { Dialog } from './ui';
+import { money, parseAmount, qty, unitPrice } from '../lib/format';
+import { Callout, Dialog, Empty, Field, Kbd, MoneyInput, initials, useErrorText } from './ui';
+import { Icon } from './icons';
 
 export interface ItemHit {
   id: string;
@@ -32,7 +33,7 @@ export async function itemDetail(id: string, fresh = false): Promise<ItemDetail>
 export const forgetItem = (id: string) => unitCache.delete(id);
 
 /** Search box with keyboard-navigable results. Enter on an exact barcode picks immediately. */
-export function ItemSearch({ onPick, placeholder, autoFocus, priceLevelId, inputRef }: { onPick: (hit: { itemId: string; unitId?: string }) => void; placeholder: string; autoFocus?: boolean; priceLevelId?: string | null; inputRef?: React.RefObject<HTMLInputElement | null> }) {
+export function ItemSearch({ onPick, placeholder, autoFocus, priceLevelId, inputRef, size = 'md', shortcut }: { onPick: (hit: { itemId: string; unitId?: string }) => void; placeholder: string; autoFocus?: boolean; priceLevelId?: string | null; inputRef?: React.RefObject<HTMLInputElement | null>; size?: 'md' | 'lg'; shortcut?: string }) {
   const { t } = useTranslation();
   const { fmt } = useApp();
   const [q, setQ] = useState('');
@@ -82,11 +83,13 @@ export function ItemSearch({ onPick, placeholder, autoFocus, priceLevelId, input
     }).catch(() => undefined);
   };
 
+  const lg = size === 'lg';
   return (
     <div className="relative">
+      <Icon name={lg ? 'scan' : 'search'} className={`pointer-events-none absolute inset-y-0 my-auto text-ink-400 ${lg ? 'start-4 size-5' : 'start-3 size-4'}`} />
       <input
         ref={ref}
-        className="input py-2.5 text-base"
+        className={`input ${lg ? 'input-lg ps-12 pe-14 text-[15px]' : 'ps-9'}`}
         placeholder={placeholder}
         autoFocus={autoFocus}
         value={q}
@@ -108,14 +111,19 @@ export function ItemSearch({ onPick, placeholder, autoFocus, priceLevelId, input
           }
         }}
       />
-      {open && hits.length > 0 && (
-        <div className="absolute inset-x-0 top-full z-30 mt-1 max-h-80 overflow-auto rounded-lg border border-slate-200 bg-white shadow-xl">
+      {shortcut && <Kbd className="pointer-events-none absolute inset-y-0 end-4 my-auto">{shortcut}</Kbd>}
+      {open && q.trim().length >= 2 && (
+        <div className="absolute inset-x-0 top-full z-30 mt-1.5 max-h-[22rem] animate-pop-in overflow-auto rounded-xl border border-ink-150 bg-white p-1.5 shadow-pop">
+          {hits.length === 0 && <div className="px-3 py-6 text-center text-[13px] text-ink-500">{t('sale.notFound')}</div>}
           {hits.map((h, i) => (
-            <button key={h.id} onMouseDown={() => pick(h)} className={`flex w-full items-center gap-3 px-3 py-2 text-start text-sm ${i === sel ? 'bg-emerald-50' : 'hover:bg-slate-50'}`}>
-              <span className="w-24 shrink-0 text-xs text-slate-500">{h.code}</span>
-              <span className="flex-1">{fmt.lang === 'en' && h.nameEn ? h.nameEn : h.nameAr}</span>
-              <span className="num text-xs text-slate-500">{t('sale.stock')}: {qty(h.stockQtyE3, fmt)}</span>
-              {h.basePrice && <span className="num w-28 text-end font-semibold">{unitPrice(h.basePrice.currency, h.basePrice.priceE4, fmt)}</span>}
+            <button key={h.id} onMouseDown={() => pick(h)} onMouseEnter={() => setSel(i)} className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-start ${i === sel ? 'bg-brand-50' : ''}`}>
+              <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-ink-100 text-ink-500"><Icon name="box" /></span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-[14px] font-semibold text-ink-900">{fmt.lang === 'en' && h.nameEn ? h.nameEn : h.nameAr}</span>
+                <span className="block text-xs text-ink-500"><span className="num">{h.code}</span> · {t('sale.stock')} <span className={`num ${h.stockQtyE3 <= 0 ? 'font-semibold text-red-600' : ''}`}>{qty(h.stockQtyE3, fmt)}</span></span>
+              </span>
+              {h.basePrice && <span className="num shrink-0 text-[14px] font-bold text-ink-900">{unitPrice(h.basePrice.currency, h.basePrice.priceE4, fmt)}</span>}
+              {i === sel && <Kbd>↵</Kbd>}
             </button>
           ))}
         </div>
@@ -135,38 +143,167 @@ export interface PartyRow {
   balances: { currency: 'USD' | 'SYP'; ledger: 'receivable' | 'payable'; amount: number; usd: number }[];
 }
 
-export function PartyPicker({ kind, onPick, onClose }: { kind: 'customer' | 'supplier' | null; onPick: (p: PartyRow | null) => void; onClose: () => void }) {
+/** Net balance of a party in one currency (journal sums: positive = they owe us, negative = we owe them). */
+export const partyBalance = (p: PartyRow, c: 'USD' | 'SYP') => p.balances.filter((b) => b.currency === c).reduce((a, b) => a + b.amount, 0);
+
+/** Non-zero balances of a party, as short text ("$12.00 · ل.س 3,000"). */
+export function useBalanceText() {
+  const { fmt } = useApp();
+  return (p: PartyRow) =>
+    (['USD', 'SYP'] as const)
+      .map((c) => ({ c, v: partyBalance(p, c) }))
+      .filter((x) => x.v !== 0)
+      .map((x) => money({ currency: x.c, minor: x.v }, fmt))
+      .join(' · ');
+}
+
+const latinDigits = (s: string) => s.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 1632));
+const looksLikePhone = (s: string) => /^[\d\s+()-]+$/.test(latinDigits(s.trim())) && /\d{3}/.test(latinDigits(s).replace(/\D/g, ''));
+
+/**
+ * Choose a customer or supplier. With `allowCreate`, a name or phone that matches nobody can be
+ * turned into a new customer on the spot (Enter on the last row, or F4), without leaving the till.
+ */
+export function PartyPicker({ kind, onPick, onClose, allowCreate, startInCreate }: { kind: 'customer' | 'supplier' | null; onPick: (p: PartyRow | null) => void; onClose: () => void; allowCreate?: boolean; startInCreate?: boolean }) {
   const { t } = useTranslation();
+  const { can } = useApp();
+  const balance = useBalanceText();
+  const canCreate = !!allowCreate && (can('party.create') || can('party.edit'));
   const [q, setQ] = useState('');
   const [rows, setRows] = useState<PartyRow[]>([]);
   const [sel, setSel] = useState(0);
+  const [creating, setCreating] = useState<{ name: string; phone: string } | null>(canCreate && startInCreate ? { name: '', phone: '' } : null);
   useEffect(() => {
     const h = setTimeout(() => void call<PartyRow[]>('parties.list', { query: q, kind, limit: 50 }).then((r) => { setRows(r); setSel(0); }), 100);
     return () => clearTimeout(h);
   }, [q, kind]);
+
+  const createRow = canCreate && q.trim() !== '';
+  const startCreate = () => setCreating(looksLikePhone(q) ? { name: '', phone: q.trim() } : { name: q.trim(), phone: '' });
+  const last = rows.length - (createRow ? 0 : 1);
+
+  if (creating) {
+    return <QuickCustomer initial={creating} onSaved={onPick} onPickExisting={onPick} onBack={startInCreate ? onClose : () => setCreating(null)} onClose={onClose} />;
+  }
+
   return (
-    <Dialog title={kind === 'supplier' ? t('purchases.supplier') : t('sale.customer')} onClose={onClose} wide>
-      <input
-        className="input mb-2"
-        autoFocus
-        placeholder={t('common.search')}
-        value={q}
-        onChange={(e) => setQ(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === 'ArrowDown') setSel((s) => Math.min(s + 1, rows.length - 1));
-          if (e.key === 'ArrowUp') setSel((s) => Math.max(s - 1, 0));
-          if (e.key === 'Enter' && rows[sel]) onPick(rows[sel]);
-        }}
-      />
-      <div className="max-h-96 overflow-auto">
-        <button className="w-full px-3 py-2 text-start text-sm text-slate-500 hover:bg-slate-50" onClick={() => onPick(null)}>{t('sale.noCustomer')}</button>
+    <Dialog
+      title={kind === 'supplier' ? t('purchases.supplier') : kind === 'customer' ? t('sale.customer') : t('common.party')}
+      icon="users"
+      onClose={onClose}
+      size="md"
+      footer={canCreate ? <><span className="me-auto text-xs text-ink-500">{t('parties.quickHint')}</span><button className="btn" onClick={startCreate}><Icon name="plus" />{t('sale.newCustomer')}<Kbd>F4</Kbd></button></> : undefined}
+    >
+      <div className="relative mb-3">
+        <Icon name="search" className="pointer-events-none absolute inset-y-0 start-3 my-auto size-4 text-ink-400" />
+        <input
+          className="input ps-9"
+          autoFocus
+          placeholder={t('parties.searchPlaceholder')}
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowDown') { e.preventDefault(); setSel((s) => Math.min(s + 1, last)); }
+            if (e.key === 'ArrowUp') { e.preventDefault(); setSel((s) => Math.max(s - 1, 0)); }
+            if (e.key === 'F4' && canCreate) { e.preventDefault(); startCreate(); }
+            if (e.key === 'Enter') {
+              if (rows[sel]) onPick(rows[sel]);
+              else if (createRow) startCreate();
+            }
+          }}
+        />
+      </div>
+      <div className="-mx-1 max-h-[26rem] overflow-auto px-1">
+        {kind === 'customer' && !q && (
+          <button className="mb-1 flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-start text-[13.5px] text-ink-600 hover:bg-ink-50" onClick={() => onPick(null)}>
+            <span className="grid size-9 place-items-center rounded-full bg-ink-100 text-ink-500"><Icon name="user" /></span>
+            {t('sale.noCustomer')}
+          </button>
+        )}
+        {rows.length === 0 && !createRow && <Empty text={t('common.none')} icon="users" />}
         {rows.map((p, i) => (
-          <button key={p.id} onClick={() => onPick(p)} className={`flex w-full gap-3 px-3 py-2 text-start text-sm ${i === sel ? 'bg-emerald-50' : 'hover:bg-slate-50'}`}>
-            <span className="w-20 text-xs text-slate-500">{p.code}</span>
-            <span className="flex-1">{p.nameAr}</span>
-            <span className="text-xs text-slate-500">{p.phone}</span>
+          <button key={p.id} onClick={() => onPick(p)} onMouseEnter={() => setSel(i)} className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-start ${i === sel ? 'bg-brand-50' : ''}`}>
+            <span className="grid size-9 shrink-0 place-items-center rounded-full bg-brand-100 text-[13px] font-bold text-brand-800">{initials(p.nameAr)}</span>
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-[14px] font-semibold text-ink-900">{p.nameAr}</span>
+              <span className="block text-xs text-ink-500"><span className="num">{p.code}</span>{p.phone ? <> · <span className="num">{p.phone}</span></> : null}</span>
+            </span>
+            {balance(p) && <span className="num shrink-0 text-[13px] font-semibold text-ink-700">{balance(p)}</span>}
           </button>
         ))}
+        {createRow && (
+          <button onClick={startCreate} onMouseEnter={() => setSel(rows.length)} className={`mt-1 flex w-full items-center gap-3 rounded-lg border border-dashed px-3 py-2.5 text-start ${sel === rows.length ? 'border-brand-300 bg-brand-50' : 'border-ink-200'}`}>
+            <span className="grid size-9 shrink-0 place-items-center rounded-full bg-brand-600 text-white"><Icon name="plus" /></span>
+            <span className="min-w-0 flex-1 truncate text-[14px] font-semibold text-brand-800">{looksLikePhone(q) ? t('parties.addPhoneAsNew', { phone: q.trim() }) : t('parties.addAsNew', { name: q.trim() })}</span>
+            {sel === rows.length && <Kbd>↵</Kbd>}
+          </button>
+        )}
+      </div>
+    </Dialog>
+  );
+}
+
+/** The short "new customer" form used at the till: name and phone; Enter saves and selects. */
+function QuickCustomer({ initial, onSaved, onPickExisting, onBack, onClose }: { initial: { name: string; phone: string }; onSaved: (p: PartyRow) => void; onPickExisting: (p: PartyRow) => void; onBack: () => void; onClose: () => void }) {
+  const { t } = useTranslation();
+  const { can, fmt } = useApp();
+  const errText = useErrorText();
+  const [name, setName] = useState(initial.name);
+  const [phone, setPhone] = useState(initial.phone);
+  const [limit, setLimit] = useState('');
+  const [same, setSame] = useState<PartyRow | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  // Warn when the phone number already belongs to a customer, so the same person is not added twice.
+  useEffect(() => {
+    if (latinDigits(phone).replace(/\D/g, '').length < 6) return setSame(null);
+    const h = setTimeout(() => void call<PartyRow[]>('parties.list', { query: phone, kind: 'customer', limit: 1 }).then((r) => setSame(r[0] ?? null)), 200);
+    return () => clearTimeout(h);
+  }, [phone]);
+
+  const save = async () => {
+    if (!name.trim() || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const creditLimitUsd = limit.trim() ? (parseAmount(limit, 'USD', fmt)?.minor ?? null) : null;
+      onSaved(await call<PartyRow>('parties.quickAdd', { nameAr: name.trim(), phone: phone.trim() || null, creditLimitUsd }));
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const enter = (e: React.KeyboardEvent) => e.key === 'Enter' && void save();
+
+  return (
+    <Dialog
+      title={t('sale.newCustomer')}
+      subtitle={t('parties.quickHint')}
+      icon="user"
+      onClose={onClose}
+      size="md"
+      footer={
+        <>
+          <button className="btn me-auto" onClick={onBack}>{t('common.back')}</button>
+          <button className="btn btn-primary min-w-40" disabled={!name.trim() || busy} onClick={() => void save()}><Icon name="check" />{t('parties.saveAndSelect')}<kbd className="ms-1 rounded border border-white/30 bg-white/15 px-1.5 py-0.5 text-[11px] font-semibold">Enter</kbd></button>
+        </>
+      }
+    >
+      <div className="space-y-3">
+        <Field label={t('common.name')}><input className="input input-lg" autoFocus={!initial.name} value={name} onChange={(e) => setName(e.target.value)} onKeyDown={enter} /></Field>
+        <Field label={t('parties.phone')}><input className="input input-lg num" autoFocus={!!initial.name} inputMode="tel" placeholder={t('common.optional')} value={phone} onChange={(e) => setPhone(e.target.value)} onKeyDown={enter} /></Field>
+        {can('party.edit') && <Field label={t('parties.creditLimit')}><MoneyInput currency="USD" placeholder={t('common.optional')} value={limit} onChange={setLimit} onKeyDown={enter} /></Field>}
+        {same && (
+          <Callout tone="amber">
+            <div className="flex items-center gap-3">
+              <span className="flex-1">{t('parties.samePhone')}: <b>{same.nameAr}</b> <span className="num">({same.code})</span></span>
+              <button className="btn btn-sm" onClick={() => onPickExisting(same)}>{t('parties.useExisting')}</button>
+            </div>
+          </Callout>
+        )}
+        {error && <Callout tone="red">{error}</Callout>}
       </div>
     </Dialog>
   );

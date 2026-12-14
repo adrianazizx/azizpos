@@ -3,7 +3,8 @@ import { useTranslation } from 'react-i18next';
 import { call } from '../api';
 import { useApp } from '../state';
 import { money, moneyInput, parseAmount, parseQty, qty as fmtQty, unitPrice } from '../lib/format';
-import { Check, Dialog, Field, useAction, useToast, useWithApproval } from '../components/ui';
+import { Check, Dialog, Empty, Field, MoneyInput, useAction, useToast, useWithApproval } from '../components/ui';
+import { Icon } from '../components/icons';
 
 interface Invoice {
   document: { id: string; number: string; currency: 'USD' | 'SYP'; partyId: string | null; total: number; rateE4: number };
@@ -44,39 +45,60 @@ export function ReturnDialog({ onClose }: { onClose: () => void }) {
       onClose();
     });
 
+  const fillRefund = () => (inv?.document.currency === 'USD' ? setUsd(moneyInput({ currency: 'USD', minor: estimate }, fmt)) : setSyp(moneyInput({ currency: 'SYP', minor: estimate }, fmt)));
+
   return (
-    <Dialog title={t('ret.title')} onClose={onClose} wide="xl" footer={inv && <><button className="btn" onClick={onClose}>{t('common.cancel')}</button><button className="btn btn-primary" disabled={!lines.length} onClick={() => void post()}>{t('ret.post')}</button></>}>
-      <div className="mb-3 flex gap-2">
-        <input className="input num" autoFocus placeholder={t('ret.invoice')} value={ref} onChange={(e) => setRef(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void find()} />
-        <button className="btn" onClick={() => void find()}>{t('ret.find')}</button>
+    <Dialog
+      title={t('ret.title')}
+      icon="undo"
+      subtitle={inv ? <>{t('ret.invoice')} <b className="num text-ink-800">{inv.document.number}</b></> : t('ret.hint')}
+      onClose={onClose}
+      wide="xl"
+      footer={inv && <><button className="btn" onClick={onClose}>{t('common.cancel')}</button><button className="btn btn-primary" disabled={!lines.length} onClick={() => void post()}><Icon name="check" />{t('ret.post')}</button></>}
+    >
+      <div className="mb-4 flex gap-2">
+        <div className="relative max-w-sm flex-1">
+          <Icon name="receipt" className="pointer-events-none absolute inset-y-0 start-3 my-auto size-4 text-ink-400" />
+          <input className="input num ps-9" autoFocus placeholder={t('ret.invoice')} value={ref} onChange={(e) => setRef(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void find()} />
+        </div>
+        <button className="btn" onClick={() => void find()}><Icon name="search" />{t('ret.find')}</button>
       </div>
+      {!inv && <Empty icon="receipt" text={t('ret.findTitle')} hint={t('ret.hint')} />}
       {inv && (
-        <>
-          <table className="tbl mb-3">
-            <thead><tr><th>{t('sale.item')}</th><th>{t('common.unit')}</th><th className="text-end">{t('ret.sold')}</th><th className="text-end">{t('ret.returned')}</th><th className="text-end">{t('sale.unitPrice')}</th><th className="w-28">{t('ret.returnQty')}</th></tr></thead>
-            <tbody>
-              {inv.lines.map((l) => (
-                <tr key={l.id}>
-                  <td>{l.code} — {l.nameAr}</td>
-                  <td>{l.unitNameAr}</td>
-                  <td className="num text-end">{fmtQty(l.qtyE3, fmt)}</td>
-                  <td className="num text-end">{fmtQty(l.returnedQtyE3, fmt)}</td>
-                  <td className="num text-end">{unitPrice(inv.document.currency, l.unitPriceE4, fmt)}</td>
-                  <td><input className="input num py-0.5" disabled={l.returnedQtyE3 >= l.qtyE3} value={qtys[l.id] ?? ''} onChange={(e) => setQtys({ ...qtys, [l.id]: e.target.value })} /></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <div className="grid grid-cols-3 items-end gap-3">
-            <div className="text-sm">{t('ret.refund')}: <b className="num">{money({ currency: inv.document.currency, minor: estimate }, fmt)}</b></div>
-            <Field label={t('pay.paidUsd')}><input className="input num" value={usd} onChange={(e) => setUsd(e.target.value)} disabled={toAccount} /></Field>
-            <Field label={t('pay.paidSyp')}><input className="input num" value={syp} onChange={(e) => setSyp(e.target.value)} disabled={toAccount} /></Field>
+        <div className="grid grid-cols-3 gap-4">
+          <div className="card-flush col-span-2">
+            <table className="tbl">
+              <thead><tr><th>{t('sale.item')}</th><th className="text-end">{t('ret.sold')}</th><th className="text-end">{t('ret.returned')}</th><th className="text-end">{t('sale.unitPrice')}</th><th className="w-32">{t('ret.returnQty')}</th></tr></thead>
+              <tbody>
+                {inv.lines.map((l) => {
+                  const done = l.returnedQtyE3 >= l.qtyE3;
+                  return (
+                    <tr key={l.id} className={done ? 'opacity-50' : ''}>
+                      <td>
+                        <div className="font-semibold">{l.nameAr}</div>
+                        <div className="text-xs text-ink-500"><span className="num">{l.code}</span> · {l.unitNameAr}</div>
+                      </td>
+                      <td className="num text-end">{fmtQty(l.qtyE3, fmt)}</td>
+                      <td className="num text-end text-ink-500">{fmtQty(l.returnedQtyE3, fmt)}</td>
+                      <td className="num text-end">{unitPrice(inv.document.currency, l.unitPriceE4, fmt)}</td>
+                      <td><input className="input input-sm num text-center" disabled={done} placeholder="0" value={qtys[l.id] ?? ''} onChange={(e) => setQtys({ ...qtys, [l.id]: e.target.value })} /></td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
-          <div className="mt-2 flex items-center gap-4">
-            {inv.document.partyId && <Check label={t('ret.toAccount')} checked={toAccount} onChange={setToAccount} />}
-            <button className="btn" onClick={() => inv.document.currency === 'USD' ? setUsd(moneyInput({ currency: 'USD', minor: estimate }, fmt)) : setSyp(moneyInput({ currency: 'SYP', minor: estimate }, fmt))}>{t('common.apply')}</button>
+          <div className="space-y-3">
+            <div className="rounded-xl bg-ink-50 px-4 py-3.5">
+              <div className="text-xs font-semibold text-ink-500">{t('ret.refund')}</div>
+              <div className="num text-start text-[26px] font-bold">{money({ currency: inv.document.currency, minor: estimate }, fmt)}</div>
+              <button className="btn btn-soft btn-sm mt-2" disabled={!estimate || toAccount} onClick={fillRefund}><Icon name="check" />{t('ret.payInFull')}</button>
+            </div>
+            <Field label={t('pay.paidUsd')}><MoneyInput currency="USD" value={usd} onChange={setUsd} disabled={toAccount} /></Field>
+            <Field label={t('pay.paidSyp')}><MoneyInput currency="SYP" value={syp} onChange={setSyp} disabled={toAccount} /></Field>
+            {inv.document.partyId && <div className="rounded-xl border border-ink-150 p-3"><Check label={t('ret.toAccount')} checked={toAccount} onChange={setToAccount} /></div>}
           </div>
-        </>
+        </div>
       )}
     </Dialog>
   );

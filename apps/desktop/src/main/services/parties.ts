@@ -11,7 +11,8 @@ import { AppError } from './errors';
 
 export const partyInput = z.object({
   id: z.string().nullable().optional(),
-  code: z.string().trim().min(1).max(40),
+  /** Empty or missing: the next code for this device is generated (see nextPartyCode). */
+  code: z.string().trim().max(40).nullable().optional(),
   nameAr: z.string().trim().min(1).max(200),
   nameEn: z.string().trim().max(200).nullable().optional(),
   kind: z.enum(['customer', 'supplier', 'both']),
@@ -24,17 +25,33 @@ export const partyInput = z.object({
   active: z.boolean().default(true),
 });
 
+/**
+ * The next free party code for this device: "T1-0001", "T1-0002"… The device code in front keeps
+ * two tills that add customers offline from producing the same code.
+ */
+export function nextPartyCode(ctx: AppContext): string {
+  const prefix = `${ctx.identity().deviceCode}-`;
+  const max = ctx.db
+    .select({ code: parties.code })
+    .from(parties)
+    .all()
+    .filter((r) => r.code.startsWith(prefix) && /^\d+$/.test(r.code.slice(prefix.length)))
+    .reduce((m, r) => Math.max(m, Number(r.code.slice(prefix.length))), 0);
+  return `${prefix}${String(max + 1).padStart(4, '0')}`;
+}
+
 export function savePartyRow(ctx: AppContext, raw: unknown): string {
   const input = partyInput.parse(raw);
+  const code = input.code || nextPartyCode(ctx);
   const clash = ctx.db
     .select({ id: parties.id })
     .from(parties)
-    .where(and(eq(parties.code, input.code), isNull(parties.deletedAt)))
+    .where(and(eq(parties.code, code), isNull(parties.deletedAt)))
     .all()
     .find((r) => r.id !== input.id);
-  if (clash) throw new AppError('errors.party_code_taken', { code: input.code });
+  if (clash) throw new AppError('errors.party_code_taken', { code });
   const values = {
-    code: input.code,
+    code,
     nameAr: input.nameAr,
     nameEn: input.nameEn ?? null,
     kind: input.kind,
@@ -60,6 +77,29 @@ export function saveParty(ctx: AppContext, raw: unknown): string {
     ctx.audit('party.save', { entity: 'parties', entityId: id });
     return id;
   });
+}
+
+export const quickCustomerInput = z.object({
+  nameAr: z.string().trim().min(1).max(200),
+  phone: z.string().trim().max(40).nullable().optional(),
+  creditLimitUsd: z.number().int().nonnegative().nullable().optional(),
+});
+
+/**
+ * A new customer added at the till: name and phone, code generated. Needs `party.create` (cashiers
+ * have it) or `party.edit`; only `party.edit` may set a credit limit. Returns the new row, ready to
+ * attach to the invoice.
+ */
+export function quickAddCustomer(ctx: AppContext, raw: unknown) {
+  const input = quickCustomerInput.parse(raw);
+  const full = ctx.can('party.edit');
+  if (!full) ctx.require('party.create');
+  const id = ctx.repo.tx(() => {
+    const id = savePartyRow(ctx, { nameAr: input.nameAr, kind: 'customer', phone: input.phone || null, creditLimitUsd: full ? (input.creditLimitUsd ?? null) : null });
+    ctx.audit('party.create', { entity: 'parties', entityId: id });
+    return id;
+  });
+  return getParty(ctx, id);
 }
 
 export interface PartyBalance {
@@ -98,6 +138,8 @@ export function balancesFor(ctx: AppContext, partyIds: readonly string[]): Map<s
 
 export function listParties(ctx: AppContext, input: { query?: string; kind?: 'customer' | 'supplier' | null; limit?: number; includeInactive?: boolean } = {}) {
   const q = normalizeArabic(input.query ?? '');
+  // Phone numbers are typed with or without spaces and dashes: compare digits only.
+  const qDigits = /^[\d\s+()-]+$/.test(q) ? q.replace(/\D/g, '') : '';
   const rows = ctx.db
     .select()
     .from(parties)
@@ -110,7 +152,7 @@ export function listParties(ctx: AppContext, input: { query?: string; kind?: 'cu
     )
     .orderBy(asc(parties.nameAr))
     .all()
-    .filter((p) => !q || normalizeArabic(`${p.code} ${p.nameAr} ${p.nameEn ?? ''} ${p.phone ?? ''}`).includes(q))
+    .filter((p) => !q || normalizeArabic(`${p.code} ${p.nameAr} ${p.nameEn ?? ''} ${p.phone ?? ''}`).includes(q) || (qDigits.length >= 3 && normalizeArabic(p.phone ?? '').replace(/\D/g, '').includes(qDigits)))
     .slice(0, Math.min(input.limit ?? 100, 1000));
   const balances = balancesFor(ctx, rows.map((r) => r.id));
   return rows.map((p) => ({ ...p, balances: balances.get(p.id) ?? [] }));

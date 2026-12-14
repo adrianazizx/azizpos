@@ -17,6 +17,7 @@ export const PERMISSIONS = [
   'stocktake.post',
   'catalog.edit',
   'party.edit',
+  'party.create',
   'voucher.post',
   'journal.post',
   'lockdate.set',
@@ -56,7 +57,7 @@ export const SYSTEM_ROLES: readonly {
     key: 'cashier',
     nameAr: 'كاشير',
     nameEn: 'Cashier',
-    permissions: ['sale.create', 'sale.credit', 'shift.manage', 'backup.create'],
+    permissions: ['sale.create', 'sale.credit', 'party.create', 'shift.manage', 'backup.create'],
     maxDiscountBps: 500,
   },
   {
