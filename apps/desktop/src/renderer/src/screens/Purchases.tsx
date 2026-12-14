@@ -8,6 +8,7 @@ import { Check, Field, MoneyInput, PickerButton, Section, Segmented, Toolbar, cu
 import { Icon } from '../components/icons';
 import { PartyPicker, type PartyRow } from '../components/pickers';
 import { ItemLines, lineTracking, type ItemLine } from '../components/lines';
+import { useKeptForm } from '../lib/keep';
 import { ChangeBadge, CostChangesDialog, ltr, pricingCostE4 } from '../components/costs';
 import { ItemEditor } from './Catalog';
 import type { CostSummary } from '../../../shared/costs';
@@ -28,6 +29,10 @@ export function Purchases() {
   const [credit, setCredit] = useState(true);
   const [invoiceNo, setInvoiceNo] = useState('');
   const [preview, setPreview] = useState<{ totals: { total: { currency: 'USD' | 'SYP'; minor: number } } } | null>(null);
+  // The purchase being typed in is kept until it is posted (DECISIONS T53).
+  useKeptForm('purchases', { kind, supplier, currency, rate, lines, paidUsd, paidSyp, credit, invoiceNo }, (f) => f.lines.length === 0, (f) => {
+    setKind(f.kind); setSupplier(f.supplier); setCurrency(f.currency); setRate(f.rate); setLines(f.lines); setPaidUsd(f.paidUsd); setPaidSyp(f.paidSyp); setCredit(f.credit); setInvoiceNo(f.invoiceNo);
+  });
   // Last and average cost of the items on the lines (T51), and the items to re-price after posting.
   const [costs, setCosts] = useState<Map<string, CostSummary>>(new Map());
   const [review, setReview] = useState<CostSummary[] | null>(null);
@@ -126,6 +131,7 @@ export function Purchases() {
               <Field label={`${t('purchases.paid')} — ${t('common.syp')}`}><MoneyInput currency="SYP" value={paidSyp} onChange={setPaidSyp} /></Field>
               <Check label={t('purchases.onCredit')} checked={credit} onChange={setCredit} />
               <button className="btn btn-primary btn-lg w-full" disabled={!preview} onClick={() => void post()}><Icon name="check" />{t('purchases.post')}</button>
+              {!preview && <p className="hint text-center">{t('why.addItems')}</p>}
             </div>
           </Section>
         </div>

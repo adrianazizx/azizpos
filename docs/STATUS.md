@@ -2,7 +2,7 @@
 
 _A new session resumes from this file. Keep it current._
 
-**Mode:** one-shot build (DECISIONS D13). Last updated 2026-12-14.
+**Mode:** one-shot build (DECISIONS D13). Last updated 2026-12-15.
 
 ## Built and verified on the developer Mac
 - Money and currency core: E1–E8 (with owner adjustments), 100% coverage of `money/**`, property
@@ -49,6 +49,19 @@ _A new session resumes from this file. Keep it current._
 - The first Windows run found that backups failed on Windows (fsync on a read-only handle); fixed.
 
 ## Done since the last status
+- **UX round 1: sharp edges (2026-12-15)**, DECISIONS T53–T54, branch `ux-sharp-edges`: the open cart (and the purchase
+  being typed in) is kept per user across screens, logouts, restarts and power cuts, and removed in the posting
+  transaction; after a sale the change stays in the total panel (with Reprint / View) until the next scan; Clear,
+  delete item/category, void parked invoice and year-end closing ask first; no more `alert()`; the shop form saves
+  with one "Saved"; disabled Post buttons say why (vouchers, stock, stocktake, purchases, year-end); import columns,
+  sync conflicts, update and backup states are translated; no sync chip until the till is enrolled. Tests:
+  `test/drafts.test.ts`, `e2e/sharp-edges.spec.ts` (screenshots in `test-results/edges/`). Verified after merging
+  `main` (item cost, PR #5): `pnpm check` green (141 package tests, 89 desktop tests + 3 env-gated skips), all 5
+  Playwright specs green.
+  Next rounds proposed to the owner: B faster till (quick-item tiles, parked count, touch-friendly line actions,
+  credit visible in Payment, F1 cheat sheet), C simpler back office (receive/pay from the customer list, short new-item
+  form, clearer purchase payment, one sub-navigation pattern, catalog filters), D owner surfaces ("Today" home, Ctrl+K
+  palette, lock/switch user, display size, cash count by note).
 - **Item cost: last cost, average, purchase history, real margins (2026-12-15)**, DECISIONS T51–T52: the item
   form (with `cost.view`) shows last cost (newest purchase invoice, change vs the previous one), average cost and
   stock value above the prices, a hint when last ≠ average, and the profit and margin on the last cost under every

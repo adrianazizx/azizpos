@@ -31,11 +31,12 @@ import { AppError, assert } from './errors';
 import { findPrice, stockOnHand } from './catalog';
 import { customerDebtUsd } from './parties';
 import { persistPosted, getCostState } from './posting';
-import { requireRate } from './rates';
+import { currentRate, requireRate } from './rates';
 import { getShopSetting } from './settings';
 import { requireOpenShift, tillBoxes } from './shifts';
 import { WAREHOUSE_MAIN_ID } from './setup';
 import { newId } from './ids';
+import { clearCurrent, loadCurrent, saveCurrent } from './drafts';
 import { batchesInStock, joinSerials, normalizeSerial, resolveTracking, splitSerials, type BatchStock } from './tracking';
 
 export interface PricedLine {
@@ -317,6 +318,7 @@ export function postSaleDocument(ctx: AppContext, rawCart: unknown, rawPayment: 
       ctx.audit('sale.price_override', { entity: 'documents', entityId: posted.id, approval: approvals.priceOverride ?? null, details: { lines: priced.lines.filter((l) => l.overridden).map((l) => ({ itemId: l.itemId, from: l.originalPriceE4, to: l.unitPriceE4 })) } });
     }
     if (cart.draftId) ctx.db.delete(drafts).where(eq(drafts.id, cart.draftId)).run();
+    clearCurrent(ctx, 'sale');
     return { ...posted, settlement, priced };
   });
 }
@@ -331,12 +333,36 @@ export function parkCart(ctx: AppContext, rawCart: unknown, label?: string | nul
   const rate = requireRate(ctx).rateE4;
   const data = { cart: { ...cart, draftId: id }, rateE4: rate };
   const now = ctx.now();
-  ctx.db
-    .insert(drafts)
-    .values({ id, type: 'sales_invoice', userId: session.userId, label: label ?? null, data, createdAt: now, updatedAt: now })
-    .onConflictDoUpdate({ target: drafts.id, set: { data, label: label ?? null, updatedAt: now } })
-    .run();
+  ctx.repo.tx(() => {
+    ctx.db
+      .insert(drafts)
+      .values({ id, type: 'sales_invoice', userId: session.userId, label: label ?? null, data, createdAt: now, updatedAt: now })
+      .onConflictDoUpdate({ target: drafts.id, set: { data, label: label ?? null, updatedAt: now } })
+      .run();
+    clearCurrent(ctx, 'sale');
+  });
   return id;
+}
+
+/* ---------------- The open cart (kept across screens, logouts and power cuts) ---------------- */
+
+/** Keep the cashier's open cart; an empty cart removes it. */
+export function saveCurrentCart(ctx: AppContext, rawCart: unknown): void {
+  ctx.require('sale.create');
+  const cart = cartSchema.parse(rawCart);
+  saveCurrent(ctx, 'sale', cart.lines.length === 0 ? null : { cart, rateE4: currentRate(ctx)?.rateE4 ?? null });
+}
+
+/** The cashier's open cart, re-priced at today's rate like a resumed parked cart. */
+export function currentCart(ctx: AppContext): { cart: Cart; savedRateE4: number | null; currentRateE4: number | null; rateChanged: boolean } | null {
+  ctx.require('sale.create');
+  const d = loadCurrent(ctx, 'sale');
+  if (!d) return null;
+  const parsed = cartSchema.safeParse(d.data.cart);
+  if (!parsed.success || parsed.data.lines.length === 0) return null;
+  const saved = typeof d.data.rateE4 === 'number' ? d.data.rateE4 : null;
+  const current = currentRate(ctx)?.rateE4 ?? null;
+  return { cart: parsed.data, savedRateE4: saved, currentRateE4: current, rateChanged: saved !== null && current !== null && saved !== current };
 }
 
 export function listParked(ctx: AppContext) {

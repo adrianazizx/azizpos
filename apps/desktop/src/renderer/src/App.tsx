@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next';
 import { AppProvider, useApp } from './state';
-import { ApprovalProvider, ToastProvider } from './components/ui';
+import { ApprovalProvider, ConfirmProvider, ToastProvider } from './components/ui';
 import { Setup } from './screens/Setup';
 import { Login } from './screens/Login';
 import { Shell } from './screens/Shell';
@@ -28,7 +28,9 @@ export function App() {
     <ToastProvider>
       <AppProvider>
         <ApprovalProvider>
-          <Router />
+          <ConfirmProvider>
+            <Router />
+          </ConfirmProvider>
         </ApprovalProvider>
       </AppProvider>
     </ToastProvider>

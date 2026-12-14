@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { call } from '../api';
 import { useApp } from '../state';
 import { dateTime, money, parseAmount } from '../lib/format';
-import { Callout, Empty, Field, MoneyInput, PickerButton, Section, Segmented, SideNav, useAction, useWithApproval } from '../components/ui';
+import { Callout, Empty, Field, MoneyInput, PickerButton, Section, Segmented, SideNav, useAction, useConfirm, useToast, useWithApproval } from '../components/ui';
 import { Icon, type IconName } from '../components/icons';
 import { PartyPicker, partyBalance, type PartyRow } from '../components/pickers';
 
@@ -106,10 +106,12 @@ function useTenders() {
   return { usd, syp, setUsd, setSyp, tenders, reset: () => { setUsd(''); setSyp(''); } };
 }
 
-function PostButton({ disabled, onClick }: { disabled?: boolean; onClick: () => void }) {
+/** The form's Post button; when it is disabled, `reason` says what is missing. */
+function PostButton({ disabled, onClick, reason }: { disabled?: boolean; onClick: () => void; reason?: string }) {
   const { t } = useTranslation();
   return (
-    <div className="col-span-full flex justify-end border-t border-ink-100 pt-4">
+    <div className="col-span-full flex items-center justify-end gap-3 border-t border-ink-100 pt-4">
+      {disabled && reason && <span className="text-xs text-ink-500">{reason}</span>}
       <button className="btn btn-primary min-w-36" disabled={disabled} onClick={onClick}><Icon name="check" />{t('vouchers.post')}</button>
     </div>
   );
@@ -119,6 +121,7 @@ function Settlement({ kind, onDone }: { kind: 'receipt' | 'payment'; onDone: () 
   const { t } = useTranslation();
   const { fmt } = useApp();
   const act = useAction();
+  const toast = useToast();
   const withApproval = useWithApproval();
   const [party, setParty] = useState<PartyRow | null>(null);
   const [pick, setPick] = useState(false);
@@ -153,12 +156,13 @@ function Settlement({ kind, onDone }: { kind: 'receipt' | 'payment'; onDone: () 
       <Field label={t('common.notes')} className="col-span-2"><input className="input" value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
       <PostButton
         disabled={!party}
+        reason={t('why.chooseParty')}
         onClick={() =>
           void act(async () => {
             const r = await withApproval((tok) => call<{ number: string; exchangeGainUsd: { currency: 'USD'; minor: number } }>('vouchers.settlement', { input: { kind, partyId: party?.id, ledger, balanceCurrency, tenders: tn.tenders(), notes: notes || null }, approvalToken: tok.approvalToken ?? null }));
             tn.reset();
             onDone();
-            if (r.exchangeGainUsd.minor) alert(`${t('vouchers.gain')}: ${money(r.exchangeGainUsd, fmt)}`);
+            if (r.exchangeGainUsd.minor) toast(`${t('vouchers.gain')}: ${money(r.exchangeGainUsd, fmt)}`, 'info');
           }, t('common.saved'))
         }
       />
@@ -197,7 +201,7 @@ function Expense({ onDone }: { onDone: () => void }) {
       </div>
       <Field label={t('common.amount')}><MoneyInput currency={currency} value={amount} onChange={setAmount} /></Field>
       <Field label={t('common.notes')} className="col-span-2"><input className="input" value={memo} onChange={(e) => setMemo(e.target.value)} /></Field>
-      <PostButton disabled={!accountId} onClick={() => void post()} />
+      <PostButton disabled={!accountId} reason={t('why.chooseAccount')} onClick={() => void post()} />
     </div>
   );
 }
@@ -232,7 +236,7 @@ function BoxTransfer({ boxes, exchange, onDone }: { boxes: Box[]; exchange: bool
       <Field label={t('vouchers.toBox')}><select className="input" value={to} onChange={(e) => setTo(e.target.value)}><option value="" />{boxes.filter((b) => (exchange ? b.currency !== fromBox?.currency : b.currency === fromBox?.currency && b.id !== from)).map(opt)}</select></Field>
       <Field label={exchange ? t('vouchers.give') : t('common.amount')}><MoneyInput currency={fromBox?.currency ?? 'USD'} value={give} onChange={setGive} /></Field>
       {exchange && <Field label={t('vouchers.receive')}><MoneyInput currency={toBox?.currency ?? 'SYP'} value={receive} onChange={setReceive} /></Field>}
-      <PostButton disabled={!from || !to} onClick={() => void post()} />
+      <PostButton disabled={!from || !to} reason={t('why.chooseBoxes')} onClick={() => void post()} />
     </div>
   );
 }
@@ -319,7 +323,8 @@ function Opening({ boxes }: { boxes: Box[] }) {
       )}
       <div className="flex gap-2">
         <button className="btn" onClick={() => setRows([...rows, { kind: 'receivable', party: null, boxId: '', currency: 'USD', amount: '' }])}><Icon name="plus" />{t('vouchers.addLine')}</button>
-        <button className="btn btn-primary ms-auto min-w-36" disabled={!rows.length} onClick={() => void post()}><Icon name="check" />{t('vouchers.post')}</button>
+        {!rows.length && <span className="ms-auto self-center text-xs text-ink-500">{t('why.addLine')}</span>}
+        <button className={`btn btn-primary min-w-36 ${rows.length ? 'ms-auto' : ''}`} disabled={!rows.length} onClick={() => void post()}><Icon name="check" />{t('vouchers.post')}</button>
       </div>
       {pickFor !== null && <PartyPicker kind={null} onClose={() => setPickFor(null)} onPick={(p) => { set(pickFor, { party: p }); setPickFor(null); }} />}
     </div>
@@ -330,6 +335,7 @@ function Books() {
   const { t } = useTranslation();
   const { fmt, settings, refresh } = useApp();
   const act = useAction();
+  const confirm = useConfirm();
   const withApproval = useWithApproval();
   const [unrealised, setUnrealised] = useState<{ totalGainUsd: number; targets: { name: string; gainUsd: number }[] } | null>(null);
   const [lockDate, setLockDate] = useState('');
@@ -355,7 +361,8 @@ function Books() {
         <input className="input" type="date" value={lockDate} onChange={(e) => setLockDate(e.target.value)} />
         <div className="flex gap-2">
           <button className="btn" onClick={() => void act(async () => { await withApproval((tok) => call('books.lockDate', { lockDate: lockDate ? new Date(`${lockDate}T23:59:59`).getTime() : null, approvalToken: tok.approvalToken ?? null })); await refresh(); }, t('common.saved'))}><Icon name="lock" />{t('common.save')}</button>
-          <button className="btn btn-danger" disabled={!lockDate} onClick={() => void act(async () => { await withApproval((tok) => call('books.yearEnd', { yearEndDate: new Date(`${lockDate}T23:59:59`).getTime(), approvalToken: tok.approvalToken ?? null })); await refresh(); }, t('common.done'))}>{t('vouchers.yearEnd')}</button>
+          <button className="btn btn-danger" disabled={!lockDate} onClick={() => void act(async () => { if (!(await confirm({ title: t('vouchers.yearEnd'), body: t('vouchers.yearEndConfirm', { date: dateTime(new Date(`${lockDate}T23:59:59`).getTime(), fmt.lang) }), confirmLabel: t('vouchers.yearEnd'), danger: true }))) return; await withApproval((tok) => call('books.yearEnd', { yearEndDate: new Date(`${lockDate}T23:59:59`).getTime(), approvalToken: tok.approvalToken ?? null })); await refresh(); }, t('common.done'))}>{t('vouchers.yearEnd')}</button>
+          {!lockDate && <span className="self-center text-xs text-ink-500">{t('why.chooseDate')}</span>}
         </div>
       </div>
     </div>

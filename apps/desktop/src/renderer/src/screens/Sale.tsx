@@ -11,7 +11,7 @@ import type { Cart, CartLine } from '../../../shared/sales';
 import { call, ApiError } from '../api';
 import { useApp } from '../state';
 import { bps as fmtBps, money, qty as fmtQty, unitPrice, parseQty, parseUnitPrice, parseAmount, rate as fmtRate, dateTime, expiryText } from '../lib/format';
-import { Badge, Callout, Dialog, Empty, Field, Kbd, Segmented, currencyMark, initials, useAction, useErrorText, useToast, useWithApproval } from '../components/ui';
+import { Badge, Callout, Dialog, Empty, Field, Kbd, Segmented, currencyMark, initials, isDialogOpen, useAction, useConfirm, useErrorText, useToast, useWithApproval } from '../components/ui';
 import { Icon, type IconName } from '../components/icons';
 import { ItemSearch, PartyPicker, itemDetail, useBalanceText, type ItemDetail, type PartyRow } from '../components/pickers';
 import { ExpiryBadge, SerialDialog, trackingStock, type BatchStock } from '../components/tracking';
@@ -53,6 +53,14 @@ export interface PricedCart {
 
 const emptyCart = (currency: 'USD' | 'SYP', priceLevelId: string | null): Cart => ({ currency, partyId: null, priceLevelId, lines: [], discount: null, draftId: null });
 
+/** The sale just posted: its change stays on screen until the next item is scanned. */
+interface LastSale {
+  id: string;
+  number: string;
+  change: Money | null;
+  debt: Money | null;
+}
+
 export function Sale() {
   const { t } = useTranslation();
   const { settings, shift, fmt, refresh, can } = useApp();
@@ -72,8 +80,67 @@ export function Sale() {
   const [levels, setLevels] = useState<{ id: string; nameAr: string; nameEn: string }[]>([]);
   const [units, setUnits] = useState<Record<string, ItemDetail['units']>>({});
   const searchRef = useRef<HTMLInputElement>(null);
+  const confirm = useConfirm();
+  const [lastSale, setLastSale] = useState<LastSale | null>(null);
+  const [openDoc, setOpenDoc] = useState<string | null>(null);
 
   useEffect(() => void call<typeof levels>('priceLevels.list').then(setLevels), []);
+
+  // The open cart is kept by the main process (DECISIONS T53): it comes back after another
+  // screen, a logout or a restart, and each change is saved a moment after it is made.
+  const [restored, setRestored] = useState(false);
+  const restoredRef = useRef(false);
+  const savedCart = useRef('');
+  const latestCart = useRef(cart);
+  latestCart.current = cart;
+  useEffect(() => {
+    let live = true;
+    void (async () => {
+      try {
+        const r = await call<{ cart: Cart; savedRateE4: number | null; currentRateE4: number | null; rateChanged: boolean } | null>('sales.current');
+        if (!r || !live) return;
+        for (const l of r.cart.lines) {
+          const d = await itemDetail(l.itemId);
+          setUnits((u) => ({ ...u, [l.itemId]: d.units }));
+        }
+        const p = r.cart.partyId ? await call<PartyRow>('parties.get', { id: r.cart.partyId }).catch(() => null) : null;
+        // Something was scanned while this loaded: keep what the cashier is doing now.
+        if (!live || latestCart.current.lines.length > 0) return;
+        savedCart.current = JSON.stringify(r.cart);
+        setCart(r.cart);
+        setParty(p);
+        if (r.rateChanged && r.savedRateE4 !== null && r.currentRateE4 !== null) toast(t('sale.rateChangedSince', { old: fmtRate(r.savedRateE4, fmt), new: fmtRate(r.currentRateE4, fmt) }), 'info');
+      } catch {
+        /* nothing to bring back */
+      } finally {
+        if (live) {
+          restoredRef.current = true;
+          setRestored(true);
+        }
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, []);
+  useEffect(() => {
+    if (!restored) return;
+    const json = JSON.stringify(cart);
+    if (json === savedCart.current) return;
+    const h = setTimeout(() => {
+      savedCart.current = json;
+      void call('sales.saveCurrent', { cart }).catch(() => undefined);
+    }, 250);
+    return () => clearTimeout(h);
+  }, [cart, restored]);
+  // Leaving the screen: save at once what the delay above has not saved yet.
+  useEffect(
+    () => () => {
+      const json = JSON.stringify(latestCart.current);
+      if (restoredRef.current && json !== savedCart.current) void call('sales.saveCurrent', { cart: latestCart.current }).catch(() => undefined);
+    },
+    [],
+  );
 
   // Serial numbers in stock at this till, offered in the serial dialog.
   const serialItemId = dialog === 'serials' ? cart.lines[sel]?.itemId : undefined;
@@ -105,6 +172,7 @@ export function Sale() {
   const focusSearch = () => setTimeout(() => searchRef.current?.focus(), 0);
 
   const addItem = useCallback(async (hit: { itemId: string; unitId?: string }) => {
+    setLastSale(null);
     const d = await itemDetail(hit.itemId);
     setUnits((u) => ({ ...u, [hit.itemId]: d.units }));
     const unitId = hit.unitId ?? d.units.find((u) => u.isBase)?.id ?? d.units[0]?.id;
@@ -152,6 +220,12 @@ export function Sale() {
     setSel(0);
     focusSearch();
   };
+  /** The Clear button: asks first when there are lines to lose. */
+  const askClear = async () => {
+    if (cart.lines.length > 0 && !(await confirm({ title: t('sale.clearTitle'), body: t('sale.clearBody', { n: cart.lines.length }), confirmLabel: t('sale.clear'), danger: true }))) return focusSearch();
+    setLastSale(null);
+    clear();
+  };
   // A serial-tracked line needs one serial number per piece before it can be paid.
   const missingSerials = priced?.lines.find((p) => p.trackSerials && p.serials.length * 1000 !== p.baseQtyE3) ?? null;
   const canPay = cart.lines.length > 0 && !!priced && !pricingError && !missingSerials;
@@ -166,7 +240,7 @@ export function Sale() {
   // Keyboard shortcuts.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (dialog) return;
+      if (dialog || isDialogOpen()) return;
       const inInput = (e.target as HTMLElement)?.tagName === 'INPUT' && e.target !== searchRef.current;
       const map: Record<string, () => void> = {
         F2: focusSearch,
@@ -385,12 +459,35 @@ export function Sale() {
             {priced && priced.totals.tax.minor > 0 && <Row label={t('sale.tax')} value={money(priced.totals.tax, fmt)} />}
           </div>
           <div className="bg-ink-950 px-5 py-4 text-white">
-            <div className="flex items-baseline justify-between text-xs text-ink-400">
-              <span>{t('sale.total')}</span>
-              {priced && <span>{t('header.rate')} <span className="num">{fmtRate(priced.rateE4, fmt)}</span></span>}
-            </div>
-            <div data-testid="sale-total" className="num mt-1 text-start text-[38px] font-bold leading-tight tracking-tight">{priced ? money(priced.totals.total, fmt) : money({ currency: cart.currency, minor: 0 }, fmt)}</div>
-            <div className="num text-start text-[17px] text-ink-300">{priced ? money(priced.otherTotal, fmt) : ' '}</div>
+            {lastSale && cart.lines.length === 0 ? (
+              <div data-testid="last-sale">
+                <div className="flex items-center justify-between gap-2 text-xs text-ink-400">
+                  <span>{t('sale.lastSale', { number: lastSale.number })}</span>
+                  <span className="flex gap-1">
+                    <button className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-ink-300 hover:bg-white/10 hover:text-white" onClick={() => void act(() => call('print.document', { id: lastSale.id, format: 'receipt', copy: true }), t('common.done'))}><Icon name="printer" className="size-3.5" />{t('sale.reprint')}</button>
+                    <button className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-ink-300 hover:bg-white/10 hover:text-white" onClick={() => setOpenDoc(lastSale.id)}><Icon name="file" className="size-3.5" />{t('sale.openInvoice')}</button>
+                  </span>
+                </div>
+                {lastSale.change ? (
+                  <>
+                    <div className="mt-1 text-xs font-semibold text-emerald-300">{t('sale.change')}</div>
+                    <div className="num text-start text-[38px] font-bold leading-tight tracking-tight text-emerald-300">{money(lastSale.change, fmt)}</div>
+                  </>
+                ) : (
+                  <div className="mt-2 flex items-center gap-2 text-[17px] font-bold text-emerald-300"><Icon name="checkCircle" className="size-6" />{t('pay.settled')}</div>
+                )}
+                {lastSale.debt && <div className="num text-start text-[15px] text-ink-300">{t('pay.debt')}: {money(lastSale.debt, fmt)}</div>}
+              </div>
+            ) : (
+              <>
+                <div className="flex items-baseline justify-between text-xs text-ink-400">
+                  <span>{t('sale.total')}</span>
+                  {priced && <span>{t('header.rate')} <span className="num">{fmtRate(priced.rateE4, fmt)}</span></span>}
+                </div>
+                <div data-testid="sale-total" className="num mt-1 text-start text-[38px] font-bold leading-tight tracking-tight">{priced ? money(priced.totals.total, fmt) : money({ currency: cart.currency, minor: 0 }, fmt)}</div>
+                <div className="num text-start text-[17px] text-ink-300">{priced ? money(priced.otherTotal, fmt) : ' '}</div>
+              </>
+            )}
           </div>
         </div>
 
@@ -406,7 +503,7 @@ export function Sale() {
           <Action icon="inbox" label={t('sale.parked')} k="F6" onClick={() => setDialog('parked')} />
           <Action icon="undo" label={t('sale.returns')} k="F7" onClick={() => setDialog('return')} />
           <Action icon="receipt" label={t('sale.recent')} onClick={() => setDialog('recent')} />
-          <Action icon="eraser" label={t('sale.clear')} disabled={!cart.lines.length && !party} onClick={clear} danger />
+          <Action icon="eraser" label={t('sale.clear')} disabled={!cart.lines.length && !party} onClick={() => void askClear()} danger />
         </div>
         {cart.discount && <div className="flex justify-center"><Badge tone="green" icon="percent">{t('sale.invoiceDiscount')}: <span className="num">{cart.discount.kind === 'percent' ? fmtBps(cart.discount.bps) : money({ currency: cart.currency, minor: cart.discount.minor }, fmt)}</span></Badge></div>}
       </aside>
@@ -422,6 +519,7 @@ export function Sale() {
             if (r.printError) toast(t('sale.printFailed', { error: r.printError }), 'error');
             setDialog(null);
             clear();
+            setLastSale({ id: r.id, number: r.number, change: r.change, debt: r.debt });
             void refresh();
           }}
         />
@@ -435,6 +533,7 @@ export function Sale() {
             for (const l of r.cart.lines) { const d = await itemDetail(l.itemId); setUnits((u) => ({ ...u, [l.itemId]: d.units })); }
             setCart(r.cart);
             setParty(null);
+            setLastSale(null);
             if (r.rateChanged) toast(t('sale.rateChanged', { old: fmtRate(r.parkedRateE4, fmt), new: fmtRate(r.currentRateE4, fmt) }), 'info');
             setDialog(null);
           }}
@@ -483,6 +582,7 @@ export function Sale() {
       })()}
       {dialog === 'return' && <ReturnDialog onClose={() => { setDialog(null); focusSearch(); }} />}
       {dialog === 'recent' && <RecentDialog onClose={() => setDialog(null)} />}
+      {openDoc && <DocumentDialog documentId={openDoc} onClose={() => { setOpenDoc(null); focusSearch(); }} />}
     </div>
   );
 }
@@ -549,6 +649,7 @@ function ParkedDialog({ onResume, onClose }: { onResume: (id: string) => Promise
   const { fmt } = useApp();
   const act = useAction();
   const withApproval = useWithApproval();
+  const confirm = useConfirm();
   const [rows, setRows] = useState<{ id: string; label: string | null; updatedAt: number; lineCount: number; currency: string }[]>([]);
   const load = useCallback(() => void call<typeof rows>('sales.parked').then(setRows), []);
   useEffect(load, [load]);
@@ -563,7 +664,7 @@ function ParkedDialog({ onResume, onClose }: { onResume: (id: string) => Promise
               <div className="truncate text-[14px] font-semibold">{r.label ?? t('parkedDlg.unnamed')}</div>
               <div className="flex gap-1.5 text-xs text-ink-500"><span>{t('parkedDlg.lines', { n: r.lineCount })}</span>·<span className="num">{r.currency}</span>·<span>{dateTime(r.updatedAt, fmt.lang)}</span></div>
             </div>
-            <button className="btn btn-ghost btn-sm" onClick={() => void act(async () => { await withApproval((tok) => call('sales.voidDraft', { id: r.id, approvalToken: tok.approvalToken ?? null })); load(); })}>{t('parkedDlg.void')}</button>
+            <button className="btn btn-ghost btn-sm" onClick={() => void act(async () => { if (!(await confirm({ title: t('parkedDlg.voidTitle'), body: t('parkedDlg.voidBody', { name: r.label ?? t('parkedDlg.unnamed'), n: r.lineCount }), confirmLabel: t('parkedDlg.void'), danger: true }))) return; await withApproval((tok) => call('sales.voidDraft', { id: r.id, approvalToken: tok.approvalToken ?? null })); load(); })}>{t('parkedDlg.void')}</button>
             <button className="btn btn-primary btn-sm" onClick={() => void act(() => onResume(r.id))}>{t('parkedDlg.resume')}</button>
           </div>
         ))}

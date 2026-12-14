@@ -43,7 +43,7 @@ function quickAmounts(due: number, c: 'USD' | 'SYP'): number[] {
   return out;
 }
 
-export function PaymentDialog({ cart, priced, party, onClose, onPosted }: { cart: Cart; priced: PricedCart; party: PartyRow | null; onClose: () => void; onPosted: (r: { number: string; change: Money | null; printError: string | null }) => void }) {
+export function PaymentDialog({ cart, priced, party, onClose, onPosted }: { cart: Cart; priced: PricedCart; party: PartyRow | null; onClose: () => void; onPosted: (r: { id: string; number: string; change: Money | null; debt: Money | null; printError: string | null }) => void }) {
   const { t } = useTranslation();
   const { fmt } = useApp();
   const errText = useErrorText();
@@ -84,7 +84,7 @@ export function PaymentDialog({ cart, priced, party, onClose, onPosted }: { cart
     setBusy(true);
     try {
       const r = await withApproval(
-        (tok) => call<{ number: string; change: Money | null; printError: string | null }>('sales.post', { cart, payment: { tenders: tn, changeCurrency, credit }, approvals: tok }),
+        (tok) => call<{ id: string; number: string; change: Money | null; debt: Money | null; printError: string | null }>('sales.post', { cart, payment: { tenders: tn, changeCurrency, credit }, approvals: tok }),
         (perm) => APPROVAL_KEYS[perm] ?? 'discount',
       );
       onPosted(r);

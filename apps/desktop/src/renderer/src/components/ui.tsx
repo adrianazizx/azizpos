@@ -11,6 +11,9 @@ const SIZES = { sm: 'max-w-md', md: 'max-w-xl', lg: 'max-w-3xl', xl: 'max-w-6xl'
 /** Open dialogs, innermost last. Escape closes only the innermost one (dialogs can open on top of dialogs). */
 const openDialogs: symbol[] = [];
 
+/** True while any dialog is open: screen shortcuts (Delete, F-keys…) must not act behind it. */
+export const isDialogOpen = () => openDialogs.length > 0;
+
 export function Dialog({ title, subtitle, icon, onClose, children, wide, size, footer }: { title: string; subtitle?: ReactNode; icon?: IconName; onClose: () => void; children: ReactNode; wide?: boolean | 'xl'; size?: keyof typeof SIZES; footer?: ReactNode }) {
   const { t } = useTranslation();
   const close = useRef(onClose);
@@ -407,6 +410,50 @@ export function useWithApproval() {
     [request],
   );
 }
+
+/* ---------------- Confirmation ---------------- */
+
+export interface ConfirmOptions {
+  title: string;
+  body?: ReactNode;
+  confirmLabel?: string;
+  /** A red button: the action deletes or throws something away. */
+  danger?: boolean;
+}
+const ConfirmCtx = createContext<(o: ConfirmOptions) => Promise<boolean>>(async () => false);
+
+/** Ask before a destructive action. Enter (the focused button) confirms, Escape cancels. */
+export function ConfirmProvider({ children }: { children: ReactNode }) {
+  const { t } = useTranslation();
+  const [pending, setPending] = useState<(ConfirmOptions & { resolve: (v: boolean) => void }) | null>(null);
+  const confirm = useCallback((o: ConfirmOptions) => new Promise<boolean>((resolve) => setPending({ ...o, resolve })), []);
+  const close = (v: boolean) => {
+    pending?.resolve(v);
+    setPending(null);
+  };
+  return (
+    <ConfirmCtx.Provider value={confirm}>
+      {children}
+      {pending && (
+        <Dialog
+          title={pending.title}
+          icon={pending.danger ? 'alert' : 'info'}
+          onClose={() => close(false)}
+          footer={
+            <>
+              <button className="btn" onClick={() => close(false)}>{t('common.cancel')}</button>
+              <button autoFocus className={`btn min-w-28 ${pending.danger ? 'btn-danger' : 'btn-primary'}`} onClick={() => close(true)}>{pending.confirmLabel ?? t('common.confirm')}</button>
+            </>
+          }
+        >
+          {pending.body ? <div className="text-[14px] leading-relaxed text-ink-700">{pending.body}</div> : null}
+        </Dialog>
+      )}
+    </ConfirmCtx.Provider>
+  );
+}
+
+export const useConfirm = () => useContext(ConfirmCtx);
 
 /* ---------------- Small helpers ---------------- */
 

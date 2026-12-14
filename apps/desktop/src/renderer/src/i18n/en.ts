@@ -26,6 +26,8 @@ const en: Strings = {
   login: { title: 'Sign in', user: 'User', password: 'Password', pin: 'PIN', usePin: 'Use PIN', usePassword: 'Use password', signIn: 'Sign in', chooseUser: 'Choose your account, then enter your code', tagline: 'Point of sale and accounts in dollars and pounds — works offline' },
   approval: { title: 'Manager approval', body: 'This needs the permission: {{permission}}', manager: 'Manager', secret: 'PIN or password', approve: 'Approve' },
   sale: {
+    lastSale: 'Invoice {{number}}', openInvoice: 'View', clearTitle: 'Clear this invoice?', clearBody: 'All {{n}} lines will be removed from this invoice. To keep it for later, use Park (F5).',
+    rateChangedSince: 'The exchange rate changed since this invoice was last open ({{old}} → {{new}}). It has been re-priced.',
     scan: 'Scan a barcode or search by item name or code', customer: 'Customer', walkIn: 'Walk-in customer', currency: 'Invoice currency', priceLevel: 'Price level',
     item: 'Item', unitPrice: 'Unit price', discount: 'Discount', lineTotal: 'Total', subtotal: 'Subtotal', discounts: 'Discounts', tax: 'Tax',
     total: 'Total', equivalent: 'Equivalent', pay: 'Pay', park: 'Park', parked: 'Parked', clear: 'Clear', returns: 'Return',
@@ -45,7 +47,7 @@ const en: Strings = {
   ret: { title: 'Sales return', invoice: 'Invoice number', find: 'Find', sold: 'Sold', returned: 'Already returned', returnQty: 'Return qty', refund: 'Refund', toAccount: "Credit the customer's account", post: 'Save return', hint: 'Type the original invoice number or scan it from the receipt.', findTitle: 'Find the invoice', payInFull: 'Refund in full',
     paid: 'Paid on the invoice', onCredit: 'On credit', refundedBefore: 'Cash already refunded', cashLimit: 'Most cash to give back', payPaid: 'Refund what was paid ({{amount}})',
     toAccountRest: "Off the customer's account", overLimit: 'The customer paid only {{amount}} on this invoice, so you cannot give back more in cash. The rest comes off their account.' },
-  parkedDlg: { title: 'Parked invoices', resume: 'Resume', void: 'Void', label: 'Label (optional)', lines: '{{n}} items', empty: 'No parked invoices', unnamed: 'Unnamed' },
+  parkedDlg: { title: 'Parked invoices', resume: 'Resume', void: 'Void', label: 'Label (optional)', lines: '{{n}} items', empty: 'No parked invoices', unnamed: 'Unnamed', voidTitle: 'Void this parked invoice?', voidBody: '“{{name}}” ({{n}} items) will be deleted. This cannot be undone.' },
   shift: {
     title: 'Shift', open: 'Open shift', close: 'Close shift', counted: 'Counted', expected: 'Expected', variance: 'Variance', opening: 'Opening', movement: 'Movement',
     countUsd: 'Counted USD', countSyp: 'Counted SYP', confirmRate: 'I confirm the rate {{rate}}', xReport: 'X report', zReport: 'Z report', sales: 'Sales',
@@ -56,6 +58,7 @@ const en: Strings = {
     printFailed: 'Z report not printed: {{error}}', printed: 'Report sent to the printer',
   },
   catalog: {
+    deleteTitle: 'Delete this item?', deleteBody: '“{{name}}” will be deleted. If it has been used on invoices it is switched off instead.', deleteCategoryTitle: 'Delete this category?', deleteCategoryBody: 'The category “{{name}}” will be deleted.',
     title: 'Items', newItem: 'New item', category: 'Category', categories: 'Categories', tax: 'Tax %', minQty: 'Minimum', maxQty: 'Maximum',
     units: 'Units', base: 'Base', factor: 'Pieces', barcodes: 'Barcodes (comma separated)', prices: 'Prices', level: 'Level', stock: 'Stock',
     deactivated: 'The item is used in documents, so it was deactivated instead of deleted', labels: 'Print labels', copies: 'Copies', layout: 'Layout', newCategory: 'New category', parent: 'Parent',
@@ -90,6 +93,7 @@ const en: Strings = {
     adjustmentHint: 'Correct an item\'s quantity: type a positive number to add and a negative one to remove (e.g. -5).', openingHint: 'The stock you had when you started using the app, with its cost.',
     transferHint: 'Move goods from one warehouse to another.', stocktakeHint: 'Load the count sheet, type the counted quantities, then preview the differences before posting.', defaultWh: 'Default warehouse', emptyLines: 'Scan a barcode or search to add items.' },
   vouchers: {
+    yearEndConfirm: 'The year-end closing entry up to {{date}} will be posted (income and expenses move to retained earnings) and everything up to that date is locked. The entry cannot be undone.',
     title: 'Vouchers', receipt: 'Receipt', payment: 'Payment', expense: 'Expense', transfer: 'Cash transfer', exchange: 'Currency exchange', journal: 'Manual journal', opening: 'Opening balances',
     ledger: 'Ledger', balanceCurrency: 'Balance currency', account: 'Account', debit: 'Debit', credit: 'Credit', fromBox: 'From box', toBox: 'To box', give: 'We give', receive: 'We receive',
     gain: 'Exchange gain/loss', revalue: 'Post revaluation', unrealised: 'Unrealised differences', yearEnd: 'Year-end closing', lockDate: 'Lock date', post: 'Post', addLine: 'Add line',
@@ -124,6 +128,18 @@ const en: Strings = {
     kind: { cash: 'Cash box', receivable: 'Customer', payable: 'Supplier' },
   },
   settings: {
+    roundUp: 'Up', technical: 'Technical details', conflictDuplicate: 'Same {{field}} on two records',
+    conflictKind: { local_reject: 'Refused by this till', rejected_change: 'Refused by the server' },
+    conflictField: { code: 'code', barcode: 'barcode', username: 'username', number: 'number', phone: 'phone' },
+    entity: {
+      branches: 'Branches', warehouses: 'Warehouses', devices: 'Devices', accounts: 'Accounts', cash_boxes: 'Cash boxes', settings: 'Settings', roles: 'Roles', users: 'Users',
+      parties: 'Customers & suppliers', categories: 'Categories', items: 'Items', item_units: 'Item units', barcodes: 'Barcodes', price_levels: 'Price levels', prices: 'Prices',
+      exchange_rates: 'Exchange rates', documents: 'Documents', document_lines: 'Document lines', document_payments: 'Document payments', stock_movements: 'Stock movements',
+      journal_entries: 'Journal entries', journal_lines: 'Journal lines', shifts: 'Shifts', cash_counts: 'Cash counts', audit_log: 'Audit log', sync_conflicts: 'Conflicts',
+    },
+    field: { cost: 'Cost', quantity: 'Opening quantity', balanceUsd: 'Opening balance ($)', balanceSyp: 'Opening balance (SYP)' },
+    updateState: { idle: 'No update', checking: 'Checking for updates', available: 'Update available', downloading: 'Downloading', ready: 'Ready to install', error: 'Update error' },
+    backupKind: { auto: 'Automatic', manual: 'Manual', 'pre-migration': 'Before upgrade', 'shift-close': 'Shift close', 'pre-restore': 'Before restore' },
     title: 'Settings', shop: 'Shop', currency: 'Currencies', printing: 'Printing', backup: 'Backup', sync: 'Sync', users: 'Users', roles: 'Roles', import: 'Import data', books: 'Books', updates: 'Updates',
     address: 'Address', phone: 'Phone', footer: 'Receipt footer', logo: 'Logo', sypUnit: 'SYP display', sypNew: 'New pounds (288.00)', sypOld: 'Old pounds (28,800)', digits: 'Digits', latn: '0123456789', arab: '٠١٢٣٤٥٦٧٨٩',
     priceStep: 'SYP price rounding', cashStep: 'SYP cash rounding', direction: 'Rounding direction', nearest: 'Nearest', customerFavour: "Customer's favour", shopFavour: "Shop's favour", marginThreshold: 'Margin alert threshold %',
@@ -158,6 +174,10 @@ const en: Strings = {
     'shift.manage': 'Manage shift', 'purchase.post': 'Purchases', 'stock.adjust': 'Stock adjustments', 'stocktake.post': 'Stocktake', 'catalog.edit': 'Edit items', 'party.edit': 'Edit customers', 'party.create': 'Add new customers',
     'voucher.post': 'Vouchers', 'journal.post': 'Journals', 'lockdate.set': 'Lock date', 'reports.view': 'Reports', 'reports.financial': 'Financial reports', 'audit.view': 'Audit log',
     'import.run': 'Import', 'users.manage': 'Manage users', 'settings.manage': 'Settings', 'backup.create': 'Backup', 'backup.restore': 'Restore backup', 'sync.manage': 'Sync', 'clock.override': 'Confirm date',
+  },
+  why: {
+    addItems: 'Add items first', addLine: 'Add a line first', chooseParty: 'Choose a customer or supplier', chooseAccount: 'Choose an expense account', chooseBoxes: 'Choose both cash boxes',
+    chooseStores: 'Choose both stores', previewFirst: 'Press Preview first', enterCounts: 'Enter the counted quantities', chooseDate: 'Choose the closing date',
   },
   errors: {
     permission: 'You do not have the permission: {{permission}}', login_failed: 'Wrong username or password', login_locked: 'Too many attempts. Try again in {{minutes}} min', not_logged_in: 'Please sign in',
