@@ -1,19 +1,22 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { convert, type Money } from '@azizpos/core';
 import { call } from '../api';
 import { useApp } from '../state';
 import { expiryText, money, moneyInput, parseAmount, parseQty, qty as fmtQty, unitPrice } from '../lib/format';
-import { Check, Dialog, Empty, Field, MoneyInput, useAction, useToast, useWithApproval } from '../components/ui';
+import { Callout, Check, Dialog, Empty, Field, MoneyInput, useAction, useToast, useWithApproval } from '../components/ui';
 import { Icon } from '../components/icons';
 
 interface Invoice {
   document: { id: string; number: string; currency: 'USD' | 'SYP'; partyId: string | null; total: number; rateE4: number };
+  /** cashLimit is set for invoices sold (partly) on credit: the most cash a return may hand back. */
+  payment: { paid: number; refunded: number; debtUsd: number; cashLimit: number | null };
   lines: { id: string; nameAr: string; code: string; unitNameAr: string; qtyE3: number; returnedQtyE3: number; unitPriceE4: number; net: number; factorE3: number; batchNo: string | null; expiryDate: number | null; serials: string[]; returnedSerials: string[] }[];
 }
 
 export function ReturnDialog({ onClose }: { onClose: () => void }) {
   const { t } = useTranslation();
-  const { fmt, refresh } = useApp();
+  const { fmt, rate, refresh } = useApp();
   const act = useAction();
   const toast = useToast();
   const withApproval = useWithApproval();
@@ -33,10 +36,20 @@ export function ReturnDialog({ onClose }: { onClose: () => void }) {
   const lines = inv ? inv.lines.map((l) => ({ l, q: qtyOf(l) })).filter((x): x is { l: Invoice['lines'][number]; q: number } => !!x.q) : [];
   const estimate = inv ? lines.reduce((a, { l, q }) => a + Math.floor((l.net * q) / l.qtyE3), 0) : 0;
 
+  // Sold (partly) on credit: cash back is capped at what the customer paid; the rest comes off their account.
+  const c = inv?.document.currency ?? 'USD';
+  const limit = inv?.payment.cashLimit ?? null;
+  const inC = (m: Money | null) => (!m || m.minor === 0 ? 0 : m.currency === c ? m.minor : rate ? convert(m, c, rate.rateE4).minor : 0);
+  const cash = toAccount ? 0 : inC(parseAmount(usd, 'USD', fmt)) + inC(parseAmount(syp, 'SYP', fmt));
+  const refundable = limit === null ? estimate : Math.min(estimate, limit);
+  const overLimit = limit !== null && cash > limit;
+  const toAccountRest = (limit !== null || toAccount) && estimate > cash ? estimate - cash : 0;
+  const amt = (minor: number) => money({ currency: c, minor }, fmt);
+
   const post = () =>
     act(async () => {
       if (!inv) return;
-      const tenders = [parseAmount(usd, 'USD', fmt), parseAmount(syp, 'SYP', fmt)].filter((m) => m && m.minor > 0) as { currency: 'USD' | 'SYP'; minor: number }[];
+      const tenders = toAccount ? [] : ([parseAmount(usd, 'USD', fmt), parseAmount(syp, 'SYP', fmt)].filter((m) => m && m.minor > 0) as { currency: 'USD' | 'SYP'; minor: number }[]);
       const r = await withApproval((tok) =>
         call<{ number: string; printError: string | null }>('sales.return', {
           input: { originalId: inv.document.id, lines: lines.map(({ l, q }) => ({ originalLineId: l.id, qtyE3: q, serials: l.serials.length ? (picked[l.id] ?? []) : null })), refund: { tenders, changeCurrency: 'SYP', toAccount } },
@@ -49,7 +62,7 @@ export function ReturnDialog({ onClose }: { onClose: () => void }) {
       onClose();
     });
 
-  const fillRefund = () => (inv?.document.currency === 'USD' ? setUsd(moneyInput({ currency: 'USD', minor: estimate }, fmt)) : setSyp(moneyInput({ currency: 'SYP', minor: estimate }, fmt)));
+  const fillRefund = () => (c === 'USD' ? setUsd(moneyInput({ currency: 'USD', minor: refundable }, fmt)) : setSyp(moneyInput({ currency: 'SYP', minor: refundable }, fmt)));
 
   return (
     <Dialog
@@ -58,7 +71,7 @@ export function ReturnDialog({ onClose }: { onClose: () => void }) {
       subtitle={inv ? <>{t('ret.invoice')} <b className="num text-ink-800">{inv.document.number}</b></> : t('ret.hint')}
       onClose={onClose}
       wide="xl"
-      footer={inv && <><button className="btn" onClick={onClose}>{t('common.cancel')}</button><button className="btn btn-primary" disabled={!lines.length} onClick={() => void post()}><Icon name="check" />{t('ret.post')}</button></>}
+      footer={inv && <><button className="btn" onClick={onClose}>{t('common.cancel')}</button><button className="btn btn-primary" disabled={!lines.length || overLimit} onClick={() => void post()}><Icon name="check" />{t('ret.post')}</button></>}
     >
       <div className="mb-4 flex gap-2">
         <div className="relative max-w-sm flex-1">
@@ -118,11 +131,21 @@ export function ReturnDialog({ onClose }: { onClose: () => void }) {
           <div className="space-y-3">
             <div className="rounded-xl bg-ink-50 px-4 py-3.5">
               <div className="text-xs font-semibold text-ink-500">{t('ret.refund')}</div>
-              <div className="num text-start text-[26px] font-bold">{money({ currency: inv.document.currency, minor: estimate }, fmt)}</div>
-              <button className="btn btn-soft btn-sm mt-2" disabled={!estimate || toAccount} onClick={fillRefund}><Icon name="check" />{t('ret.payInFull')}</button>
+              <div className="num text-start text-[26px] font-bold">{amt(estimate)}</div>
+              {limit !== null && (
+                <dl className="mt-2 space-y-1 border-t border-ink-150 pt-2 text-[13px]">
+                  <div className="flex justify-between gap-2"><dt className="text-ink-500">{t('ret.paid')}</dt><dd className="num font-semibold">{amt(inv.payment.paid)}</dd></div>
+                  <div className="flex justify-between gap-2"><dt className="text-ink-500">{t('ret.onCredit')}</dt><dd className="num font-semibold">{money({ currency: 'USD', minor: inv.payment.debtUsd }, fmt)}</dd></div>
+                  {inv.payment.refunded > 0 && <div className="flex justify-between gap-2"><dt className="text-ink-500">{t('ret.refundedBefore')}</dt><dd className="num font-semibold">{amt(inv.payment.refunded)}</dd></div>}
+                  <div className="flex justify-between gap-2"><dt className="font-semibold text-ink-700">{t('ret.cashLimit')}</dt><dd className="num font-bold">{amt(limit)}</dd></div>
+                </dl>
+              )}
+              <button className="btn btn-soft btn-sm mt-2" disabled={!refundable || toAccount} onClick={fillRefund}><Icon name="check" />{refundable < estimate ? t('ret.payPaid', { amount: amt(refundable) }) : t('ret.payInFull')}</button>
             </div>
             <Field label={t('pay.paidUsd')}><MoneyInput currency="USD" value={usd} onChange={setUsd} disabled={toAccount} /></Field>
             <Field label={t('pay.paidSyp')}><MoneyInput currency="SYP" value={syp} onChange={setSyp} disabled={toAccount} /></Field>
+            {toAccountRest > 0 && <div className="text-[13px] text-ink-700">{t('ret.toAccountRest')}: <b className="num">{amt(toAccountRest)}</b></div>}
+            {overLimit && <Callout tone="red">{t('ret.overLimit', { amount: amt(limit) })}</Callout>}
             {inv.document.partyId && <div className="rounded-xl border border-ink-150 p-3"><Check label={t('ret.toAccount')} checked={toAccount} onChange={setToAccount} /></div>}
           </div>
         </div>
