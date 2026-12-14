@@ -35,6 +35,7 @@ import { listAccounts } from '../services/accounts';
 import { setupNewShop } from '../services/setup';
 import { enrol, finishJoin } from '../services/sync';
 import * as repricing from '../services/repricing';
+import * as costs from '../services/costs';
 import * as tracking from '../services/tracking';
 
 const id = z.object({ id: z.string().min(1) });
@@ -152,6 +153,8 @@ export const METHODS: Record<string, Method> = {
     rt.ctx.require('catalog.edit');
     return catalog.rebuildSearchIndex(rt.ctx);
   }),
+  'costs.summary': m(z.object({ itemIds: z.array(z.string().min(1)).max(500) }), (rt, a) => costs.costSummaries(rt.ctx, a.itemIds)),
+  'costs.item': m(id, (rt, a) => costs.itemCostDetail(rt.ctx, a.id)),
   'categories.list': m(z.undefined(), (rt) => catalog.listCategories(rt.ctx)),
   'categories.save': m(any, (rt, a) => catalog.saveCategory(rt.ctx, a)),
   'categories.delete': m(id, (rt, a) => catalog.deleteCategory(rt.ctx, a.id)),
@@ -191,6 +194,8 @@ export const METHODS: Record<string, Method> = {
   ),
   'sales.park': m(z.object({ cart: z.unknown(), label: z.string().max(60).nullable().optional() }), (rt, a) => sales.parkCart(rt.ctx, a.cart, a.label ?? null)),
   'sales.parked': m(z.undefined(), (rt) => sales.listParked(rt.ctx)),
+  'sales.saveCurrent': m(z.object({ cart: z.unknown() }), (rt, a) => sales.saveCurrentCart(rt.ctx, a.cart)),
+  'sales.current': m(z.undefined(), (rt) => sales.currentCart(rt.ctx)),
   'sales.resume': m(id, (rt, a) => sales.resumeParked(rt.ctx, a.id)),
   'sales.voidDraft': m(z.object({ id: z.string(), approvalToken: token }), (rt, a) => sales.voidDraft(rt.ctx, a.id, approval(rt, a.approvalToken, 'sale.void_draft'))),
   'sales.findInvoice': m(z.object({ ref: z.string().min(1) }), (rt, a) => sales.findInvoice(rt.ctx, a.ref)),
@@ -230,6 +235,8 @@ export const METHODS: Record<string, Method> = {
 
   /* ---------------- Purchasing and stock ---------------- */
   'purchases.preview': m(any, (rt, a) => inventory.previewPurchase(rt.ctx, a)),
+  'purchases.saveCurrent': m(z.object({ form: z.record(z.string(), z.unknown()).nullable() }), (rt, a) => inventory.saveCurrentPurchase(rt.ctx, a.form)),
+  'purchases.current': m(z.undefined(), (rt) => inventory.currentPurchase(rt.ctx)),
   'purchases.post': m(z.object({ input: z.unknown(), approvalToken: token }), (rt, a) => inventory.postPurchaseDocument(rt.ctx, a.input, approval(rt, a.approvalToken, 'purchase.post'))),
   'stock.adjust': m(z.object({ input: z.unknown(), approvalToken: token }), (rt, a) => inventory.postAdjustmentDocument(rt.ctx, a.input, approval(rt, a.approvalToken, 'stock.adjust'))),
   'stock.transfer': m(any, (rt, a) => inventory.postTransferDocument(rt.ctx, a)),

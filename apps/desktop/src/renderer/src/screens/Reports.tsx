@@ -12,7 +12,7 @@ import { DocumentDialog } from './DocumentDialog';
 
 const GROUPS: { key: string; icon: IconName; ids: readonly string[] }[] = [
   { key: 'groupSales', icon: 'cart', ids: ['sales_by_day', 'sales_by_cashier', 'sales_by_item', 'sales_by_category', 'sales_by_customer', 'profit_by_item'] },
-  { key: 'groupStock', icon: 'layers', ids: ['stock_on_hand', 'item_movement', 'low_stock', 'negative_stock', 'batch_stock', 'serial_history'] },
+  { key: 'groupStock', icon: 'layers', ids: ['stock_on_hand', 'item_movement', 'low_stock', 'negative_stock', 'batch_stock', 'serial_history', 'cost_changes'] },
   { key: 'groupParties', icon: 'users', ids: ['party_statement', 'receivables_ageing', 'payables_ageing'] },
   { key: 'groupCash', icon: 'wallet', ids: ['cash_box_movement', 'expenses'] },
   { key: 'groupBooks', icon: 'book', ids: ['trial_balance', 'profit_and_loss', 'balance_sheet', 'exchange_realised', 'exchange_unrealised', 'price_impact', 'rate_history'] },

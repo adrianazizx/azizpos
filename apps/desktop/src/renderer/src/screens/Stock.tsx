@@ -89,6 +89,7 @@ function Adjustment({ kind, warehouses }: { kind: 'adjustment' | 'opening'; ware
           <WarehouseSelect warehouses={warehouses} value={wh} onChange={setWh} label={t('common.warehouse')} />
           <Field label={t('common.notes')}><textarea className="input" rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
           <button className="btn btn-primary btn-lg w-full" disabled={!lines.length} onClick={() => void post()}><Icon name="check" />{t('stock.post')}</button>
+          {!lines.length && <p className="hint text-center">{t('why.addItems')}</p>}
         </div>
       </Section>
     </div>
@@ -116,6 +117,7 @@ function Transfer({ warehouses }: { warehouses: Warehouse[] }) {
           <div className="grid place-items-center text-ink-300"><Icon name="chevronDown" className="size-5" /></div>
           <WarehouseSelect warehouses={warehouses} value={to} onChange={setTo} label={t('stock.toWh')} allowDefault={false} />
           <button className="btn btn-primary btn-lg w-full" disabled={!lines.length || !from || !to} onClick={() => void post()}><Icon name="check" />{t('stock.post')}</button>
+          {(!lines.length || !from || !to) && <p className="hint text-center">{[!lines.length && t('why.addItems'), (!from || !to) && t('why.chooseStores')].filter(Boolean).join(' · ')}</p>}
         </div>
       </Section>
     </div>
@@ -141,6 +143,7 @@ function Stocktake({ warehouses }: { warehouses: Warehouse[] }) {
         <div className="ms-auto flex items-center gap-2">
           {sheet.length > 0 && <span className="text-[13px] text-ink-500"><span className="num">{counted}</span> / <span className="num">{sheet.length}</span></span>}
           <button className="btn" disabled={!counted} onClick={() => void act(async () => setPreview(await call<NonNullable<typeof preview>>('stocktake.preview', countsInput())))}><Icon name="search" />{t('stock.preview')}</button>
+          {sheet.length > 0 && !preview && <span className="text-xs text-ink-500">{counted ? t('why.previewFirst') : t('why.enterCounts')}</span>}
           <button className="btn btn-primary" disabled={!preview} onClick={() => void act(async () => { await withApproval((tok) => call('stocktake.post', { input: countsInput(), approvalToken: tok.approvalToken ?? null })); setCounts({}); setPreview(null); setSheet([]); }, t('common.saved'))}><Icon name="check" />{t('stock.post')}</button>
         </div>
       </div>

@@ -4,6 +4,7 @@ export * from './rate';
 export * from './pricing';
 export * from './settlement';
 export * from './costing';
+export * from './margin';
 export * from './exchange';
 export * from './format';
 export * from './allocate';

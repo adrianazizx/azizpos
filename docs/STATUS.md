@@ -2,7 +2,7 @@
 
 _A new session resumes from this file. Keep it current._
 
-**Mode:** one-shot build (DECISIONS D13). Last updated 2026-12-14.
+**Mode:** one-shot build (DECISIONS D13). Last updated 2026-12-15.
 
 ## Built and verified on the developer Mac
 - Money and currency core: E1–E8 (with owner adjustments), 100% coverage of `money/**`, property
@@ -49,6 +49,29 @@ _A new session resumes from this file. Keep it current._
 - The first Windows run found that backups failed on Windows (fsync on a read-only handle); fixed.
 
 ## Done since the last status
+- **UX round 1: sharp edges (2026-12-15)**, DECISIONS T53–T54, branch `ux-sharp-edges`: the open cart (and the purchase
+  being typed in) is kept per user across screens, logouts, restarts and power cuts, and removed in the posting
+  transaction; after a sale the change stays in the total panel (with Reprint / View) until the next scan; Clear,
+  delete item/category, void parked invoice and year-end closing ask first; no more `alert()`; the shop form saves
+  with one "Saved"; disabled Post buttons say why (vouchers, stock, stocktake, purchases, year-end); import columns,
+  sync conflicts, update and backup states are translated; no sync chip until the till is enrolled. Tests:
+  `test/drafts.test.ts`, `e2e/sharp-edges.spec.ts` (screenshots in `test-results/edges/`). Verified after merging
+  `main` (item cost, PR #5): `pnpm check` green (141 package tests, 89 desktop tests + 3 env-gated skips), all 5
+  Playwright specs green.
+  Next rounds proposed to the owner: B faster till (quick-item tiles, parked count, touch-friendly line actions,
+  credit visible in Payment, F1 cheat sheet), C simpler back office (receive/pay from the customer list, short new-item
+  form, clearer purchase payment, one sub-navigation pattern, catalog filters), D owner surfaces ("Today" home, Ctrl+K
+  palette, lock/switch user, display size, cash count by note).
+- **Item cost: last cost, average, purchase history, real margins (2026-12-15)**, DECISIONS T51–T52: the item
+  form (with `cost.view`) shows last cost (newest purchase invoice, change vs the previous one), average cost and
+  stock value above the prices, a hint when last ≠ average, and the profit and margin on the last cost under every
+  price. New tabs: *Cost & purchases* (every purchase with cost per piece in USD and the change) and *Sales & margins*
+  (every sale at the cost booked that day, with totals). Item list: last cost and margin columns. Purchases: last
+  cost under each line's cost; after posting, a *Costs changed — review prices* dialog with *Edit price*. New report
+  *Cost changes* (Stock group). Costing itself is unchanged (weighted average, owner's choice). Read-only
+  (`services/costs.ts`, `costs.summary`/`costs.item`), no schema or sync change. Tests: `test/costs.test.ts`,
+  `packages/core/src/money/margin.test.ts`, `e2e/costs.spec.ts`. Branch `item-cost-history` (PR #5), with `main`
+  merged in after batches/Z reports (PR #4); the purchase line shows the last cost under the cost and the batch row below.
 - **Returns against credit invoices (2026-12-14)**: cash handed back is capped at what the customer paid on
   the invoice (less earlier refunds); the rest comes off their account (DECISIONS T50). The return dialog
   shows paid / on credit / already refunded / most cash to give back. Two new desktop tests; the e2e tour
