@@ -7,8 +7,8 @@ import { money, parseAmount, parseQty, parseUnitPrice, unitPrice } from '../lib/
 import { Check, Field, MoneyInput, PickerButton, Section, Segmented, Toolbar, currencyMark, useAction, useWithApproval } from '../components/ui';
 import { Icon } from '../components/icons';
 import { PartyPicker, type PartyRow } from '../components/pickers';
-import { ItemLines, type ItemLine } from '../components/lines';
-import { ChangeBadge, CostChangesDialog, pricingCostE4 } from '../components/costs';
+import { ItemLines, lineTracking, type ItemLine } from '../components/lines';
+import { ChangeBadge, CostChangesDialog, ltr, pricingCostE4 } from '../components/costs';
 import { ItemEditor } from './Catalog';
 import type { CostSummary } from '../../../shared/costs';
 
@@ -50,7 +50,7 @@ export function Purchases() {
     const typedUsd = typed === null ? null : currency === 'USD' ? typed : r ? convertUnit({ currency: 'SYP', e4: typed }, 'USD', r).e4 : null;
     return (
       <div className="mt-1 flex flex-wrap items-center justify-center gap-x-1.5 gap-y-1 text-[11px] text-ink-500">
-        <span className="num whitespace-nowrap">{t(s?.last ? 'costs.lineLast' : 'costs.lineAvg', { amount: unitPrice('USD', last.e4, fmt) })}</span>
+        <span className="whitespace-nowrap tabular-nums">{t(s?.last ? 'costs.lineLast' : 'costs.lineAvg', { amount: ltr(unitPrice('USD', last.e4, fmt)) })}</span>
         <ChangeBadge value={typedUsd === null ? null : costChangeBps(last.e4, typedUsd)} />
       </div>
     );
@@ -68,7 +68,7 @@ export function Purchases() {
     currency,
     rateE4: rate ? parseRate(rate) : null,
     supplierInvoiceNo: invoiceNo || null,
-    lines: lines.map((l) => ({ itemId: l.itemId, unitId: l.unitId, qtyE3: parseQty(l.qty) ?? 0, unitCostE4: parseUnitPrice(l.value, currency, fmt) ?? 0 })).filter((l) => l.qtyE3 > 0),
+    lines: lines.map((l) => ({ itemId: l.itemId, unitId: l.unitId, qtyE3: parseQty(l.qty) ?? 0, unitCostE4: parseUnitPrice(l.value, currency, fmt) ?? 0, ...lineTracking(l) })).filter((l) => l.qtyE3 > 0),
     payment: { tenders: [parseAmount(paidUsd, 'USD', fmt), parseAmount(paidSyp, 'SYP', fmt)].filter((m) => m && m.minor > 0), changeCurrency: currency, credit },
   });
 
@@ -100,7 +100,7 @@ export function Purchases() {
       </Toolbar>
       <div className="grid grid-cols-3 items-start gap-5">
         <Section flush title={t('purchases.items')} icon="box" className="col-span-2">
-          <ItemLines lines={lines} onChange={setLines} valueLabel={`${t('purchases.unitCost')} (${currencyMark(currency)})`} emptyText={t('purchases.emptyLines')} hint={seeCost ? lineHint : undefined} />
+          <ItemLines lines={lines} onChange={setLines} direction={kind === 'purchase' ? 'in' : 'out'} valueLabel={`${t('purchases.unitCost')} (${currencyMark(currency)})`} emptyText={t('purchases.emptyLines')} hint={seeCost ? lineHint : undefined} />
         </Section>
         <div className="space-y-5">
           <Section title={t('purchases.details')} icon="file">

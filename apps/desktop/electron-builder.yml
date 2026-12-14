@@ -12,7 +12,10 @@ asar: true
 asarUnpack:
   - '**/*.node'
 npmRebuild: true
+# App icon: build/icon.* rendered from build/icon-src/*.svg by scripts/make-icons.py.
+icon: build/icon.png
 win:
+  icon: build/icon.ico
   target:
     - target: nsis
       arch: [x64]
@@ -29,6 +32,7 @@ nsis:
   deleteAppDataOnUninstall: false
 mac:
   target: dir
+  icon: build/icon.icns
 publish:
   provider: github
   owner: ${env.GITHUB_REPOSITORY_OWNER}

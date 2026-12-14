@@ -2,13 +2,13 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { call } from '../api';
 import { useApp } from '../state';
-import { money, moneyInput, parseAmount, parseQty, qty as fmtQty, unitPrice } from '../lib/format';
+import { expiryText, money, moneyInput, parseAmount, parseQty, qty as fmtQty, unitPrice } from '../lib/format';
 import { Check, Dialog, Empty, Field, MoneyInput, useAction, useToast, useWithApproval } from '../components/ui';
 import { Icon } from '../components/icons';
 
 interface Invoice {
   document: { id: string; number: string; currency: 'USD' | 'SYP'; partyId: string | null; total: number; rateE4: number };
-  lines: { id: string; nameAr: string; code: string; unitNameAr: string; qtyE3: number; returnedQtyE3: number; unitPriceE4: number; net: number }[];
+  lines: { id: string; nameAr: string; code: string; unitNameAr: string; qtyE3: number; returnedQtyE3: number; unitPriceE4: number; net: number; factorE3: number; batchNo: string | null; expiryDate: number | null; serials: string[]; returnedSerials: string[] }[];
 }
 
 export function ReturnDialog({ onClose }: { onClose: () => void }) {
@@ -20,13 +20,17 @@ export function ReturnDialog({ onClose }: { onClose: () => void }) {
   const [ref, setRef] = useState('');
   const [inv, setInv] = useState<Invoice | null>(null);
   const [qtys, setQtys] = useState<Record<string, string>>({});
+  /** Serial numbers ticked for return, per line (lines sold with serials). */
+  const [picked, setPicked] = useState<Record<string, string[]>>({});
   const [usd, setUsd] = useState('');
   const [syp, setSyp] = useState('');
   const [toAccount, setToAccount] = useState(false);
 
   const find = () => act(async () => setInv(await call<Invoice>('sales.findInvoice', { ref })));
 
-  const lines = inv ? inv.lines.map((l) => ({ l, q: parseQty(qtys[l.id] ?? '') })).filter((x): x is { l: Invoice['lines'][number]; q: number } => !!x.q) : [];
+  // A line sold with serials returns the ticked ones: its quantity follows the count.
+  const qtyOf = (l: Invoice['lines'][number]) => (l.serials.length ? ((picked[l.id]?.length ?? 0) ? Number((BigInt((picked[l.id]?.length ?? 0) * 1000) * 1000n) / BigInt(l.factorE3)) : null) : parseQty(qtys[l.id] ?? ''));
+  const lines = inv ? inv.lines.map((l) => ({ l, q: qtyOf(l) })).filter((x): x is { l: Invoice['lines'][number]; q: number } => !!x.q) : [];
   const estimate = inv ? lines.reduce((a, { l, q }) => a + Math.floor((l.net * q) / l.qtyE3), 0) : 0;
 
   const post = () =>
@@ -35,7 +39,7 @@ export function ReturnDialog({ onClose }: { onClose: () => void }) {
       const tenders = [parseAmount(usd, 'USD', fmt), parseAmount(syp, 'SYP', fmt)].filter((m) => m && m.minor > 0) as { currency: 'USD' | 'SYP'; minor: number }[];
       const r = await withApproval((tok) =>
         call<{ number: string; printError: string | null }>('sales.return', {
-          input: { originalId: inv.document.id, lines: lines.map(({ l, q }) => ({ originalLineId: l.id, qtyE3: q })), refund: { tenders, changeCurrency: 'SYP', toAccount } },
+          input: { originalId: inv.document.id, lines: lines.map(({ l, q }) => ({ originalLineId: l.id, qtyE3: q, serials: l.serials.length ? (picked[l.id] ?? []) : null })), refund: { tenders, changeCurrency: 'SYP', toAccount } },
           approvalToken: tok.approvalToken ?? null,
         }),
       );
@@ -76,12 +80,35 @@ export function ReturnDialog({ onClose }: { onClose: () => void }) {
                     <tr key={l.id} className={done ? 'opacity-50' : ''}>
                       <td>
                         <div className="font-semibold">{l.nameAr}</div>
-                        <div className="text-xs text-ink-500"><span className="num">{l.code}</span> · {l.unitNameAr}</div>
+                        <div className="text-xs text-ink-500"><span className="num">{l.code}</span> · {l.unitNameAr}{l.batchNo && <> · {t('track.batch')} <span className="num">{l.batchNo}</span>{l.expiryDate !== null && <> ({expiryText(l.expiryDate)})</>}</>}</div>
+                        {l.serials.length > 0 && !done && (
+                          <div className="mt-1.5">
+                            <div className="mb-1 text-[11px] font-semibold text-ink-500">{t('track.returnSerials')}</div>
+                            <div className="flex flex-wrap gap-1.5">
+                              {l.serials.map((sn) => {
+                                const gone = l.returnedSerials.includes(sn);
+                                const on = (picked[l.id] ?? []).includes(sn);
+                                return (
+                                  <label key={sn} className={`num flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-xs ${gone ? 'border-ink-100 text-ink-300 line-through' : on ? 'border-brand-300 bg-brand-50 text-brand-800' : 'border-ink-200'}`} dir="ltr">
+                                    <input type="checkbox" disabled={gone} checked={on} onChange={(e) => setPicked({ ...picked, [l.id]: e.target.checked ? [...(picked[l.id] ?? []), sn] : (picked[l.id] ?? []).filter((x) => x !== sn) })} />
+                                    {sn}
+                                  </label>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
                       </td>
                       <td className="num text-end">{fmtQty(l.qtyE3, fmt)}</td>
                       <td className="num text-end text-ink-500">{fmtQty(l.returnedQtyE3, fmt)}</td>
                       <td className="num text-end">{unitPrice(inv.document.currency, l.unitPriceE4, fmt)}</td>
-                      <td><input className="input input-sm num text-center" disabled={done} placeholder="0" value={qtys[l.id] ?? ''} onChange={(e) => setQtys({ ...qtys, [l.id]: e.target.value })} /></td>
+                      <td>
+                        {l.serials.length ? (
+                          <div className="num text-center font-semibold">{fmtQty(qtyOf(l) ?? 0, fmt)}</div>
+                        ) : (
+                          <input className="input input-sm num text-center" disabled={done} placeholder="0" value={qtys[l.id] ?? ''} onChange={(e) => setQtys({ ...qtys, [l.id]: e.target.value })} />
+                        )}
+                      </td>
                     </tr>
                   );
                 })}

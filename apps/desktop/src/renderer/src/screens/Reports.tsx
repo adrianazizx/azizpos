@@ -7,10 +7,11 @@ import { bps, dateTime, money, qty as fmtQty, rate as fmtRate, unitPrice } from 
 import { Badge, Empty, Field, PickerButton, Segmented, useAction, useToast } from '../components/ui';
 import { Icon, type IconName } from '../components/icons';
 import { ItemSearch, PartyPicker, itemDetail, type PartyRow } from '../components/pickers';
+import { DocumentDialog } from './DocumentDialog';
 
 const GROUPS: { key: string; icon: IconName; ids: readonly string[] }[] = [
   { key: 'groupSales', icon: 'cart', ids: ['sales_by_day', 'sales_by_cashier', 'sales_by_item', 'sales_by_category', 'sales_by_customer', 'profit_by_item'] },
-  { key: 'groupStock', icon: 'layers', ids: ['stock_on_hand', 'item_movement', 'low_stock', 'negative_stock', 'cost_changes'] },
+  { key: 'groupStock', icon: 'layers', ids: ['stock_on_hand', 'item_movement', 'low_stock', 'negative_stock', 'batch_stock', 'serial_history', 'cost_changes'] },
   { key: 'groupParties', icon: 'users', ids: ['party_statement', 'receivables_ageing', 'payables_ageing'] },
   { key: 'groupCash', icon: 'wallet', ids: ['cash_box_movement', 'expenses'] },
   { key: 'groupBooks', icon: 'book', ids: ['trial_balance', 'profit_and_loss', 'balance_sheet', 'exchange_realised', 'exchange_unrealised', 'price_impact', 'rate_history'] },
@@ -23,6 +24,8 @@ interface Column {
   kind: string;
   currency?: 'USD' | 'SYP' | { field: string };
   total?: boolean;
+  /** Row key holding the id of the document this number belongs to. */
+  documentIdField?: string;
 }
 interface Result {
   id: string;
@@ -58,12 +61,14 @@ export function Reports() {
   const [party, setParty] = useState<PartyRow | null>(null);
   const [currency, setCurrency] = useState<'USD' | 'SYP'>('USD');
   const [pick, setPick] = useState(false);
+  const [query, setQuery] = useState('');
   const [res, setRes] = useState<Result | null>(null);
   const [busy, setBusy] = useState(false);
+  const [openDoc, setOpenDoc] = useState<string | null>(null);
 
   const needsRate = view === 'syp_at' || id === 'price_impact' || id === 'exchange_unrealised';
-  const ready = (id !== 'item_movement' || !!item) && (id !== 'party_statement' || !!party);
-  const params = () => ({ id, from: toDate(from), to: toDate(to, true), view, viewRateE4: viewRate ? parseRate(viewRate) : null, itemId: item?.id ?? null, partyId: party?.id ?? null, currency });
+  const ready = (id !== 'item_movement' || !!item) && (id !== 'party_statement' || !!party) && (id !== 'serial_history' || !!query.trim());
+  const params = () => ({ id, from: toDate(from), to: toDate(to, true), view, viewRateE4: viewRate ? parseRate(viewRate) : null, itemId: item?.id ?? null, partyId: party?.id ?? null, currency, query: query.trim() || null });
   const run = () =>
     act(async () => {
       setBusy(true);
@@ -96,6 +101,17 @@ export function Reports() {
         return s.includes('.') && /^[a-z_.]+$/.test(s) ? t(s, { defaultValue: s }) : s;
       }
     }
+  };
+
+  /** A document number that opens the document (invoice, return, voucher…). */
+  const docLink = (c: Column, row: Record<string, unknown>) => {
+    const docId = c.documentIdField ? row[c.documentIdField] : null;
+    if (typeof docId !== 'string' || !docId || !row[c.key]) return null;
+    return (
+      <button className="num font-semibold text-brand-700 hover:underline" title={t('documents.view.open')} onClick={() => setOpenDoc(docId)}>
+        {cell(c, row)}
+      </button>
+    );
   };
 
   const doExport = (format: 'xlsx' | 'pdf') =>
@@ -157,6 +173,11 @@ export function Reports() {
                 {item ? <PickerButton icon="box" value={item.name} placeholder="" onClick={() => setItem(null)} /> : <ItemSearch placeholder={t('reports.pickItem')} onPick={(h) => void itemDetail(h.itemId).then((d) => setItem({ id: d.item.id, name: d.item.nameAr }))} />}
               </div>
             )}
+            {id === 'serial_history' && (
+              <Field label={t('reports.serialQuery')} className="w-72">
+                <input className="input num" dir="ltr" autoFocus placeholder={t('reports.serialHint')} value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && ready && void run()} />
+              </Field>
+            )}
             {id === 'party_statement' && (
               <>
                 <Field label={t('reports.party')} className="w-64"><PickerButton icon="users" value={party?.nameAr} placeholder={t('reports.pickParty')} onClick={() => setPick(true)} /></Field>
@@ -180,7 +201,7 @@ export function Reports() {
               <table className="tbl">
                 <thead><tr>{res.columns.map((c) => <th key={c.key} className={c.kind === 'text' ? '' : 'text-end'}>{t(c.label)}</th>)}</tr></thead>
                 <tbody>
-                  {res.rows.map((r, i) => <tr key={i}>{res.columns.map((c) => <td key={c.key} className={c.kind === 'text' ? '' : 'num text-end'}>{cell(c, r)}</td>)}</tr>)}
+                  {res.rows.map((r, i) => <tr key={i}>{res.columns.map((c) => <td key={c.key} className={c.kind === 'text' ? '' : 'num text-end'}>{docLink(c, r) ?? cell(c, r)}</td>)}</tr>)}
                 </tbody>
                 {hasTotals && (
                   <tfoot className="sticky bottom-0">
@@ -193,6 +214,7 @@ export function Reports() {
         </div>
       </div>
       {pick && <PartyPicker kind={null} onClose={() => setPick(false)} onPick={(p) => { setParty(p); setPick(false); }} />}
+      {openDoc && <DocumentDialog documentId={openDoc} onClose={() => setOpenDoc(null)} />}
     </div>
   );
 }

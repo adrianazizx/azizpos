@@ -28,6 +28,9 @@ async function inv<T>(method: string, args?: unknown): Promise<T> {
   ) as Promise<T>;
 }
 
+/** Amounts in Arabic sentences are wrapped in left-to-right isolates (components/costs.tsx `ltr`). */
+const iso = (s: string) => `\u2066${s}\u2069`;
+
 async function shot(name: string) {
   await page.waitForTimeout(300);
   await page.screenshot({ path: path.join(outDir, `${name}.png`) });
@@ -99,10 +102,12 @@ test('last cost beside the average, purchase history, sale margins, review price
   // Item form: last cost $10 beside the average $7.50, the hint, margins under the prices.
   await page.getByText('مكواة بخار').first().click();
   const dlg = page.getByRole('dialog');
-  await expect(dlg.getByText('آخر كلفة شراء 10.00 $، ومتوسط كلفة المخزون الحالي 7.50 $', { exact: false })).toBeVisible();
-  await expect(dlg.getByText('ربح 7.50 $ · 42.86%')).toBeVisible(); // $17.50 over the last cost $10
-  await expect(dlg.getByText('أقل من الكلفة بـ 0.50 $')).toBeVisible(); // wholesale $9.50 is below cost
+  await expect(dlg.getByText(`آخر كلفة شراء ${iso('10.00 $')}، ومتوسط كلفة المخزون الحالي ${iso('7.50 $')}`, { exact: false })).toBeVisible();
+  await expect(dlg.getByText(`ربح ${iso('7.50 $')} · ${iso('42.86%')}`)).toBeVisible(); // $17.50 over the last cost $10
+  await expect(dlg.getByText(`أقل من الكلفة بـ ${iso('0.50 $')}`)).toBeVisible(); // wholesale $9.50 is below cost
   await shot('02-item-cost-strip');
+  await dlg.getByText(`أقل من الكلفة بـ ${iso('0.50 $')}`).scrollIntoViewIfNeeded();
+  await shot('02b-item-price-hints');
 
   await dlg.getByRole('radio', { name: 'الكلفة والمشتريات' }).click();
   await expect(dlg.getByText('سجل الشراء')).toBeVisible();
@@ -121,7 +126,7 @@ test('last cost beside the average, purchase history, sale margins, review price
   await scan.fill('6219000000031');
   await scan.press('Enter');
   await page.getByLabel('كلفة الوحدة ($)').fill('12');
-  await expect(page.getByText('آخر كلفة 10.00 $')).toBeVisible();
+  await expect(page.getByText(`آخر كلفة ${iso('10.00 $')}`)).toBeVisible();
   await page.getByText('اختر المورد').click();
   await page.getByText('شركة النور للتوزيع').first().click();
   await page.waitForTimeout(300);
@@ -136,7 +141,7 @@ test('last cost beside the average, purchase history, sale margins, review price
   await review.getByRole('button', { name: 'تعديل السعر' }).click();
   const editor = page.getByRole('dialog', { name: 'مكواة بخار' });
   await editor.getByLabel('مفرق — قطعة').fill('19.5');
-  await expect(editor.getByText('ربح 7.50 $ · 38.46%')).toBeVisible();
+  await expect(editor.getByText(`ربح ${iso('7.50 $')} · ${iso('38.46%')}`)).toBeVisible();
   await editor.getByRole('button', { name: 'حفظ', exact: true }).click();
   await expect(review.getByText('38.46%')).toBeVisible();
   await shot('07-review-after-edit');
@@ -155,7 +160,7 @@ test('last cost beside the average, purchase history, sale margins, review price
   await expect(page.locator('html')).toHaveAttribute('dir', 'ltr');
   await page.getByRole('button', { name: 'Items', exact: true }).click();
   await page.getByText('Steam iron').first().click();
-  await expect(page.getByText('Last purchase cost $12.00', { exact: false }).or(page.getByText('Last purchase cost 12.00 $', { exact: false }))).toBeVisible();
+  await expect(page.getByText(`Last purchase cost ${iso('$12.00')}`, { exact: false })).toBeVisible();
   await shot('09-en-item-cost-strip');
   await page.getByRole('dialog').getByRole('radio', { name: 'Sales & margins' }).click();
   await shot('10-en-item-sales-margins');

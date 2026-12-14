@@ -52,6 +52,7 @@ const ar = {
     drawer: 'فتح الدرج', drawerReason: 'سبب فتح الدرج بدون بيع',
     current: 'الوردية مفتوحة', cash: 'النقد في الدرج', openTitle: 'فتح وردية جديدة', openHint: 'عُدّ النقد الموجود في الدرج بكل عملة قبل البدء.',
     closeHint: 'عُدّ النقد في الدرج. سيظهر أي فرق عن المتوقع في تقرير Z.', rateHint: 'تُحسب أسعار الليرة في هذه الوردية بهذا السعر.', statusOpen: 'مفتوحة', statusClosed: 'مغلقة',
+    printFailed: 'لم يُطبع تقرير Z: {{error}}', printed: 'أُرسل التقرير إلى الطابعة',
   },
   catalog: {
     title: 'المواد', newItem: 'مادة جديدة', category: 'التصنيف', categories: 'التصنيفات', tax: 'الضريبة %', minQty: 'الحد الأدنى', maxQty: 'الحد الأعلى',
@@ -106,6 +107,7 @@ const ar = {
     trial_balance: 'ميزان المراجعة', profit_and_loss: 'الأرباح والخسائر', balance_sheet: 'الميزانية', exchange_realised: 'فروقات الصرف المحققة', exchange_unrealised: 'فروقات الصرف غير المحققة',
     price_impact: 'أثر السعر على الهوامش', rate_history: 'سجل أسعار الصرف', audit_log: 'سجل التدقيق', documents: 'المستندات',
     cost_changes: 'تغيرات الكلفة',
+    batch_stock: 'الدفعات وتواريخ الانتهاء', serial_history: 'سجل رقم تسلسلي', serialQuery: 'الرقم التسلسلي', serialHint: 'اكتب الرقم التسلسلي أو امسحه',
     groupSales: 'المبيعات والأرباح', groupStock: 'المخزون', groupParties: 'العملاء والموردون', groupCash: 'الصندوق والمصاريف', groupBooks: 'الحسابات', groupAudit: 'السجلات',
     today: 'اليوم', thisMonth: 'هذا الشهر', lastMonth: 'الشهر الماضي', noRows: 'لا توجد بيانات لهذه الفترة', pickParty: 'اختر طرفاً', pickItem: 'اختر مادة', rows: '{{n}} سطر', runHint: 'اختر الفترة ثم اضغط «عرض».',
     col: {
@@ -116,6 +118,7 @@ const ar = {
       margin_before: 'الهامش قبل', margin_after: 'الهامش بعد', rate: 'السعر', user: 'المستخدم', action: 'الإجراء', approved_by: 'وافق', details: 'التفاصيل', party: 'الطرف', total: 'الإجمالي',
       currency: 'العملة', age_0_30: '٠-٣٠ يوم', age_31_60: '٣١-٦٠', age_61_90: '٦١-٩٠', age_90_plus: '+٩٠',
       supplier: 'المورد', previous_cost: 'الكلفة السابقة ($)', last_cost: 'آخر كلفة ($)', change: 'التغير', average_cost: 'متوسط الكلفة ($)', price: 'سعر المفرق', margin_last: 'الهامش على آخر كلفة',
+      batch: 'الدفعة', expiry: 'الانتهاء', days_left: 'الأيام المتبقية', serial: 'الرقم التسلسلي',
     },
     kind: { cash: 'صندوق', receivable: 'زبون', payable: 'مورد' },
   },
@@ -133,12 +136,20 @@ const ar = {
     groupGeneral: 'عام', groupData: 'البيانات', groupPeople: 'الأشخاص', groupSystem: 'النظام',
   },
   recovery: { title: 'استعادة قاعدة البيانات', damaged: 'قاعدة البيانات تالفة. استعد آخر نسخة احتياطية ثم زامن مع الخادم.', newer: 'قاعدة البيانات من إصدار أحدث. ثبّت الإصدار الأحدث من البرنامج.', choose: 'اختيار نسخة', restore: 'استعادة' },
+  track: {
+    batch: 'الدفعة', expiry: 'تاريخ الانتهاء', serials: 'الأرقام التسلسلية', serialsHint: 'رقم في كل سطر — امسحه أو اكتبه', count: '{{got}} من {{need}}',
+    firstToExpire: 'الأقرب انتهاءً', expired: 'منتهية الصلاحية', daysLeft: 'باقي {{n}} يوم', noBatch: 'لا توجد دفعة في المخزون',
+    scanSerial: 'امسح الرقم التسلسلي أو اكتبه ثم Enter', missing: 'أدخل الأرقام التسلسلية للمادة: {{name}}', serialsTitle: 'الأرقام التسلسلية — {{name}}',
+    notHere: 'غير موجود في مخزون هذا المستودع', pickFromStock: 'من المخزون', newBatch: 'رقم دفعة جديدة', returnSerials: 'اختر الأرقام التسلسلية المرتجعة',
+  },
   documents: {
     types: {
       sales_invoice: 'فاتورة مبيع', sales_return: 'مرتجع مبيع', purchase_invoice: 'فاتورة شراء', purchase_return: 'مرتجع شراء', stock_transfer: 'تحويل مخزون', stock_adjustment: 'تسوية مخزون',
       stocktake: 'جرد', opening_stock: 'بضاعة أول المدة', receipt_voucher: 'سند قبض', payment_voucher: 'سند دفع', expense_voucher: 'سند مصروف', cash_transfer: 'تحويل صندوق',
       currency_exchange: 'صرافة', journal_voucher: 'قيد يدوي', opening_balances: 'أرصدة افتتاحية', revaluation: 'إعادة تقييم', year_end_closing: 'إقفال سنوي', shift_variance: 'فرق وردية',
     },
+    view: { title: '{{type}} {{number}}', open: 'عرض التفاصيل', hint: 'اضغط على أي حركة لعرض تفاصيلها', account: 'الحساب', memo: 'البيان', rate: 'سعر الصرف',
+      payments: 'الدفعات', paid: 'مدفوع', paidOut: 'مدفوع للطرف', change: 'الباقي', onAccount: 'على الحساب', returnOf: 'مرتجع من', returns: 'المرتجعات', returnedQty: 'أُرجع {{qty}}', user: 'بواسطة' },
   },
   permissions: {
     'sale.create': 'البيع', 'sale.credit': 'البيع بالدين', 'sale.credit_over_limit': 'تجاوز سقف الدين', 'sale.return': 'المرتجعات', 'sale.discount_above_limit': 'حسم فوق الحد', 'sale.void_draft': 'إلغاء فاتورة معلقة',
@@ -161,6 +172,9 @@ const ar = {
     approver_lacks_permission: 'المدير لا يملك هذه الصلاحية', password_required: 'كلمة المرور مطلوبة', password_too_short: 'كلمة المرور قصيرة', owner_role_locked: 'دور المالك لا يُعدّل', role_missing: 'الدور غير موجود',
     view_rate_required: 'أدخل السعر', item_required: 'اختر مادة', party_required: 'اختر طرفاً وعملة', import_format: 'صيغة الملف غير مدعومة (xlsx أو csv)', confirm_rate: 'أكّد سعر الصرف',
     update_shift_open: 'أغلق الوردية قبل التحديث', update_not_ready: 'التحديث غير جاهز', update_wrong_file: 'الملف ليس مثبت عزيز', unknown_setting: 'إعداد غير معروف', unknown_method: 'عملية غير معروفة', forbidden: 'ممنوع',
+    batch_required: 'أدخل رقم الدفعة للمادة {{code}}', serial_whole_qty: 'المادة {{code}} تُتتبع بالقطعة: يجب أن تكون الكمية عدداً صحيحاً', serials_count: 'المادة {{code}}: مطلوب {{need}} رقم تسلسلي وأُدخل {{got}}',
+    serial_duplicate: 'الرقم التسلسلي {{serial}} مكرر', serial_in_stock: 'الرقم التسلسلي {{serial}} موجود في المخزون مسبقاً', serial_not_in_stock: 'الرقم التسلسلي {{serial}} غير موجود في مخزون هذا المستودع',
+    serial_not_on_invoice: 'الرقم التسلسلي {{serial}} ليس في هذه الفاتورة أو أُرجع سابقاً',
     no_label_printer: 'لم تُحدَّد طابعة ملصقات لهذا الجهاز (الإعدادات ← الطباعة)', label_needs_barcode: 'الوحدة «{{unit}}» من «{{item}}» ليس لها باركود. ولّد لها باركوداً من شاشة المادة.', label_template_invalid: 'القالب غير صالح: أبقِ كل العناصر داخل الملصق', label_last_template: 'لا يمكن حذف آخر قالب', label_too_many_templates: 'الحد الأقصى {{max}} قالباً', barcode_generate_failed: 'تعذّر توليد باركود، حاول مجدداً',
   },
   labels: {

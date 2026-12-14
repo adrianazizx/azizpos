@@ -15,6 +15,7 @@ import { requireRate } from './rates';
 import { getShopSetting } from './settings';
 import { LINE_USD, SIGN } from './sqlparts';
 import { costChanges } from './costs';
+import { batchStockReport, serialHistory } from './tracking';
 
 export type ColumnKind = 'text' | 'date' | 'datetime' | 'money' | 'qty' | 'int' | 'bps' | 'rate' | 'unit_amount';
 
@@ -26,7 +27,12 @@ export interface Column {
   /** For money columns: fixed currency, or a row key holding the currency. */
   readonly currency?: 'USD' | 'SYP' | { readonly field: string };
   readonly total?: boolean;
+  /** For a document number: the row key holding that document's id (the screen opens the document). */
+  readonly documentIdField?: string;
 }
+
+/** The document-number column; its rows carry the document id in `documentIdField`. */
+const numberColumn = (documentIdField = 'documentId'): Column => ({ key: 'number', label: 'reports.col.number', kind: 'text', documentIdField });
 
 export interface ReportResult {
   readonly id: string;
@@ -48,6 +54,8 @@ export const REPORT_IDS = [
   'item_movement',
   'low_stock',
   'negative_stock',
+  'batch_stock',
+  'serial_history',
   'party_statement',
   'receivables_ageing',
   'payables_ageing',
@@ -78,6 +86,8 @@ export const reportParams = z.object({
   warehouseId: z.string().nullable().optional(),
   cashBoxId: z.string().nullable().optional(),
   documentType: z.string().nullable().optional(),
+  /** Free text: the serial number for serial_history. */
+  query: z.string().max(80).nullable().optional(),
   limit: z.number().int().min(1).max(100_000).default(10_000),
 });
 export type ReportParams = z.infer<typeof reportParams>;
@@ -210,11 +220,11 @@ export function runReport(ctx: AppContext, raw: unknown): ReportResult {
       if (!p.itemId) throw new AppError('errors.item_required');
       const raw = ctx.sqlite
         .prepare(
-          `SELECT m.doc_date AS date, d.number AS number, d.type AS type, w.name_ar AS warehouse, m.qty_e3 AS qty, m.cost_usd AS cost
+          `SELECT m.doc_date AS date, d.id AS documentId, d.number AS number, d.type AS type, w.name_ar AS warehouse, m.qty_e3 AS qty, m.cost_usd AS cost
              FROM stock_movements m JOIN documents d ON d.id = m.document_id LEFT JOIN warehouses w ON w.id = m.warehouse_id
             WHERE m.item_id = ? ${p.warehouseId ? 'AND m.warehouse_id = ?' : ''} ORDER BY m.doc_date, m.rowid`,
         )
-        .all(p.itemId, ...(p.warehouseId ? [p.warehouseId] : [])) as { date: number; number: string; type: string; warehouse: string; qty: number; cost: number }[];
+        .all(p.itemId, ...(p.warehouseId ? [p.warehouseId] : [])) as { date: number; documentId: string; number: string; type: string; warehouse: string; qty: number; cost: number }[];
       let bal = 0;
       let val = 0;
       const rows = raw
@@ -226,7 +236,7 @@ export function runReport(ctx: AppContext, raw: unknown): ReportResult {
         .filter((r) => r.date >= from && r.date <= to);
       const cols: Column[] = [
         { key: 'date', label: 'reports.col.date', kind: 'datetime' },
-        { key: 'number', label: 'reports.col.number', kind: 'text' },
+        numberColumn(),
         { key: 'typeLabel', label: 'reports.col.type', kind: 'text' },
         { key: 'warehouse', label: 'reports.col.warehouse', kind: 'text' },
         { key: 'in', label: 'reports.col.in', kind: 'qty', total: true },
@@ -236,16 +246,40 @@ export function runReport(ctx: AppContext, raw: unknown): ReportResult {
       if (canSeeCost) cols.push({ key: 'value', label: 'reports.col.value_usd', kind: 'money', currency: 'USD' });
       return result(p.id, cols, rows);
     }
+    case 'batch_stock': {
+      const rows = batchStockReport(ctx, { warehouseId: p.warehouseId ?? null, asOf: ctx.now() }).map((r) => ({ ...r, expiry: r.expiryDate === null ? '' : new Date(r.expiryDate).toISOString().slice(0, 10) }));
+      return result(p.id, [
+        { key: 'code', label: 'reports.col.code', kind: 'text' },
+        { key: 'item', label: 'reports.col.item', kind: 'text' },
+        { key: 'batchNo', label: 'reports.col.batch', kind: 'text' },
+        { key: 'expiry', label: 'reports.col.expiry', kind: 'text' },
+        { key: 'daysLeft', label: 'reports.col.days_left', kind: 'int' },
+        { key: 'warehouse', label: 'reports.col.warehouse', kind: 'text' },
+        { key: 'qty', label: 'reports.col.qty', kind: 'qty', total: true },
+      ], rows);
+    }
+    case 'serial_history': {
+      const rows = serialHistory(ctx, p.query ?? '').map((r) => ({ ...r, typeLabel: `documents.types.${r.type}` }));
+      return result(p.id, [
+        { key: 'date', label: 'reports.col.date', kind: 'datetime' },
+        numberColumn(),
+        { key: 'typeLabel', label: 'reports.col.type', kind: 'text' },
+        { key: 'serial', label: 'reports.col.serial', kind: 'text' },
+        { key: 'item', label: 'reports.col.item', kind: 'text' },
+        { key: 'party', label: 'reports.col.party', kind: 'text' },
+        { key: 'warehouse', label: 'reports.col.warehouse', kind: 'text' },
+      ], rows);
+    }
     case 'party_statement': {
       if (!p.partyId || !p.currency) throw new AppError('errors.party_required');
       const st = partyStatement(ctx, { partyId: p.partyId, currency: p.currency, from: p.from ?? null, to: p.to ?? null });
       const rows = [
-        { date: p.from ?? null, number: '', typeLabel: 'reports.opening_balance', memo: '', debit: 0, credit: 0, balance: st.opening },
+        { date: p.from ?? null, documentId: null, number: '', typeLabel: 'reports.opening_balance', memo: '', debit: 0, credit: 0, balance: st.opening },
         ...st.lines.map((l) => ({ ...l, typeLabel: l.type ? `documents.types.${l.type}` : '' })),
       ];
       return result(p.id, [
         { key: 'date', label: 'reports.col.date', kind: 'datetime' },
-        { key: 'number', label: 'reports.col.number', kind: 'text' },
+        numberColumn(),
         { key: 'typeLabel', label: 'reports.col.type', kind: 'text' },
         { key: 'memo', label: 'reports.col.memo', kind: 'text' },
         { key: 'debit', label: 'reports.col.debit', kind: 'money', currency: p.currency, total: true },
@@ -259,7 +293,7 @@ export function runReport(ctx: AppContext, raw: unknown): ReportResult {
     case 'cash_box_movement': {
       const rows = ctx.sqlite
         .prepare(
-          `SELECT jl.entry_date AS date, d.number AS number, d.type AS type, cb.name_ar AS box, jl.currency AS currency,
+          `SELECT jl.entry_date AS date, d.id AS documentId, d.number AS number, d.type AS type, cb.name_ar AS box, jl.currency AS currency,
                   CASE WHEN jl.amount > 0 THEN jl.amount ELSE 0 END AS inAmount, CASE WHEN jl.amount < 0 THEN -jl.amount ELSE 0 END AS outAmount, jl.usd AS usd
              FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id LEFT JOIN documents d ON d.id = je.document_id
              JOIN cash_boxes cb ON cb.id = jl.cash_box_id
@@ -270,7 +304,7 @@ export function runReport(ctx: AppContext, raw: unknown): ReportResult {
         p.id,
         [
           { key: 'date', label: 'reports.col.date', kind: 'datetime' },
-          { key: 'number', label: 'reports.col.number', kind: 'text' },
+          numberColumn(),
           { key: 'typeLabel', label: 'reports.col.type', kind: 'text' },
           { key: 'box', label: 'reports.col.cash_box', kind: 'text' },
           { key: 'inAmount', label: 'reports.col.in', kind: 'money', currency: { field: 'currency' } },
@@ -337,12 +371,12 @@ export function runReport(ctx: AppContext, raw: unknown): ReportResult {
     case 'exchange_realised': {
       const rows = ctx.sqlite
         .prepare(
-          `SELECT jl.entry_date AS date, d.number AS number, d.type AS type, -jl.usd AS gain FROM journal_lines jl JOIN accounts a ON a.id = jl.account_id
+          `SELECT jl.entry_date AS date, d.id AS documentId, d.number AS number, d.type AS type, -jl.usd AS gain FROM journal_lines jl JOIN accounts a ON a.id = jl.account_id
             JOIN journal_entries je ON je.id = jl.entry_id LEFT JOIN documents d ON d.id = je.document_id
             WHERE a.role = 'exchange_differences' AND (d.type IS NULL OR d.type <> 'revaluation') AND jl.entry_date BETWEEN ? AND ? ORDER BY jl.entry_date`,
         )
         .all(from, to) as Record<string, unknown>[];
-      return result(p.id, [{ key: 'date', label: 'reports.col.date', kind: 'datetime' }, { key: 'number', label: 'reports.col.number', kind: 'text' }, { key: 'typeLabel', label: 'reports.col.type', kind: 'text' }, { key: 'gain', label: 'reports.col.gain_usd', kind: 'money', currency: 'USD', total: true }], rows.map((r) => ({ ...r, typeLabel: `documents.types.${String(r.type)}` })));
+      return result(p.id, [{ key: 'date', label: 'reports.col.date', kind: 'datetime' }, numberColumn(), { key: 'typeLabel', label: 'reports.col.type', kind: 'text' }, { key: 'gain', label: 'reports.col.gain_usd', kind: 'money', currency: 'USD', total: true }], rows.map((r) => ({ ...r, typeLabel: `documents.types.${String(r.type)}` })));
     }
     case 'exchange_unrealised': {
       const u = unrealisedDifferences(ctx, p.viewRateE4 ?? undefined);
@@ -443,7 +477,7 @@ export function runReport(ctx: AppContext, raw: unknown): ReportResult {
         .all(from, to, ...(p.documentType ? [p.documentType] : []), ...(p.partyId ? [p.partyId] : []), p.limit) as Record<string, unknown>[];
       return result(p.id, [
         { key: 'date', label: 'reports.col.date', kind: 'datetime' },
-        { key: 'number', label: 'reports.col.number', kind: 'text' },
+        numberColumn('id'),
         { key: 'typeLabel', label: 'reports.col.type', kind: 'text' },
         { key: 'party', label: 'reports.col.party', kind: 'text' },
         { key: 'total', label: 'reports.col.total', kind: 'money', currency: { field: 'currency' } },

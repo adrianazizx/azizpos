@@ -12,6 +12,9 @@ import { bps, date as fmtDate, money, qty as fmtQty, unitPrice } from '../lib/fo
 import { Badge, Dialog, Empty, Stat } from './ui';
 import { Icon } from './icons';
 
+/** An amount or percent inside a sentence: kept left to right ("10.00 $") in Arabic text too. */
+export const ltr = (s: string) => `\u2066${s}\u2069`;
+
 /** The cost to price from: the last purchase cost; the average when the item was never bought. */
 export function pricingCostE4(s: CostSummary | null | undefined): number | null {
   if (!s) return null;
@@ -61,8 +64,8 @@ export function MarginHint({ price, costE4, factorE3 }: { price: UnitAmount | nu
   const m = margin(price, costE4, factorE3);
   if (!m) return null;
   return (
-    <div className={`num mt-1 text-start text-[11px] font-semibold ${TONE_TEXT[m.tone]}`}>
-      {m.tone === 'bad' ? t('costs.belowCost', { amount: unitPrice('USD', -m.profit.e4, fmt) }) : t('costs.profitHint', { amount: unitPrice('USD', m.profit.e4, fmt), pct: m.marginBps === null ? '—' : bps(m.marginBps) })}
+    <div className={`mt-1 text-start text-[11px] font-semibold tabular-nums ${TONE_TEXT[m.tone]}`}>
+      {m.tone === 'bad' ? t('costs.belowCost', { amount: ltr(unitPrice('USD', -m.profit.e4, fmt)) }) : t('costs.profitHint', { amount: ltr(unitPrice('USD', m.profit.e4, fmt)), pct: m.marginBps === null ? '—' : ltr(bps(m.marginBps)) })}
     </div>
   );
 }
@@ -101,7 +104,7 @@ export function CostStrip({ s, onDetails }: { s: CostSummary; onDetails?: () => 
           label={t('costs.lastCost')}
           value={s.last ? usd(s.last.costE4) : '—'}
           extra={<ChangeBadge value={s.changeBps} />}
-          sub={s.last ? [s.last.partyName ?? (s.last.type === 'opening_stock' ? t('costs.opening') : null), fmtDate(s.last.date, fmt.lang), s.previous ? t('costs.was', { amount: usd(s.previous.costE4) }) : null].filter(Boolean).join(' · ') : t('costs.noPurchase')}
+          sub={s.last ? [s.last.partyName ?? (s.last.type === 'opening_stock' ? t('costs.opening') : null), fmtDate(s.last.date, fmt.lang), s.previous ? t('costs.was', { amount: ltr(usd(s.previous.costE4)) }) : null].filter(Boolean).join(' · ') : t('costs.noPurchase')}
         />
         <Tile label={t('costs.avgCost')} value={usd(s.avgCostE4)} sub={t('costs.onStock', { qty: fmtQty(s.stockQtyE3, fmt) })} />
         <Tile label={t('costs.stockValue')} value={money({ currency: 'USD', minor: s.valueUsd }, fmt)} />
@@ -110,7 +113,7 @@ export function CostStrip({ s, onDetails }: { s: CostSummary; onDetails?: () => 
       {differs && (
         <div className="flex items-start gap-2 border-t border-ink-150 px-4 py-2.5 text-[13px] text-amber-900">
           <Icon name="info" className="mt-0.5 size-4 shrink-0 text-amber-600" />
-          <span>{t('costs.lastVsAverage', { last: usd(s.last!.costE4), avg: usd(s.avgCostE4) })}</span>
+          <span>{t('costs.lastVsAverage', { last: ltr(usd(s.last!.costE4)), avg: ltr(usd(s.avgCostE4)) })}</span>
         </div>
       )}
     </div>
@@ -160,7 +163,7 @@ export function CostTab({ d, baseUnit }: { d: ItemCostDetail; baseUnit: string }
                       {p.supplierInvoiceNo && <div className="text-xs text-ink-400">{t('costs.supplierNo')} <span className="num">{p.supplierInvoiceNo}</span></div>}
                     </td>
                     <td className="text-ink-700">{p.partyName ?? '—'}</td>
-                    <td className="num text-end">{p.entered ? <>{fmtQty(p.entered.qtyE3, fmt)} <span className="text-xs text-ink-500">{p.entered.unitName}</span></> : <>{fmtQty(p.qtyE3, fmt)} <span className="text-xs text-ink-500">{baseUnit}</span></>}</td>
+                    <td className="text-end"><span className="num">{fmtQty(p.entered ? p.entered.qtyE3 : p.qtyE3, fmt)}</span> <span className="text-xs text-ink-500">{p.entered ? p.entered.unitName : baseUnit}</span></td>
                     <td className="num text-end text-ink-700">{p.entered ? unitPrice(p.currency, p.entered.unitPriceE4, fmt) : <span className="text-ink-300">—</span>}</td>
                     <td className="num text-end font-bold text-ink-900">{usd(p.costE4)}</td>
                     <td><ChangeBadge value={p.changeBps} /></td>
@@ -186,10 +189,10 @@ export function SalesTab({ d, baseUnit }: { d: ItemCostDetail; baseUnit: string 
   return (
     <div className="space-y-5">
       <div className="grid grid-cols-4 gap-3">
-        <Stat label={t('costs.sold')} icon="cart" value={<>{fmtQty(tot.qtyE3, fmt)} <span className="text-sm font-semibold text-ink-500">{baseUnit}</span></>} />
+        <Stat label={t('costs.sold')} icon="cart" value={fmtQty(tot.qtyE3, fmt)} sub={baseUnit} />
         <Stat label={t('costs.sales')} icon="banknote" value={usdMoney(tot.salesUsd)} />
         <Stat label={t('costs.cost')} icon="coins" value={usdMoney(tot.costUsd)} />
-        <Stat label={t('costs.profit')} icon="trend" tone={tot.profitUsd < 0 ? 'bad' : 'good'} value={usdMoney(tot.profitUsd)} sub={tot.marginBps === null ? undefined : t('costs.marginOf', { pct: bps(tot.marginBps) })} />
+        <Stat label={t('costs.profit')} icon="trend" tone={tot.profitUsd < 0 ? 'bad' : 'good'} value={usdMoney(tot.profitUsd)} sub={tot.marginBps === null ? undefined : t('costs.marginOf', { pct: ltr(bps(tot.marginBps)) })} />
       </div>
       <section>
         <h3 className="text-[13px] font-bold text-ink-700">{t('costs.salesTitle')}</h3>

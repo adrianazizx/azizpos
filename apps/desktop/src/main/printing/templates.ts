@@ -27,6 +27,8 @@ export interface ReceiptLine {
   readonly unitPriceE4: number;
   readonly net: number;
   readonly discount: number;
+  /** Extra lines under the item: batch and expiry, serial numbers. */
+  readonly details?: readonly string[];
 }
 
 export interface ReceiptData {
@@ -81,6 +83,7 @@ function baseCss(fontCss: string, page: string): string {
   table { width: 100%; border-collapse: collapse; }
   .c { text-align: center; } .e { text-align: end; } .b { font-weight: 700; }
   .muted { color: #333; }
+  .detail { font-size: 0.88em; overflow-wrap: anywhere; }
   hr { border: 0; border-top: 1px dashed #000; margin: 4px 0; }`;
 }
 
@@ -104,6 +107,7 @@ export function receiptHtml(d: ReceiptData, f: PrintFormat, opts: { widthMm: 58 
     .map(
       (l) => `<tr><td colspan="3" class="b">${esc(l.name)}</td></tr>
       <tr><td>${qty(l.qtyE3, f)} ${esc(l.unit)} × ${unitPrice(l.unitPriceE4, d.currency, f)}</td><td></td><td class="e">${money({ currency: d.currency, minor: l.net }, f)}</td></tr>
+      ${(l.details ?? []).map((x) => `<tr><td colspan="3" class="muted detail">${esc(digits(x, f))}</td></tr>`).join('')}
       ${l.discount ? `<tr><td colspan="2" class="muted">${esc(L.discount)}</td><td class="e muted">-${money({ currency: d.currency, minor: l.discount }, f)}</td></tr>` : ''}`,
     )
     .join('');
@@ -138,7 +142,7 @@ export function invoiceHtml(d: ReceiptData, f: PrintFormat, opts: { size: 'A4' |
   const L = d.labels;
   const lines = d.lines
     .map(
-      (l, i) => `<tr><td>${esc(digits(String(i + 1), f))}</td><td>${esc(l.name)}</td><td>${esc(l.unit)}</td><td class="e">${qty(l.qtyE3, f)}</td>
+      (l, i) => `<tr><td>${esc(digits(String(i + 1), f))}</td><td>${esc(l.name)}${(l.details ?? []).map((x) => `<div class="muted detail">${esc(digits(x, f))}</div>`).join('')}</td><td>${esc(l.unit)}</td><td class="e">${qty(l.qtyE3, f)}</td>
       <td class="e">${unitPrice(l.unitPriceE4, d.currency, f)}</td><td class="e">${l.discount ? money({ currency: d.currency, minor: l.discount }, f) : ''}</td>
       <td class="e">${money({ currency: d.currency, minor: l.net }, f)}</td></tr>`,
     )
@@ -161,6 +165,69 @@ export function invoiceHtml(d: ReceiptData, f: PrintFormat, opts: { size: 'A4' |
     </table>
     <p class="c muted" style="margin-top:10mm">${esc(d.shop.footer)}</p></div>`;
   return page(html, baseCss(opts.fontCss, opts.size) + ' .grid th{background:#eee}', f.lang);
+}
+
+export interface ShiftReportData {
+  readonly shop: ShopHeader;
+  readonly closed: boolean;
+  readonly device: string;
+  readonly openedBy: string;
+  readonly closedBy: string | null;
+  readonly openedAt: number;
+  readonly closedAt: number | null;
+  readonly printedAt: number;
+  readonly rateE4: number;
+  readonly salesUsd: number;
+  readonly returnsUsd: number;
+  readonly creditSalesUsd: number;
+  readonly discountsUsd: number;
+  readonly documents: readonly { readonly label: string; readonly count: number; readonly totalUsd: number }[];
+  readonly cash: readonly { readonly currency: 'USD' | 'SYP'; readonly opening: number; readonly movement: number; readonly expected: number; readonly counted: number | null; readonly variance: number | null }[];
+  readonly labels: Readonly<Record<string, string>>;
+}
+
+/** X report (shift still open) or Z report (closed) on the receipt printer. */
+export function shiftReportHtml(d: ShiftReportData, f: PrintFormat, opts: { widthMm: 58 | 80; fontCss: string }): string {
+  const L = d.labels;
+  const w = opts.widthMm === 80 ? 72 : 48;
+  const usd = (minor: number) => money({ currency: 'USD', minor }, f);
+  const row = (label: string, value: string, bold = false) => `<tr class="${bold ? 'b' : ''}"><td>${esc(label)}</td><td class="e">${value}</td></tr>`;
+  const cash = d.cash
+    .map((c) => {
+      const m = (v: number | null) => (v === null ? '—' : money({ currency: c.currency, minor: v }, f));
+      return `<tr><td colspan="2" class="b">${esc(c.currency === 'USD' ? L.usd : L.syp)}</td></tr>
+      ${row(L.openingCash as string, m(c.opening))}${row(L.movement as string, m(c.movement))}${row(L.expected as string, m(c.expected), true)}
+      ${c.counted === null ? '' : row(L.counted as string, m(c.counted)) + row(L.variance as string, m(c.variance), true)}`;
+    })
+    .join('');
+  const html = `<div style="width:${w}mm;margin:0 auto;padding:2mm 0;font-size:${opts.widthMm === 80 ? 12 : 10}px">
+    ${header(d.shop, f.lang)}
+    <hr>
+    <div class="c b" style="font-size:1.1em">${esc(d.closed ? L.zReport : L.xReport)}</div>
+    <table>
+      ${row(L.device as string, esc(d.device))}
+      ${row(L.openedBy as string, esc(d.openedBy))}
+      ${row(L.openedAt as string, dateText(d.openedAt, f))}
+      ${d.closedAt ? row(L.closedAt as string, dateText(d.closedAt, f)) : ''}
+      ${d.closedBy ? row(L.closedBy as string, esc(d.closedBy)) : ''}
+      ${row(L.rate as string, rateText(d.rateE4, f))}
+    </table>
+    <hr>
+    <div class="muted">${esc(L.usdNote)}</div>
+    <table>
+      ${row(L.sales as string, usd(d.salesUsd), true)}
+      ${row(L.returns as string, usd(d.returnsUsd))}
+      ${row(L.creditSales as string, usd(d.creditSalesUsd))}
+      ${row(L.discounts as string, usd(d.discountsUsd))}
+    </table>
+    ${d.documents.length ? `<hr><div class="b">${esc(L.documents)}</div><table>${d.documents.map((x) => `<tr><td>${esc(x.label)}</td><td class="c">${esc(digits(String(x.count), f))}</td><td class="e">${usd(x.totalUsd)}</td></tr>`).join('')}</table>` : ''}
+    <hr><div class="b">${esc(L.cash)}</div>
+    <table>${cash}</table>
+    <hr>
+    <table>${row(L.printedAt as string, dateText(d.printedAt, f))}</table>
+    ${d.closed ? `<div style="margin-top:8mm">${esc(L.signature)}: ____________</div>` : ''}
+  </div>`;
+  return page(html, baseCss(opts.fontCss, `${opts.widthMm}mm auto`), f.lang);
 }
 
 export interface StatementData {
