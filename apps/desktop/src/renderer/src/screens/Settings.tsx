@@ -5,6 +5,7 @@ import { useApp } from '../state';
 import { dateTime, moneyInput, parseAmount } from '../lib/format';
 import { Badge, Callout, Check, Dialog, Empty, Field, Section, Segmented, SideNav, initials, useAction, useToast } from '../components/ui';
 import { Icon, type IconName } from '../components/icons';
+import { LabelTemplatesSection } from '../components/labels';
 import { applyLanguage } from '../i18n';
 
 type Tab = 'shop' | 'currency' | 'printing' | 'backup' | 'sync' | 'users' | 'roles' | 'import' | 'updates';
@@ -176,6 +177,7 @@ function PrintingTab() {
   const d = settings?.device as Record<string, unknown> | undefined;
   if (!d) return null;
   return (
+    <div className="space-y-5">
     <Section title={t('settings.printing')} icon="printer">
       <div className="grid grid-cols-2 gap-4">
         <Field label={t('settings.printer')}>
@@ -196,9 +198,52 @@ function PrintingTab() {
         </div>
       </div>
     </Section>
+    <LabelPrinterSection printers={printers} />
+    <LabelTemplatesSection />
+    </div>
   );
 }
 
+function LabelPrinterSection({ printers }: { printers: { name: string; displayName: string }[] }) {
+  const { t } = useTranslation();
+  const { settings } = useApp();
+  const act = useAction();
+  const set = useDeviceSetter();
+  const d = settings?.device as Record<string, unknown> | undefined;
+  if (!d) return null;
+  const raw = d.labelDriver === 'tspl' || d.labelDriver === 'zpl';
+  return (
+    <Section
+      title={t('labels.printer')}
+      icon="tag"
+      actions={<button className="btn" disabled={!d.labelPrinterName} onClick={() => void act(() => call('print.testLabel', {}), t('labels.testSent'))}><Icon name="printer" />{t('labels.test')}</button>}
+    >
+      <div className="grid grid-cols-2 gap-4">
+        <Field label={t('labels.printer')}>
+          <select className="input" value={String(d.labelPrinterName ?? '')} onChange={(e) => void set({ labelPrinterName: e.target.value || null })}><option value="">—</option>{printers.map((p) => <option key={p.name} value={p.name}>{p.displayName}</option>)}</select>
+        </Field>
+        <Field label={t('labels.method')}>
+          <select className="input" value={String(d.labelDriver ?? 'html')} onChange={(e) => void set({ labelDriver: e.target.value })}>
+            <option value="html">{t('labels.methodHtml')}</option>
+            <option value="tspl">{t('labels.methodTspl')}</option>
+            <option value="zpl">{t('labels.methodZpl')}</option>
+          </select>
+        </Field>
+        {raw && (
+          <>
+            <div>
+              <span className="label">{t('labels.dpi')}</span>
+              <Segmented className="w-full" value={String(d.labelDpi ?? 203) as '203' | '300'} onChange={(v) => void set({ labelDpi: Number(v) })} options={[['203', '203 dpi'], ['300', '300 dpi']]} />
+            </div>
+            <Field label={t('labels.gap')}><input className="input num" defaultValue={String(d.labelGapMm ?? 2)} onBlur={(e) => void set({ labelGapMm: Math.min(10, Math.max(0, Math.trunc(Number(e.target.value) || 0))) })} /></Field>
+            <div className="col-span-2"><Check label={t('labels.flip')} checked={!!d.labelFlip} onChange={(v) => void set({ labelFlip: v })} /></div>
+          </>
+        )}
+        <p className="col-span-2 text-xs text-ink-500">{t('labels.methodHint')}</p>
+      </div>
+    </Section>
+  );
+}
 function BackupTab() {
   const { t } = useTranslation();
   const { fmt, can, refresh, settings } = useApp();

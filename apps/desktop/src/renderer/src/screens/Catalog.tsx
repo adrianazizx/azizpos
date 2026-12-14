@@ -4,9 +4,10 @@ import { parseDecimal } from '@azizpos/core';
 import { call } from '../api';
 import { useApp } from '../state';
 import { parseQty, parseUnitPrice, qty as fmtQty, unitPrice, unitPriceInput } from '../lib/format';
-import { Badge, Check, Dialog, Empty, Field, SearchInput, Segmented, Toolbar, currencyMark, useAction, useWithApproval } from '../components/ui';
+import { Badge, Check, Dialog, Empty, Field, SearchInput, Toolbar, currencyMark, useAction, useWithApproval } from '../components/ui';
 import { Icon } from '../components/icons';
 import { forgetItem, itemDetail, type ItemDetail, type ItemHit } from '../components/pickers';
+import { LabelsDialog } from '../components/labels';
 
 interface Category {
   id: string;
@@ -102,9 +103,9 @@ export function Catalog() {
           </table>
         )}
       </div>
-      {editing && <ItemEditor id={editing === 'new' ? null : editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); load(); }} />}
+      {editing && <ItemEditor id={editing === 'new' ? null : editing} onClose={() => setEditing(null)} onSaved={(savedId, printLabel) => { setEditing(null); load(); if (printLabel) setLabels([savedId]); }} />}
       {cats && <CategoriesDialog onClose={() => setCats(false)} />}
-      {labels.length > 0 && <LabelsDialog itemIds={labels} priceLevelId={retail} onClose={() => setLabels([])} />}
+      {labels.length > 0 && <LabelsDialog items={labels.map((itemId) => ({ itemId }))} onClose={() => setLabels([])} />}
     </div>
   );
 }
@@ -118,7 +119,7 @@ interface UnitDraft {
   barcodes: string;
 }
 
-function ItemEditor({ id, onClose, onSaved }: { id: string | null; onClose: () => void; onSaved: () => void }) {
+function ItemEditor({ id, onClose, onSaved }: { id: string | null; onClose: () => void; onSaved: (id: string, printLabel?: boolean) => void }) {
   const { t } = useTranslation();
   const { fmt, can, settings } = useApp();
   const act = useAction();
@@ -151,7 +152,7 @@ function ItemEditor({ id, onClose, onSaved }: { id: string | null; onClose: () =
     });
   }, [id, fmt]);
 
-  const save = () =>
+  const save = (printLabel = false) =>
     act(async () => {
       const item = {
         id,
@@ -173,17 +174,23 @@ function ItemEditor({ id, onClose, onSaved }: { id: string | null; onClose: () =
             .map(([levelId, p]) => ({ unitIndex: Number(ui), priceLevelId: levelId, currency: p.currency, priceE4: parseUnitPrice(p.text, p.currency, fmt) ?? 0 })),
         ),
       };
-      await withApproval((tok) => call('catalog.save', { item, approvalToken: tok.approvalToken ?? null }));
+      const savedId = await withApproval((tok) => call<string>('catalog.save', { item, approvalToken: tok.approvalToken ?? null }));
       if (id) forgetItem(id);
-      onSaved();
+      onSaved(savedId, printLabel);
     }, t('common.saved'));
+
+  const generate = (i: number) =>
+    act(async () => {
+      const code = await call<string>('catalog.generateBarcode');
+      setUnits((us) => us.map((x, j) => (j === i ? { ...x, barcodes: x.barcodes.trim() ? `${x.barcodes.trim()}, ${code}` : code } : x)));
+    });
 
   const remove = () =>
     act(async () => {
       if (!id) return;
       const r = await call<'deleted' | 'deactivated'>('catalog.delete', { id });
       if (r === 'deactivated') alert(t('catalog.deactivated'));
-      onSaved();
+      onSaved(id);
     });
 
   const setPrice = (ui: number, levelId: string, patch: Partial<{ currency: 'USD' | 'SYP'; text: string }>) =>
@@ -204,6 +211,7 @@ function ItemEditor({ id, onClose, onSaved }: { id: string | null; onClose: () =
           <>
             {id && <button className="btn btn-ghost me-auto !text-red-600 hover:!bg-red-50" onClick={() => void remove()}><Icon name="trash" />{t('common.delete')}</button>}
             <button className="btn" onClick={onClose}>{t('common.cancel')}</button>
+            <button className="btn" onClick={() => void save(true)}><Icon name="printer" />{t('labels.saveAndPrint')}</button>
             <button className="btn btn-primary min-w-28" onClick={() => void save()}><Icon name="check" />{t('common.save')}</button>
           </>
         )
@@ -248,9 +256,12 @@ function ItemEditor({ id, onClose, onSaved }: { id: string | null; onClose: () =
                     <td><input className="input input-sm" aria-label={t('catalog.unitName')} value={u.nameAr} onChange={(e) => setUnit(i, { nameAr: e.target.value })} /></td>
                     <td><input className="input input-sm num text-center" aria-label={t('catalog.factor')} disabled={u.isBase} value={u.factor} onChange={(e) => setUnit(i, { factor: e.target.value })} /></td>
                     <td>
-                      <div className="relative">
-                        <Icon name="scan" className="pointer-events-none absolute inset-y-0 start-2.5 my-auto size-4 text-ink-400" />
-                        <input className="input input-sm num ps-8" aria-label={t('catalog.barcode')} value={u.barcodes} onChange={(e) => setUnit(i, { barcodes: e.target.value })} />
+                      <div className="flex gap-1.5">
+                        <div className="relative min-w-0 flex-1">
+                          <Icon name="scan" className="pointer-events-none absolute inset-y-0 start-2.5 my-auto size-4 text-ink-400" />
+                          <input className="input input-sm num ps-8" aria-label={t('catalog.barcode')} value={u.barcodes} onChange={(e) => setUnit(i, { barcodes: e.target.value })} />
+                        </div>
+                        {editable && <button type="button" className="btn btn-sm shrink-0 text-brand-700" title={t('labels.generateHint')} onClick={() => void generate(i)}><Icon name="hash" />{t('labels.generate')}</button>}
                       </div>
                     </td>
                     <td>{!u.isBase && <button className="btn btn-ghost btn-sm btn-icon hover:!text-red-600" aria-label={t('common.delete')} onClick={() => setUnits(units.filter((_, j) => j !== i))}><Icon name="trash" /></button>}</td>
@@ -344,30 +355,6 @@ function CategoriesDialog({ onClose }: { onClose: () => void }) {
           </table>
         </div>
       )}
-    </Dialog>
-  );
-}
-
-function LabelsDialog({ itemIds, priceLevelId, onClose }: { itemIds: string[]; priceLevelId: string; onClose: () => void }) {
-  const { t } = useTranslation();
-  const act = useAction();
-  const [copies, setCopies] = useState('1');
-  const [layout, setLayout] = useState<'a4-3x8' | 'roll-50x30'>('a4-3x8');
-  return (
-    <Dialog
-      title={t('catalog.labels')}
-      subtitle={t('catalog.selected', { n: itemIds.length })}
-      icon="printer"
-      onClose={onClose}
-      footer={<><button className="btn" onClick={onClose}>{t('common.cancel')}</button><button className="btn btn-primary" onClick={() => void act(async () => { await call('print.labels', { items: itemIds.map((itemId) => ({ itemId, copies: Number(copies) || 1 })), layout, priceLevelId }); onClose(); }, t('common.done'))}><Icon name="printer" />{t('common.print')}</button></>}
-    >
-      <div className="space-y-3">
-        <div>
-          <span className="label">{t('catalog.layout')}</span>
-          <Segmented className="w-full" value={layout} onChange={setLayout} options={[['a4-3x8', 'A4 (3 × 8)'], ['roll-50x30', '50 × 30 mm']]} />
-        </div>
-        <Field label={t('catalog.copies')}><input className="input num" value={copies} onChange={(e) => setCopies(e.target.value)} /></Field>
-      </div>
     </Dialog>
   );
 }
