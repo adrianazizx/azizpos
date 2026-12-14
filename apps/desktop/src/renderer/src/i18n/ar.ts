@@ -16,6 +16,12 @@ const ar = {
   },
   header: { rate: 'السعر', setAgo: 'منذ {{age}}', setNow: 'الآن', noRate: 'لا يوجد سعر', shiftOpen: 'وردية مفتوحة', noShift: 'لا وردية', sync: 'المزامنة', pending: 'بانتظار الرفع: {{n}}', offline: 'غير متصل', syncing: 'جارٍ المزامنة', synced: 'متزامن', syncError: 'خطأ مزامنة', syncOff: 'المزامنة متوقفة', unauthorised: 'الجهاز غير مسجل', stale: 'السعر قديم' },
   age: { minutes: '{{n}} د', hours: '{{n}} س', days: '{{n}} يوم' },
+  settle: {
+    receive: 'قبض', pay: 'دفع', receiveFrom: 'قبض من {{name}}', payTo: 'دفع إلى {{name}}', owesUs: 'عليه لنا', weOwe: 'له علينا',
+    full: 'كامل الرصيد', fullInSyp: 'بالليرة', settles: 'يسدد', after: 'الرصيد بعد السند', overpaid: 'أكثر من المستحق بـ {{amount}}: يبقى رصيداً له',
+    printReceipt: 'طباعة إيصال', posted: 'تم حفظ {{number}} بمبلغ {{amount}}',
+    why: { chooseParty: 'اختر الزبون أو المورد', noRate: 'لا يوجد سعر صرف', badAmount: 'المبلغ غير صالح', enterAmount: 'أدخل المبلغ', noSypBalance: 'لا يوجد رصيد بالليرة على هذا الحساب' },
+  },
   home: {
     hello: 'مرحباً، {{name}}', today: 'اليوم', salesToday: 'مبيعات اليوم', counts: 'الفواتير: {{invoices}} · المرتجعات: {{returns}}',
     average: 'متوسط الفاتورة', averageSub: 'مبيعات اليوم ÷ عدد الفواتير', profit: 'ربح اليوم', margin: 'الهامش {{m}}',

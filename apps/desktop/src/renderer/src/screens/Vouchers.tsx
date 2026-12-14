@@ -3,9 +3,10 @@ import { useTranslation } from 'react-i18next';
 import { call } from '../api';
 import { useApp } from '../state';
 import { dateTime, money, parseAmount } from '../lib/format';
-import { Callout, Empty, Field, MoneyInput, PickerButton, Section, Segmented, SideNav, useAction, useConfirm, useToast, useWithApproval } from '../components/ui';
+import { Callout, Empty, Field, MoneyInput, Section, Segmented, SideNav, useAction, useConfirm, useToast, useWithApproval } from '../components/ui';
 import { Icon, type IconName } from '../components/icons';
-import { PartyPicker, partyBalance, type PartyRow } from '../components/pickers';
+import { PartyPicker, type PartyRow } from '../components/pickers';
+import { SettlementFields, useSettlement } from '../components/settlement';
 
 type Tab = 'receipt' | 'payment' | 'expense' | 'transfer' | 'exchange' | 'journal' | 'opening' | 'books';
 interface Box {
@@ -88,24 +89,6 @@ export function Vouchers() {
   );
 }
 
-function TenderFields({ usd, syp, setUsd, setSyp }: { usd: string; syp: string; setUsd: (v: string) => void; setSyp: (v: string) => void }) {
-  const { t } = useTranslation();
-  return (
-    <>
-      <Field label={`${t('common.amount')} — ${t('common.usd')}`}><MoneyInput currency="USD" value={usd} onChange={setUsd} /></Field>
-      <Field label={`${t('common.amount')} — ${t('common.syp')}`}><MoneyInput currency="SYP" value={syp} onChange={setSyp} /></Field>
-    </>
-  );
-}
-
-function useTenders() {
-  const { fmt } = useApp();
-  const [usd, setUsd] = useState('');
-  const [syp, setSyp] = useState('');
-  const tenders = () => [parseAmount(usd, 'USD', fmt), parseAmount(syp, 'SYP', fmt)].filter((m) => m && m.minor > 0) as { currency: 'USD' | 'SYP'; minor: number }[];
-  return { usd, syp, setUsd, setSyp, tenders, reset: () => { setUsd(''); setSyp(''); } };
-}
-
 /** The form's Post button; when it is disabled, `reason` says what is missing. */
 function PostButton({ disabled, onClick, reason }: { disabled?: boolean; onClick: () => void; reason?: string }) {
   const { t } = useTranslation();
@@ -117,56 +100,25 @@ function PostButton({ disabled, onClick, reason }: { disabled?: boolean; onClick
   );
 }
 
+/** Receipt / payment voucher for any party; the same form opens from a customer's or supplier's row. */
 function Settlement({ kind, onDone }: { kind: 'receipt' | 'payment'; onDone: () => void }) {
   const { t } = useTranslation();
   const { fmt } = useApp();
   const act = useAction();
   const toast = useToast();
-  const withApproval = useWithApproval();
-  const [party, setParty] = useState<PartyRow | null>(null);
-  const [pick, setPick] = useState(false);
-  const [ledger, setLedger] = useState<'receivable' | 'payable'>(kind === 'receipt' ? 'receivable' : 'payable');
-  const [balanceCurrency, setBalanceCurrency] = useState<'USD' | 'SYP'>('USD');
-  const tn = useTenders();
-  const [notes, setNotes] = useState('');
+  const s = useSettlement(kind, null);
+  const post = () =>
+    void act(async () => {
+      if (s.blocked) return;
+      const r = await s.post();
+      s.reset();
+      onDone();
+      if (r.exchangeGainUsd.minor) toast(`${t('vouchers.gain')}: ${money(r.exchangeGainUsd, fmt)}`, 'info');
+    }, t('common.saved'));
   return (
     <div className="grid grid-cols-2 gap-4">
-      <Field label={t('common.party')} className="col-span-2"><PickerButton icon="users" value={party?.nameAr} placeholder={t('vouchers.chooseParty')} onClick={() => setPick(true)} /></Field>
-      {party && (
-        <div className="col-span-2 flex flex-wrap gap-2">
-          {(['USD', 'SYP'] as const).map((c) => {
-            const v = partyBalance(party, c);
-            return (
-              <span key={c} className={`rounded-lg px-3 py-1.5 text-[13px] ${v > 0 ? 'bg-brand-50 text-brand-800' : v < 0 ? 'bg-amber-50 text-amber-900' : 'bg-ink-50 text-ink-500'}`}>
-                {v === 0 ? t('parties.settled') : v > 0 ? t('parties.owesUs') : t('parties.weOwe')}: <b className="num">{money({ currency: c, minor: Math.abs(v) }, fmt)}</b>
-              </span>
-            );
-          })}
-        </div>
-      )}
-      <div>
-        <span className="label">{t('vouchers.ledger')}</span>
-        <Segmented className="w-full" value={ledger} onChange={setLedger} options={[['receivable', t('parties.receivable')], ['payable', t('parties.payable')]]} />
-      </div>
-      <div>
-        <span className="label">{t('vouchers.balanceCurrency')}</span>
-        <Segmented className="w-full" value={balanceCurrency} onChange={setBalanceCurrency} options={[['USD', t('common.usd')], ['SYP', t('common.syp')]]} />
-      </div>
-      <TenderFields {...tn} />
-      <Field label={t('common.notes')} className="col-span-2"><input className="input" value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
-      <PostButton
-        disabled={!party}
-        reason={t('why.chooseParty')}
-        onClick={() =>
-          void act(async () => {
-            const r = await withApproval((tok) => call<{ number: string; exchangeGainUsd: { currency: 'USD'; minor: number } }>('vouchers.settlement', { input: { kind, partyId: party?.id, ledger, balanceCurrency, tenders: tn.tenders(), notes: notes || null }, approvalToken: tok.approvalToken ?? null }));
-            tn.reset();
-            onDone();
-            if (r.exchangeGainUsd.minor) toast(`${t('vouchers.gain')}: ${money(r.exchangeGainUsd, fmt)}`, 'info');
-          }, t('common.saved'))
-        }
-      />
-      {pick && <PartyPicker kind={null} onClose={() => setPick(false)} onPick={(p) => { setParty(p); setPick(false); }} />}
+      <div className="col-span-2"><SettlementFields s={s} onEnter={post} /></div>
+      <PostButton disabled={!!s.blocked} reason={s.blocked ? t(`settle.why.${s.blocked}`) : undefined} onClick={post} />
     </div>
   );
 }

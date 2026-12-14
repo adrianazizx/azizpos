@@ -251,6 +251,16 @@ test('tour every screen', async () => {
   await shot('10-item-editor');
   await page.keyboard.press('Escape');
   await nav('العملاء والموردون', '11-parties');
+  // Receive part of a debt straight from the customer list (DECISIONS T61): $11.80 owed, $5 paid.
+  await page.locator('tr', { hasText: 'مطعم الياسمين' }).getByRole('button', { name: 'قبض' }).click();
+  await expect(page.getByRole('dialog', { name: 'قبض من مطعم الياسمين' })).toBeVisible();
+  await page.getByLabel('المبلغ — دولار').fill('5');
+  await expect(page.getByText('الرصيد بعد السند')).toBeVisible();
+  await shot('11b-receive');
+  await page.getByLabel('المبلغ — دولار').press('Enter');
+  await expect(page.getByRole('dialog', { name: 'قبض من مطعم الياسمين' })).toBeHidden();
+  await expect(page.locator('tr', { hasText: 'مطعم الياسمين' })).toContainText('6.80');
+  await shot('11c-after-receive');
   await nav('المشتريات', '12-purchases');
   await nav('المخزون', '13-stock');
   await nav('السندات', '14-vouchers');

@@ -49,6 +49,14 @@ _A new session resumes from this file. Keep it current._
 - The first Windows run found that backups failed on Windows (fsync on a read-only handle); fixed.
 
 ## Done since the last status
+- **Receive / pay from the customer list (2026-12-15)**, DECISIONS T61, branch `receive-pay` (round C item 1). Each
+  customer row has **قبض / Receive** (each supplier **دفع / Pay**), shown in green when there is a balance, and the
+  statement has the same buttons. The dialog shows what is owed in USD and SYP, fills the full balance (or its SYP
+  equivalent at today's rate), previews what the amounts settle and the balance left, posts on Enter and can print the
+  voucher as a receipt. The Vouchers screen uses the same form. Tests: `test/settlement.test.ts` (the preview matches
+  the posting, the slip shows the balance left, a cashier needs approval); `tour.spec.ts` receives $5 of $11.80 from a
+  customer row and checks the list shows $6.80 (`11b-receive`, `11c-after-receive`). Verified on the developer Mac:
+  `pnpm check` green (141 package tests, 95 desktop tests + 3 env-gated skips), all 5 Playwright specs green.
 - **UI round 2: till density, Home screen, back-office lists (2026-12-15)**, DECISIONS T55–T60, branch `ui-round2`
   (round D "Today" home and part of round C, catalog filters, from the list below). Till: one row per cart line, 12+
   lines visible at 1366×768 (was ~6), the scanned line flashes, unknown codes turn the search box red with a two-tone
