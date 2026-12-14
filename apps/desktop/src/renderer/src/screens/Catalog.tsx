@@ -4,10 +4,12 @@ import { parseDecimal } from '@azizpos/core';
 import { call } from '../api';
 import { useApp } from '../state';
 import { parseQty, parseUnitPrice, qty as fmtQty, unitPrice, unitPriceInput } from '../lib/format';
-import { Badge, Check, Dialog, Empty, Field, SearchInput, Toolbar, currencyMark, useAction, useWithApproval } from '../components/ui';
+import { Badge, Check, Dialog, Empty, Field, SearchInput, Segmented, Toolbar, currencyMark, useAction, useWithApproval } from '../components/ui';
 import { Icon } from '../components/icons';
 import { forgetItem, itemDetail, type ItemDetail, type ItemHit } from '../components/pickers';
 import { LabelsDialog } from '../components/labels';
+import { ChangeBadge, CostStrip, CostTab, MarginCell, MarginHint, SalesTab, pricingCostE4 } from '../components/costs';
+import type { CostSummary, ItemCostDetail } from '../../../shared/costs';
 
 interface Category {
   id: string;
@@ -31,7 +33,9 @@ export function Catalog() {
   const [cats, setCats] = useState(false);
   const [labels, setLabels] = useState<string[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [costs, setCosts] = useState<Map<string, CostSummary>>(new Map());
   const retail = String(settings?.shop['sales.defaultPriceLevelId'] ?? '');
+  const seeCost = can('cost.view');
 
   const load = useCallback(() => {
     void call<ItemHit[]>('catalog.list', { query: q, limit: 300, includeInactive: true, priceLevelId: retail }).then(setRows);
@@ -41,6 +45,10 @@ export function Catalog() {
     const h = setTimeout(load, 150);
     return () => clearTimeout(h);
   }, [load]);
+  useEffect(() => {
+    if (!seeCost || rows.length === 0) return setCosts(new Map());
+    void call<CostSummary[]>('costs.summary', { itemIds: rows.map((r) => r.id) }).then((list) => setCosts(new Map(list.map((c) => [c.itemId, c]))));
+  }, [rows, seeCost]);
 
   const toggle = (id: string, on: boolean) => {
     const s = new Set(selected);
@@ -78,6 +86,8 @@ export function Catalog() {
                 <th>{t('common.name')}</th>
                 <th className="w-32 text-end">{t('catalog.stock')}</th>
                 <th className="w-36 text-end">{t('common.price')}</th>
+                {seeCost && <th className="w-44 text-end">{t('costs.lastCost')}</th>}
+                {seeCost && <th className="w-24 text-end">{t('costs.margin')}</th>}
                 <th className="w-28">{t('common.status')}</th>
                 <th className="w-10" />
               </tr>
@@ -95,6 +105,18 @@ export function Catalog() {
                     <span className={`num font-semibold ${r.stockQtyE3 < 0 ? 'text-red-600' : r.stockQtyE3 === 0 ? 'text-ink-400' : 'text-ink-800'}`}>{fmtQty(r.stockQtyE3, fmt)}</span>
                   </td>
                   <td className="num text-end font-semibold">{r.basePrice ? unitPrice(r.basePrice.currency, r.basePrice.priceE4, fmt) : <span className="text-ink-300">—</span>}</td>
+                  {seeCost && (() => {
+                    const c = costs.get(r.id);
+                    const ce = pricingCostE4(c);
+                    return (
+                      <>
+                        <td className="text-end">
+                          {ce === null ? <span className="text-ink-300">—</span> : <span className="inline-flex items-center gap-1.5"><ChangeBadge value={c?.changeBps} /><span className="num text-ink-700">{unitPrice('USD', ce, fmt)}</span></span>}
+                        </td>
+                        <td className="text-end"><MarginCell price={r.basePrice ? { currency: r.basePrice.currency, e4: r.basePrice.priceE4 } : null} costE4={ce} /></td>
+                      </>
+                    );
+                  })()}
                   <td>{r.active ? <Badge tone="green" dot>{t('common.active')}</Badge> : <Badge>{t('common.inactive')}</Badge>}</td>
                   <td><Icon name="chevronLeft" className="size-4 text-ink-300 opacity-0 group-hover:opacity-100" /></td>
                 </tr>
@@ -119,7 +141,7 @@ interface UnitDraft {
   barcodes: string;
 }
 
-function ItemEditor({ id, onClose, onSaved }: { id: string | null; onClose: () => void; onSaved: (id: string, printLabel?: boolean) => void }) {
+export function ItemEditor({ id, onClose, onSaved }: { id: string | null; onClose: () => void; onSaved: (id: string, printLabel?: boolean) => void }) {
   const { t } = useTranslation();
   const { fmt, can, settings } = useApp();
   const act = useAction();
@@ -131,6 +153,8 @@ function ItemEditor({ id, onClose, onSaved }: { id: string | null; onClose: () =
   // prices[unitIndex][levelId] = { currency, text }
   const [prices, setPrices] = useState<Record<number, Record<string, { currency: 'USD' | 'SYP'; text: string }>>>({});
   const [stock, setStock] = useState<number | null>(null);
+  const [cost, setCost] = useState<ItemCostDetail | null>(null);
+  const [tab, setTab] = useState<'item' | 'cost' | 'sales'>('item');
   const showBatch = !!settings?.shop['catalog.showBatchFields'];
   const showSerial = !!settings?.shop['catalog.showSerialFields'];
 
@@ -150,6 +174,7 @@ function ItemEditor({ id, onClose, onSaved }: { id: string | null; onClose: () =
       setPrices(p);
       setStock(d.stockQtyE3);
     });
+    if (can('cost.view')) void call<ItemCostDetail>('costs.item', { id }).then(setCost);
   }, [id, fmt]);
 
   const save = (printLabel = false) =>
@@ -199,6 +224,8 @@ function ItemEditor({ id, onClose, onSaved }: { id: string | null; onClose: () =
   const levelName = (l: Level) => (fmt.lang === 'en' ? l.nameEn : l.nameAr);
 
   const editable = can('catalog.edit');
+  const baseUnit = units.find((u) => u.isBase)?.nameAr ?? '';
+  const costE4 = pricingCostE4(cost?.summary);
   return (
     <Dialog
       title={id ? f.nameAr || '…' : t('catalog.newItem')}
@@ -217,7 +244,21 @@ function ItemEditor({ id, onClose, onSaved }: { id: string | null; onClose: () =
         )
       }
     >
-      <div className="space-y-6">
+      {cost && (
+        <Segmented
+          className="mb-5"
+          value={tab}
+          onChange={setTab}
+          options={[
+            ['item', <><Icon name="box" />{t('costs.tabItem')}</>],
+            ['cost', <><Icon name="coins" />{t('costs.tabCost')}</>],
+            ['sales', <><Icon name="trend" />{t('costs.tabSales')}</>],
+          ]}
+        />
+      )}
+      {cost && tab === 'cost' && <CostTab d={cost} baseUnit={baseUnit} />}
+      {cost && tab === 'sales' && <SalesTab d={cost} baseUnit={baseUnit} />}
+      <div className={`space-y-6 ${cost && tab !== 'item' ? 'hidden' : ''}`}>
         <section>
           <h3 className="mb-3 text-[13px] font-bold text-ink-700">{t('catalog.basics')}</h3>
           <div className="grid grid-cols-6 gap-3">
@@ -274,7 +315,8 @@ function ItemEditor({ id, onClose, onSaved }: { id: string | null; onClose: () =
 
         <section>
           <h3 className="text-[13px] font-bold text-ink-700">{t('catalog.prices')}</h3>
-          <p className="mt-0.5 mb-3 text-xs text-ink-500">{t('catalog.pricesHint')}</p>
+          <p className="mt-0.5 mb-3 text-xs text-ink-500">{t('catalog.pricesHint')}{costE4 !== null && <> {t(cost?.summary.last ? 'costs.marginBasis' : 'costs.marginBasisAvg')}</>}</p>
+          {cost && <div className="mb-3"><CostStrip s={cost.summary} onDetails={() => setTab('cost')} /></div>}
           <div className="card-flush">
             <table className="tbl">
               <thead><tr><th className="w-40">{t('common.unit')}</th>{levels.map((l) => <th key={l.id}>{levelName(l)}</th>)}</tr></thead>
@@ -293,6 +335,7 @@ function ItemEditor({ id, onClose, onSaved }: { id: string | null; onClose: () =
                               <option value="SYP">{currencyMark('SYP')}</option>
                             </select>
                           </div>
+                          <MarginHint price={p.text.trim() ? { currency: p.currency, e4: parseUnitPrice(p.text, p.currency, fmt) ?? 0 } : null} costE4={costE4} factorE3={u.isBase ? 1000 : (parseQty(u.factor) ?? 1000)} />
                         </td>
                       );
                     })}

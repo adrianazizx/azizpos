@@ -49,6 +49,16 @@ _A new session resumes from this file. Keep it current._
 - The first Windows run found that backups failed on Windows (fsync on a read-only handle); fixed.
 
 ## Done since the last status
+- **Item cost: last cost, average, purchase history, real margins (2026-12-15)**, DECISIONS T50–T51: the item
+  form (with `cost.view`) shows last cost (newest purchase invoice, change vs the previous one), average cost and
+  stock value above the prices, a hint when last ≠ average, and the profit and margin on the last cost under every
+  price. New tabs: *Cost & purchases* (every purchase with cost per piece in USD and the change) and *Sales & margins*
+  (every sale at the cost booked that day, with totals). Item list: last cost and margin columns. Purchases: last
+  cost under each line's cost; after posting, a *Costs changed — review prices* dialog with *Edit price*. New report
+  *Cost changes* (Stock group). Costing itself is unchanged (weighted average, owner's choice). Read-only
+  (`services/costs.ts`, `costs.summary`/`costs.item`), no schema or sync change. Tests: `test/costs.test.ts`,
+  `packages/core/src/money/margin.test.ts`. Built in branch `item-cost-history` from `main` after barcode labels;
+  merging with step 5 touches `Purchases.tsx`, `lines.tsx`, `reports.ts`, `Reports.tsx`, i18n and docs.
 - **Barcode labels (2026-12-14)**, DECISIONS T45–T49: item form → **Generate** (توليد) creates an unused in-store
   EAN-13 for a unit; **Save & print label**. Item list → tick items → **Print labels**: template (with an exact preview),
   unit and quantity per item, label printer or A4 sheet. Settings → Printing: **Label printer** (Windows driver / TSPL /

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Callout, Empty } from './ui';
 import { Icon } from './icons';
@@ -15,7 +15,7 @@ export interface ItemLine {
 }
 
 /** The item-line editor used by purchases and stock documents: a search box over a table of lines. */
-export function ItemLines({ lines, onChange, valueLabel, showUnit = true, showValue = true, emptyText }: { lines: ItemLine[]; onChange: (l: ItemLine[]) => void; valueLabel: string; showUnit?: boolean; showValue?: boolean; emptyText?: string }) {
+export function ItemLines({ lines, onChange, valueLabel, showUnit = true, showValue = true, emptyText, hint }: { lines: ItemLine[]; onChange: (l: ItemLine[]) => void; valueLabel: string; showUnit?: boolean; showValue?: boolean; emptyText?: string; /** Shown under a line's value input (e.g. the last purchase cost). */ hint?: (line: ItemLine, index: number) => ReactNode }) {
   const { t } = useTranslation();
   const [err, setErr] = useState<string | null>(null);
   const add = async (hit: { itemId: string; unitId?: string }) => {
@@ -59,7 +59,7 @@ export function ItemLines({ lines, onChange, valueLabel, showUnit = true, showVa
                   </td>
                 )}
                 <td><input className="input input-sm num text-center" aria-label={t('common.qty')} value={l.qty} onFocus={(e) => e.target.select()} onChange={(e) => set(i, { qty: e.target.value })} /></td>
-                {showValue && <td><input className="input input-sm num text-center" aria-label={valueLabel} value={l.value} onChange={(e) => set(i, { value: e.target.value })} /></td>}
+                {showValue && <td><input className="input input-sm num text-center" aria-label={valueLabel} value={l.value} onChange={(e) => set(i, { value: e.target.value })} />{hint?.(l, i)}</td>}
                 <td><button className="btn btn-ghost btn-sm btn-icon opacity-60 group-hover:opacity-100 hover:!text-red-600" aria-label={t('common.delete')} onClick={() => onChange(lines.filter((_, j) => j !== i))}><Icon name="trash" /></button></td>
               </tr>
             ))}

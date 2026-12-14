@@ -33,6 +33,7 @@ import { listAccounts } from '../services/accounts';
 import { setupNewShop } from '../services/setup';
 import { enrol, finishJoin } from '../services/sync';
 import * as repricing from '../services/repricing';
+import * as costs from '../services/costs';
 
 const id = z.object({ id: z.string().min(1) });
 const token = z.string().nullable().optional();
@@ -149,6 +150,8 @@ export const METHODS: Record<string, Method> = {
     rt.ctx.require('catalog.edit');
     return catalog.rebuildSearchIndex(rt.ctx);
   }),
+  'costs.summary': m(z.object({ itemIds: z.array(z.string().min(1)).max(500) }), (rt, a) => costs.costSummaries(rt.ctx, a.itemIds)),
+  'costs.item': m(id, (rt, a) => costs.itemCostDetail(rt.ctx, a.id)),
   'categories.list': m(z.undefined(), (rt) => catalog.listCategories(rt.ctx)),
   'categories.save': m(any, (rt, a) => catalog.saveCategory(rt.ctx, a)),
   'categories.delete': m(id, (rt, a) => catalog.deleteCategory(rt.ctx, a.id)),
