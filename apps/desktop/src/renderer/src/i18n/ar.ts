@@ -71,7 +71,7 @@ const ar = {
   },
   catalog: {
     deleteTitle: 'حذف المادة؟', deleteBody: 'ستُحذف «{{name}}». إذا كانت مستخدمة في فواتير فستُعطَّل بدلاً من حذفها.', deleteCategoryTitle: 'حذف التصنيف؟', deleteCategoryBody: 'سيُحذف التصنيف «{{name}}».',
-    title: 'المواد', newItem: 'مادة جديدة', category: 'التصنيف', categories: 'التصنيفات', tax: 'الضريبة %', minQty: 'الحد الأدنى', maxQty: 'الحد الأعلى',
+    title: 'المواد', newItem: 'مادة جديدة', allCategories: 'كل التصنيفات', filterLow: 'تحت الحد الأدنى', filterNegative: 'مخزون سالب', shown: 'المعروض: {{n}}', category: 'التصنيف', categories: 'التصنيفات', tax: 'الضريبة %', minQty: 'الحد الأدنى', maxQty: 'الحد الأعلى',
     units: 'الوحدات', base: 'أساسية', factor: 'عدد القطع', barcodes: 'الباركود (افصل بفاصلة)', prices: 'الأسعار', level: 'الشريحة', stock: 'المخزون',
     deactivated: 'المادة مستخدمة في مستندات فتم تعطيلها بدلاً من حذفها', labels: 'طباعة ملصقات', copies: 'النسخ', layout: 'التنسيق', newCategory: 'تصنيف جديد', parent: 'التصنيف الأب',
     addUnit: 'إضافة وحدة', batch: 'تتبع الدفعات', serial: 'تتبع الأرقام التسلسلية', count: '{{n}} مادة',
@@ -96,7 +96,7 @@ const ar = {
     retailPrice: 'سعر المفرق', marginOnNew: 'الهامش على الكلفة الجديدة', editPrice: 'تعديل السعر', later: 'تم',
     lineLast: 'آخر كلفة {{amount}}', lineAvg: 'متوسط الكلفة {{amount}}',
   },
-  parties: { title: 'العملاء والموردون', customer: 'زبون', supplier: 'مورد', both: 'زبون ومورد', kind: 'النوع', phone: 'الهاتف', address: 'العنوان', creditLimit: 'سقف الدين ($)', balances: 'الأرصدة', statement: 'كشف الحساب', newParty: 'جديد', receivable: 'مدين لنا', payable: 'دائن لنا',
+  parties: { withBalance: 'لهم رصيد', limitOf: 'سقف الدين {{limit}}', title: 'العملاء والموردون', customer: 'زبون', supplier: 'مورد', both: 'زبون ومورد', kind: 'النوع', phone: 'الهاتف', address: 'العنوان', creditLimit: 'سقف الدين ($)', balances: 'الأرصدة', statement: 'كشف الحساب', newParty: 'جديد', receivable: 'مدين لنا', payable: 'دائن لنا',
     customers: 'العملاء', suppliers: 'الموردون', addAsNew: 'إضافة «{{name}}» كزبون جديد', addPhoneAsNew: 'إضافة زبون جديد برقم {{phone}}', saveAndSelect: 'حفظ واختيار',
     quickHint: 'الاسم يكفي، والهاتف اختياري. أكمل البيانات لاحقاً من شاشة العملاء.', samePhone: 'هذا الرقم مسجل لزبون', useExisting: 'اختياره', codeAuto: 'تلقائي', newCustomer: 'زبون جديد', newSupplier: 'مورد جديد', searchPlaceholder: 'ابحث بالاسم أو الرمز أو الهاتف', owesUs: 'عليه لنا', weOwe: 'له علينا', settled: 'لا رصيد', emptyHint: 'أضف العملاء الذين يشترون بالدين والموردين الذين تشتري منهم.' },
   purchases: { title: 'المشتريات', purchase: 'فاتورة شراء', return: 'مرتجع شراء', supplier: 'المورد', supplierInvoice: 'رقم فاتورة المورد', unitCost: 'كلفة الوحدة', paid: 'المدفوع', onCredit: 'على الحساب', post: 'حفظ', rate: 'سعر الصرف للفاتورة',
@@ -116,6 +116,7 @@ const ar = {
   rates: { title: 'سعر الصرف', current: 'السعر الحالي', newRate: 'السعر الجديد (ليرة جديدة/دولار)', set: 'تغيير السعر', confirmTitle: 'تأكيد تغيير السعر', old: 'القديم', new: 'الجديد', change: 'التغير', impact: 'أثر التغيير', flagged: 'مواد هامشها تحت الحد', unrealised: 'فرق تقييم الليرة', history: 'سجل الأسعار', note: 'ملاحظة', setBy: 'بواسطة' ,
     reprice: 'إعادة تسعير مواد الليرة', byPercent: 'بنسبة مئوية', toMargin: 'لاستعادة هامش على الكلفة', value: 'النسبة %', preview: 'معاينة', apply: 'تطبيق', repriced: 'تم تحديث {{n}} سعر', noChanges: 'لا توجد أسعار تتغير', oldPrice: 'السعر الحالي', newPrice: 'السعر الجديد', level: 'الشريحة', hint: 'أسعار الليرة ومعادلات الدولار تُحسب من هذا السعر. يُسجّل كل تغيير مع اسم من غيّره.', repriceHint: 'بعد تغيير السعر، حدّث أسعار المواد المسعّرة بالليرة دفعة واحدة مع معاينة قبل التطبيق.' },
   reports: {
+    find: 'ابحث عن تقرير', groupRecent: 'المستخدمة مؤخراً',
     title: 'التقارير', run: 'عرض', view: 'العرض', viewUsd: 'بالدولار', viewSypDoc: 'بالليرة بسعر المستندات', viewSypAt: 'بالليرة بسعر محدد', rateFor: 'السعر', xlsx: 'Excel', pdf: 'PDF',
     item: 'المادة', party: 'الطرف', opening_balance: 'الرصيد الافتتاحي', current_earnings: 'أرباح الفترة الحالية', totals: 'المجاميع', exported: 'تم التصدير إلى {{file}}',
     sales_by_day: 'المبيعات حسب اليوم', sales_by_cashier: 'المبيعات حسب الكاشير', sales_by_item: 'المبيعات حسب المادة', sales_by_category: 'المبيعات حسب التصنيف', sales_by_customer: 'المبيعات حسب الزبون',

@@ -142,7 +142,7 @@ export const METHODS: Record<string, Method> = {
 
   /* ---------------- Catalog ---------------- */
   'catalog.search': m(z.object({ query: z.string().max(200), limit: z.number().int().optional(), priceLevelId: z.string().nullable().optional(), includeInactive: z.boolean().optional() }), (rt, a) => catalog.searchItems(rt.ctx, a)),
-  'catalog.list': m(any, (rt, a) => catalog.listItems(rt.ctx, (a ?? {}) as Parameters<typeof catalog.listItems>[1])),
+  'catalog.list': m(catalog.listItemsInput, (rt, a) => catalog.listItems(rt.ctx, a)),
   'catalog.count': m(z.undefined(), (rt) => catalog.countItems(rt.ctx)),
   'catalog.get': m(id, (rt, a) => catalog.getItem(rt.ctx, a.id)),
   'catalog.barcode': m(z.object({ code: z.string().max(64) }), (rt, a) => catalog.lookupBarcode(rt.ctx, a.code)),

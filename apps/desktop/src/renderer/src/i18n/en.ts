@@ -70,7 +70,7 @@ const en: Strings = {
   },
   catalog: {
     deleteTitle: 'Delete this item?', deleteBody: '“{{name}}” will be deleted. If it has been used on invoices it is switched off instead.', deleteCategoryTitle: 'Delete this category?', deleteCategoryBody: 'The category “{{name}}” will be deleted.',
-    title: 'Items', newItem: 'New item', category: 'Category', categories: 'Categories', tax: 'Tax %', minQty: 'Minimum', maxQty: 'Maximum',
+    title: 'Items', newItem: 'New item', allCategories: 'All categories', filterLow: 'Below minimum', filterNegative: 'Negative stock', shown: 'Shown: {{n}}', category: 'Category', categories: 'Categories', tax: 'Tax %', minQty: 'Minimum', maxQty: 'Maximum',
     units: 'Units', base: 'Base', factor: 'Pieces', barcodes: 'Barcodes (comma separated)', prices: 'Prices', level: 'Level', stock: 'Stock',
     deactivated: 'The item is used in documents, so it was deactivated instead of deleted', labels: 'Print labels', copies: 'Copies', layout: 'Layout', newCategory: 'New category', parent: 'Parent',
     addUnit: 'Add unit', batch: 'Track batches', serial: 'Track serial numbers', count: '{{n}} items',
@@ -95,7 +95,7 @@ const en: Strings = {
     retailPrice: 'Retail price', marginOnNew: 'Margin on new cost', editPrice: 'Edit price', later: 'Done',
     lineLast: 'Last cost {{amount}}', lineAvg: 'Average cost {{amount}}',
   },
-  parties: { title: 'Customers & suppliers', customer: 'Customer', supplier: 'Supplier', both: 'Both', kind: 'Kind', phone: 'Phone', address: 'Address', creditLimit: 'Credit limit ($)', balances: 'Balances', statement: 'Statement', newParty: 'New', receivable: 'Owes us', payable: 'We owe',
+  parties: { withBalance: 'With a balance', limitOf: 'Credit limit {{limit}}', title: 'Customers & suppliers', customer: 'Customer', supplier: 'Supplier', both: 'Both', kind: 'Kind', phone: 'Phone', address: 'Address', creditLimit: 'Credit limit ($)', balances: 'Balances', statement: 'Statement', newParty: 'New', receivable: 'Owes us', payable: 'We owe',
     customers: 'Customers', suppliers: 'Suppliers', addAsNew: 'Add “{{name}}” as a new customer', addPhoneAsNew: 'Add a new customer with number {{phone}}', saveAndSelect: 'Save and select',
     quickHint: 'A name is enough; the phone is optional. Complete the details later on the Customers screen.', samePhone: 'This number belongs to', useExisting: 'Use them', codeAuto: 'Automatic', newCustomer: 'New customer', newSupplier: 'New supplier', searchPlaceholder: 'Search by name, code or phone', owesUs: 'Owes us', weOwe: 'We owe', settled: 'Settled', emptyHint: 'Add customers who buy on account and the suppliers you buy from.' },
   purchases: { title: 'Purchases', purchase: 'Purchase invoice', return: 'Purchase return', supplier: 'Supplier', supplierInvoice: "Supplier's invoice no.", unitCost: 'Unit cost', paid: 'Paid', onCredit: 'On account', post: 'Save', rate: 'Invoice exchange rate',
@@ -115,6 +115,7 @@ const en: Strings = {
   rates: { title: 'Exchange rate', current: 'Current rate', newRate: 'New rate (new SYP per USD)', set: 'Change rate', confirmTitle: 'Confirm rate change', old: 'Old', new: 'New', change: 'Change', impact: 'Impact', flagged: 'Items with margin below the threshold', unrealised: 'SYP revaluation', history: 'Rate history', note: 'Note', setBy: 'By' ,
     reprice: 'Reprice SYP-priced items', byPercent: 'By a percentage', toMargin: 'To restore a margin over cost', value: 'Percent %', preview: 'Preview', apply: 'Apply', repriced: '{{n}} prices updated', noChanges: 'No prices would change', oldPrice: 'Current price', newPrice: 'New price', level: 'Price level', hint: 'SYP prices and USD equivalents are worked out from this rate. Every change is logged with who made it.', repriceHint: 'After a rate change, update SYP-priced items in one go, with a preview before applying.' },
   reports: {
+    find: 'Find a report', groupRecent: 'Recently used',
     title: 'Reports', run: 'Run', view: 'View', viewUsd: 'In USD', viewSypDoc: "In SYP at documents' rates", viewSypAt: 'In SYP at a chosen rate', rateFor: 'Rate', xlsx: 'Excel', pdf: 'PDF',
     item: 'Item', party: 'Party', opening_balance: 'Opening balance', current_earnings: 'Current period earnings', totals: 'Totals', exported: 'Exported to {{file}}',
     sales_by_day: 'Sales by day', sales_by_cashier: 'Sales by cashier', sales_by_item: 'Sales by item', sales_by_category: 'Sales by category', sales_by_customer: 'Sales by customer',

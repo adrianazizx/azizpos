@@ -224,6 +224,10 @@ test('tour every screen', async () => {
   await nav('اليوم', '08a-home');
   await nav('الوردية', '08-shift');
   await nav('المواد', '09-catalog');
+  await page.getByRole('radio', { name: 'تحت الحد الأدنى' }).click();
+  await expect(page.getByText('المعروض:')).toBeVisible();
+  await shot('09b-catalog-low');
+  await page.getByRole('radio', { name: 'الكل' }).first().click();
   await page.getByText('زيت زيتون ١ لتر').first().click();
   await shot('10-item-editor');
   await page.keyboard.press('Escape');

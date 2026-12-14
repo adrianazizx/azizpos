@@ -13,6 +13,7 @@ export interface ItemHit {
   nameEn: string | null;
   active: boolean;
   stockQtyE3: number;
+  minQtyE3: number | null;
   basePrice: { currency: 'USD' | 'SYP'; priceE4: number } | null;
 }
 

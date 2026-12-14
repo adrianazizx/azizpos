@@ -1,11 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { parseRate } from '@azizpos/core';
+import { divRound, normalizeArabic, parseRate } from '@azizpos/core';
 import { call } from '../api';
 import { useApp } from '../state';
 import { useNavParams } from '../nav';
 import { bps, date, dateTime, dayText, money, qty as fmtQty, rate as fmtRate, unitPrice } from '../lib/format';
-import { Badge, Empty, Field, PickerButton, Segmented, useAction, useToast } from '../components/ui';
+import { Badge, Empty, Field, PickerButton, SearchInput, Segmented, SortTh, Stat, sortRows, useAction, useToast, type SortState } from '../components/ui';
+import { BarChart } from '../components/BarChart';
 import { Icon, type IconName } from '../components/icons';
 import { ItemSearch, PartyPicker, itemDetail, type PartyRow } from '../components/pickers';
 import { DocumentDialog } from './DocumentDialog';
@@ -35,6 +36,21 @@ interface Result {
   totals?: Record<string, number>;
 }
 
+/** Reports opened lately, newest first (this till only). */
+const RECENT_KEY = 'azizpos.reports.recent';
+const readRecent = (): string[] => {
+  try {
+    const v: unknown = JSON.parse(localStorage.getItem(RECENT_KEY) ?? '[]');
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').slice(0, 5) : [];
+  } catch {
+    return [];
+  }
+};
+const TILE_COLS: Record<number, string> = { 1: 'grid-cols-2', 2: 'grid-cols-2', 3: 'grid-cols-3', 4: 'grid-cols-4', 5: 'grid-cols-5' };
+/** Text and dates read in the page's direction (an Arabic date carries direction marks); numbers are LTR, at the end. */
+const cellClass = (kind: string) => (kind === 'text' ? '' : kind === 'date' || kind === 'datetime' ? 'whitespace-nowrap' : 'num text-end');
+const NUMERIC = new Set(['money', 'qty', 'int', 'bps', 'rate', 'unit_amount', 'datetime']);
+
 const toDate = (s: string, end = false) => (s ? new Date(`${s}T${end ? '23:59:59' : '00:00:00'}`).getTime() : null);
 const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const PRESETS: Record<'today' | 'thisMonth' | 'lastMonth', () => [string, string]> = {
@@ -55,7 +71,21 @@ export function Reports() {
   const act = useAction();
   const toast = useToast();
   const { report } = useNavParams();
-  const [id, setId] = useState(() => report ?? 'sales_by_day');
+  const [id, setIdState] = useState(() => report ?? 'sales_by_day');
+  const [recent, setRecent] = useState<string[]>(readRecent);
+  const [find, setFind] = useState('');
+  const [sort, setSort] = useState<SortState<string> | null>(null);
+  const setId = (r: string) => {
+    setIdState(r);
+    setSort(null);
+    const next = [r, ...recent.filter((x) => x !== r)].slice(0, 5);
+    setRecent(next);
+    try {
+      localStorage.setItem(RECENT_KEY, JSON.stringify(next));
+    } catch {
+      /* the list is only a convenience */
+    }
+  };
   const [[from, to], setRange] = useState<[string, string]>(PRESETS.thisMonth);
   const [view, setView] = useState<'usd' | 'syp_doc' | 'syp_at'>('usd');
   const [viewRate, setViewRate] = useState('');
@@ -126,13 +156,42 @@ export function Reports() {
       if (file) toast(t('reports.exported', { file }));
     });
 
+  // The report list: a search over the names, and the reports opened lately on top.
+  const navGroups = useMemo(() => {
+    const needle = normalizeArabic(find.trim().toLowerCase());
+    const all = new Set(GROUPS.flatMap((g) => g.ids));
+    if (needle) return GROUPS.map((g) => ({ ...g, ids: g.ids.filter((r) => normalizeArabic(t(`reports.${r}`).toLowerCase()).includes(needle)) })).filter((g) => g.ids.length > 0);
+    const rec = recent.filter((r) => all.has(r));
+    return rec.length ? [{ key: 'groupRecent', icon: 'clock' as IconName, ids: rec }, ...GROUPS] : GROUPS;
+  }, [find, recent, t]);
+
+  // Summary tiles from the totals the report returns; margin where profit and sales are both there.
+  const tiles = useMemo(() => {
+    if (!res?.totals) return [];
+    const cols = res.columns.filter((c) => c.key in (res.totals ?? {}) && c.kind !== 'int').slice(0, 4);
+    // Only reports about money get tiles; a lone quantity repeats the totals row.
+    if (!cols.some((c) => c.kind === 'money')) return [];
+    const out = cols.map((c) => ({ key: c.key, label: t(c.label), value: cell(c, { [c.key]: res.totals?.[c.key] }), tone: c.key === 'profit' ? ((res.totals?.profit ?? 0) < 0 ? 'bad' : 'good') : undefined }));
+    const sales = res.totals.sales;
+    const profit = res.totals.profit;
+    if (sales && profit !== undefined && out.length < 5) out.push({ key: 'margin', label: t('reports.col.margin'), value: bps(Number(divRound(BigInt(profit) * 10_000n, BigInt(sales), 'down'))), tone: undefined });
+    return out;
+  }, [res, fmt]);
+  const salesCol = res?.columns.find((c) => c.key === 'sales');
+  const chart = res && id === 'sales_by_day' && salesCol && res.rows.length >= 2 && res.rows.length <= 62
+    ? res.rows.map((r) => ({ key: String(r.label), label: String(Number(String(r.label).slice(8, 10))), title: dayText(String(r.label), fmt.lang), value: Number(r.sales) || 0 }))
+    : null;
+  const rows = res ? sortRows(res.rows, sort, (r, k) => { const c = res.columns.find((x) => x.key === k); const v = r[k]; return c && NUMERIC.has(c.kind) && v !== null && v !== undefined && v !== '' ? Number(v) : v === null || v === undefined ? null : String(v); }) : [];
+
   const preset = (Object.keys(PRESETS) as (keyof typeof PRESETS)[]).find((k) => { const [a, b] = PRESETS[k](); return a === from && b === to; });
   const hasTotals = !!res?.totals && Object.keys(res.totals).length > 0;
 
   return (
     <div className="mx-auto grid max-w-[1400px] grid-cols-[248px_minmax(0,1fr)] items-start gap-6">
       <nav className="sticky top-0 space-y-4">
-        {GROUPS.map((g) => (
+        <SearchInput className="w-full" value={find} onChange={setFind} placeholder={t('reports.find')} />
+        {navGroups.length === 0 && <div className="px-2.5 text-[13px] text-ink-500">{t('common.none')}</div>}
+        {navGroups.map((g) => (
           <div key={g.key}>
             <div className="mb-1 flex items-center gap-2 px-2.5 text-[11px] font-semibold tracking-wide text-ink-400"><Icon name={g.icon} className="size-3.5" />{t(`reports.${g.key}`)}</div>
             <div className="flex flex-col gap-px">
@@ -193,6 +252,17 @@ export function Reports() {
           </div>
         </div>
 
+        {res && res.rows.length > 0 && tiles.length > 0 && (
+          <div className={`grid gap-3 ${TILE_COLS[tiles.length] ?? 'grid-cols-4'}`}>
+            {tiles.map((x) => <Stat key={x.key} label={x.label} value={x.value} tone={x.tone as 'good' | 'bad' | undefined} />)}
+          </div>
+        )}
+        {chart && salesCol && (
+          <div className="card">
+            <BarChart label={t(`reports.${id}`)} bars={chart} format={(v) => cell(salesCol, { [salesCol.key]: v })} height={140} />
+          </div>
+        )}
+
         <div className="card-flush">
           {!res ? (
             <Empty icon="chart" text={t(`reports.${id}`)} hint={t('reports.runHint')} />
@@ -201,13 +271,13 @@ export function Reports() {
           ) : (
             <div className="max-h-[calc(100vh-330px)] overflow-auto">
               <table className="tbl">
-                <thead><tr>{res.columns.map((c) => <th key={c.key} className={c.kind === 'text' ? '' : 'text-end'}>{t(c.label)}</th>)}</tr></thead>
+                <thead><tr>{res.columns.map((c) => <SortTh key={c.key} k={c.key} sort={sort} onSort={setSort} className={cellClass(c.kind).replace('num', '').trim()}>{t(c.label)}</SortTh>)}</tr></thead>
                 <tbody>
-                  {res.rows.map((r, i) => <tr key={i}>{res.columns.map((c) => <td key={c.key} className={c.kind === 'text' ? '' : 'num text-end'}>{docLink(c, r) ?? cell(c, r)}</td>)}</tr>)}
+                  {rows.map((r, i) => <tr key={i}>{res.columns.map((c) => <td key={c.key} className={cellClass(c.kind)}>{docLink(c, r) ?? cell(c, r)}</td>)}</tr>)}
                 </tbody>
                 {hasTotals && (
                   <tfoot className="sticky bottom-0">
-                    <tr>{res.columns.map((c, i) => <td key={c.key} className={c.kind === 'text' ? '' : 'num text-end'}>{c.key in (res.totals ?? {}) ? cell(c, { [c.key]: res.totals?.[c.key] }) : i === 0 ? t('reports.totals') : ''}</td>)}</tr>
+                    <tr>{res.columns.map((c, i) => <td key={c.key} className={cellClass(c.kind)}>{c.key in (res.totals ?? {}) ? cell(c, { [c.key]: res.totals?.[c.key] }) : i === 0 ? t('reports.totals') : ''}</td>)}</tr>
                   </tfoot>
                 )}
               </table>
