@@ -27,6 +27,8 @@ const ar = {
   login: { title: 'تسجيل الدخول', user: 'المستخدم', password: 'كلمة المرور', pin: 'رمز PIN', usePin: 'استخدام PIN', usePassword: 'استخدام كلمة المرور', signIn: 'دخول', chooseUser: 'اختر حسابك ثم أدخل رمزك', tagline: 'نقاط البيع والحسابات بالدولار والليرة — تعمل بدون إنترنت' },
   approval: { title: 'موافقة المدير', body: 'هذه العملية تحتاج صلاحية: {{permission}}', manager: 'المدير', secret: 'PIN أو كلمة المرور', approve: 'موافقة' },
   sale: {
+    lastSale: 'الفاتورة {{number}}', openInvoice: 'عرض', clearTitle: 'مسح الفاتورة الحالية؟', clearBody: 'ستُحذف الأسطر ({{n}}) من هذه الفاتورة. لحفظها لوقت لاحق استخدم «تعليق» (F5).',
+    rateChangedSince: 'تغير سعر الصرف منذ آخر مرة فُتحت فيها هذه الفاتورة ({{old}} ← {{new}}). تمت إعادة التسعير.',
     scan: 'امسح الباركود أو ابحث باسم المادة أو رمزها', customer: 'الزبون', walkIn: 'زبون نقدي', currency: 'عملة الفاتورة', priceLevel: 'شريحة السعر',
     item: 'المادة', unitPrice: 'سعر الوحدة', discount: 'حسم', lineTotal: 'المجموع', subtotal: 'المجموع', discounts: 'الحسومات', tax: 'الضريبة',
     total: 'الإجمالي', equivalent: 'المعادل', pay: 'الدفع', park: 'تعليق', parked: 'المعلقة', clear: 'مسح', returns: 'مرتجع',
@@ -46,7 +48,7 @@ const ar = {
   ret: { title: 'مرتجع مبيع', invoice: 'رقم الفاتورة', find: 'بحث', sold: 'المباع', returned: 'المرتجع سابقاً', returnQty: 'كمية الإرجاع', refund: 'المبلغ المسترد', toAccount: 'خصم من حساب الزبون', post: 'حفظ المرتجع', hint: 'اكتب رقم الفاتورة الأصلية أو امسحه من الإيصال.', findTitle: 'ابحث عن الفاتورة', payInFull: 'رد المبلغ كاملاً',
     paid: 'المدفوع على الفاتورة', onCredit: 'بالدين على الحساب', refundedBefore: 'نقد مسترد سابقاً', cashLimit: 'أقصى ما يُرد نقداً', payPaid: 'رد المدفوع ({{amount}})',
     toAccountRest: 'يُخصم من حساب الزبون', overLimit: 'دفع الزبون {{amount}} فقط على هذه الفاتورة، فلا يمكن رد أكثر منه نقداً. الباقي يُخصم من حسابه.' },
-  parkedDlg: { title: 'الفواتير المعلقة', resume: 'استئناف', void: 'إلغاء', label: 'اسم (اختياري)', lines: '{{n}} مواد', empty: 'لا توجد فواتير معلقة', unnamed: 'بدون اسم' },
+  parkedDlg: { title: 'الفواتير المعلقة', resume: 'استئناف', void: 'إلغاء', label: 'اسم (اختياري)', lines: '{{n}} مواد', empty: 'لا توجد فواتير معلقة', unnamed: 'بدون اسم', voidTitle: 'إلغاء الفاتورة المعلقة؟', voidBody: 'ستُحذف «{{name}}» ({{n}} مواد) ولا يمكن استرجاعها.' },
   shift: {
     title: 'الوردية', open: 'فتح وردية', close: 'إغلاق الوردية', counted: 'المعدود', expected: 'المتوقع', variance: 'الفرق', opening: 'افتتاحي', movement: 'الحركة',
     countUsd: 'المعدود بالدولار', countSyp: 'المعدود بالليرة', confirmRate: 'أؤكد سعر الصرف {{rate}}', xReport: 'تقرير X', zReport: 'تقرير Z', sales: 'المبيعات',
@@ -57,6 +59,7 @@ const ar = {
     printFailed: 'لم يُطبع تقرير Z: {{error}}', printed: 'أُرسل التقرير إلى الطابعة',
   },
   catalog: {
+    deleteTitle: 'حذف المادة؟', deleteBody: 'ستُحذف «{{name}}». إذا كانت مستخدمة في فواتير فستُعطَّل بدلاً من حذفها.', deleteCategoryTitle: 'حذف التصنيف؟', deleteCategoryBody: 'سيُحذف التصنيف «{{name}}».',
     title: 'المواد', newItem: 'مادة جديدة', category: 'التصنيف', categories: 'التصنيفات', tax: 'الضريبة %', minQty: 'الحد الأدنى', maxQty: 'الحد الأعلى',
     units: 'الوحدات', base: 'أساسية', factor: 'عدد القطع', barcodes: 'الباركود (افصل بفاصلة)', prices: 'الأسعار', level: 'الشريحة', stock: 'المخزون',
     deactivated: 'المادة مستخدمة في مستندات فتم تعطيلها بدلاً من حذفها', labels: 'طباعة ملصقات', copies: 'النسخ', layout: 'التنسيق', newCategory: 'تصنيف جديد', parent: 'التصنيف الأب',
@@ -74,6 +77,7 @@ const ar = {
     adjustmentHint: 'تصحيح كمية مادة: اكتب الكمية بالموجب للزيادة وبالسالب للنقص (مثلاً ‎-5‎).', openingHint: 'كميات البضاعة الموجودة عند بدء استخدام البرنامج، مع كلفتها.',
     transferHint: 'نقل بضاعة من مستودع إلى آخر.', stocktakeHint: 'حمّل ورقة الجرد، أدخل الكميات المعدودة، ثم عاين الفروقات قبل الترحيل.', defaultWh: 'المستودع الافتراضي', emptyLines: 'امسح باركود أو ابحث لإضافة المواد.' },
   vouchers: {
+    yearEndConfirm: 'سيُرحَّل قيد إقفال السنة حتى {{date}} (تُنقل الإيرادات والمصاريف إلى الأرباح المحتجزة) ويُقفل كل ما قبل هذا التاريخ. لا يمكن التراجع عن القيد.',
     title: 'السندات', receipt: 'سند قبض', payment: 'سند دفع', expense: 'سند مصروف', transfer: 'تحويل صندوق', exchange: 'صرافة عملة', journal: 'قيد يدوي', opening: 'أرصدة افتتاحية',
     ledger: 'الحساب', balanceCurrency: 'عملة الرصيد', account: 'الحساب', debit: 'مدين', credit: 'دائن', fromBox: 'من صندوق', toBox: 'إلى صندوق', give: 'نعطي', receive: 'نستلم',
     gain: 'ربح/خسارة صرف', revalue: 'ترحيل فروقات التقييم', unrealised: 'فروقات غير محققة', yearEnd: 'إقفال السنة', lockDate: 'تاريخ القفل', post: 'ترحيل', addLine: 'إضافة سطر',
@@ -106,6 +110,18 @@ const ar = {
     kind: { cash: 'صندوق', receivable: 'زبون', payable: 'مورد' },
   },
   settings: {
+    roundUp: 'للأعلى', technical: 'تفاصيل تقنية', conflictDuplicate: 'نفس {{field}} في سجلين',
+    conflictKind: { local_reject: 'رفضه هذا الجهاز', rejected_change: 'رفضه الخادم' },
+    conflictField: { code: 'الرمز', barcode: 'الباركود', username: 'اسم المستخدم', number: 'الرقم', phone: 'الهاتف' },
+    entity: {
+      branches: 'الفروع', warehouses: 'المستودعات', devices: 'الأجهزة', accounts: 'الحسابات', cash_boxes: 'الصناديق', settings: 'الإعدادات', roles: 'الأدوار', users: 'المستخدمون',
+      parties: 'العملاء والموردون', categories: 'التصنيفات', items: 'المواد', item_units: 'وحدات المواد', barcodes: 'الباركودات', price_levels: 'شرائح الأسعار', prices: 'الأسعار',
+      exchange_rates: 'أسعار الصرف', documents: 'المستندات', document_lines: 'أسطر المستندات', document_payments: 'دفعات المستندات', stock_movements: 'حركات المخزون',
+      journal_entries: 'القيود', journal_lines: 'أسطر القيود', shifts: 'الورديات', cash_counts: 'عدّ النقد', audit_log: 'سجل العمليات', sync_conflicts: 'التعارضات',
+    },
+    field: { cost: 'الكلفة', quantity: 'الكمية الافتتاحية', balanceUsd: 'الرصيد الافتتاحي ($)', balanceSyp: 'الرصيد الافتتاحي (ل.س)' },
+    updateState: { idle: 'لا يوجد تحديث', checking: 'جارٍ البحث عن تحديث', available: 'يوجد تحديث', downloading: 'جارٍ التنزيل', ready: 'جاهز للتثبيت', error: 'خطأ في التحديث' },
+    backupKind: { auto: 'تلقائي', manual: 'يدوي', 'pre-migration': 'قبل الترقية', 'shift-close': 'إغلاق وردية', 'pre-restore': 'قبل الاستعادة' },
     title: 'الإعدادات', shop: 'المتجر', currency: 'العملات', printing: 'الطباعة', backup: 'النسخ الاحتياطي', sync: 'المزامنة', users: 'المستخدمون', roles: 'الأدوار', import: 'استيراد البيانات', books: 'الحسابات', updates: 'التحديثات',
     address: 'العنوان', phone: 'الهاتف', footer: 'تذييل الإيصال', logo: 'الشعار', sypUnit: 'عرض الليرة', sypNew: 'ليرة جديدة (288.00)', sypOld: 'ليرة قديمة (28,800)', digits: 'الأرقام', latn: '0123456789', arab: '٠١٢٣٤٥٦٧٨٩',
     priceStep: 'تقريب أسعار الليرة', cashStep: 'تقريب النقد بالليرة', direction: 'اتجاه التقريب', nearest: 'الأقرب', customerFavour: 'لصالح الزبون', shopFavour: 'لصالح المتجر', marginThreshold: 'حد تنبيه الهامش %',
@@ -140,6 +156,10 @@ const ar = {
     'shift.manage': 'إدارة الوردية', 'purchase.post': 'المشتريات', 'stock.adjust': 'تسوية المخزون', 'stocktake.post': 'الجرد', 'catalog.edit': 'تعديل المواد', 'party.edit': 'تعديل العملاء', 'party.create': 'إضافة زبون جديد',
     'voucher.post': 'السندات', 'journal.post': 'القيود', 'lockdate.set': 'تاريخ القفل', 'reports.view': 'التقارير', 'reports.financial': 'التقارير المالية', 'audit.view': 'سجل التدقيق',
     'import.run': 'الاستيراد', 'users.manage': 'إدارة المستخدمين', 'settings.manage': 'الإعدادات', 'backup.create': 'النسخ الاحتياطي', 'backup.restore': 'استعادة النسخ', 'sync.manage': 'المزامنة', 'clock.override': 'تأكيد التاريخ',
+  },
+  why: {
+    addItems: 'أضف مواد أولاً', addLine: 'أضف سطراً أولاً', chooseParty: 'اختر الزبون أو المورد', chooseAccount: 'اختر حساب المصروف', chooseBoxes: 'اختر الصندوقين',
+    chooseStores: 'اختر المستودعين', previewFirst: 'اضغط «معاينة» أولاً', enterCounts: 'أدخل الكميات المعدودة', chooseDate: 'اختر تاريخ الإقفال',
   },
   errors: {
     permission: 'لا تملك صلاحية: {{permission}}', login_failed: 'اسم المستخدم أو كلمة المرور غير صحيحة', login_locked: 'محاولات كثيرة. حاول بعد {{minutes}} دقيقة', not_logged_in: 'يرجى تسجيل الدخول',

@@ -58,13 +58,13 @@ function ShopTab() {
   const s = settings?.shop ?? ({} as Record<string, unknown>);
   const [f, setF] = useState({ nameAr: String(s['shop.nameAr'] ?? ''), nameEn: String(s['shop.nameEn'] ?? ''), address: String(s['shop.address'] ?? ''), phone: String(s['shop.phone'] ?? ''), footer: String(s['shop.receiptFooter'] ?? '') });
   const [pw, setPw] = useState({ current: '', next: '' });
-  const save = async () => {
-    await set('shop.nameAr', f.nameAr);
-    await set('shop.nameEn', f.nameEn);
-    await set('shop.address', f.address);
-    await set('shop.phone', f.phone);
-    await set('shop.receiptFooter', f.footer);
-  };
+  // One save, one "Saved".
+  const save = () =>
+    act(async () => {
+      const fields: [string, string][] = [['shop.nameAr', f.nameAr], ['shop.nameEn', f.nameEn], ['shop.address', f.address], ['shop.phone', f.phone], ['shop.receiptFooter', f.footer]];
+      for (const [key, value] of fields) await call('settings.setShop', { key, value });
+      await refresh();
+    }, t('common.saved'));
   const logo = (file: File | undefined) => {
     if (!file) return;
     const r = new FileReader();
@@ -139,7 +139,7 @@ function CurrencyTab() {
           <Field label={t('settings.priceStep')}>
             <div className="flex gap-2">
               <input className="input num" defaultValue={stepText(price.stepMinor)} onBlur={(e) => { const v = parseStep(e.target.value); if (v && v > 0) void set('currency.priceRounding', { ...price, stepMinor: v }); }} />
-              <select className="input w-40" value={price.mode} onChange={(e) => void set('currency.priceRounding', { ...price, mode: e.target.value })}><option value="nearest">{t('settings.nearest')}</option><option value="up">↑</option></select>
+              <select className="input w-40" value={price.mode} onChange={(e) => void set('currency.priceRounding', { ...price, mode: e.target.value })}><option value="nearest">{t('settings.nearest')}</option><option value="up">{t('settings.roundUp')}</option></select>
             </div>
           </Field>
           <Field label={t('settings.cashStep')}>
@@ -274,7 +274,7 @@ function BackupTab() {
       </Section>
       <Section flush title={t('settings.lastBackups')} icon="calendar">
         {!data?.files.length ? <Empty icon="database" text={t('common.none')} /> : (
-          <table className="tbl"><tbody>{data.files.map((f) => <tr key={f.file}><td className="num text-xs text-ink-600">{f.file}</td><td><Badge>{f.kind}</Badge></td><td className="text-ink-600">{dateTime(f.createdAt, fmt.lang)}</td><td className="num text-end text-ink-500">{Math.ceil(f.sizeBytes / 1024)} KB</td></tr>)}</tbody></table>
+          <table className="tbl"><tbody>{data.files.map((f) => <tr key={f.file}><td className="num text-xs text-ink-600">{f.file}</td><td><Badge>{t(`settings.backupKind.${f.kind}`, { defaultValue: f.kind })}</Badge></td><td className="text-ink-600">{dateTime(f.createdAt, fmt.lang)}</td><td className="num text-end text-ink-500">{Math.ceil(f.sizeBytes / 1024)} KB</td></tr>)}</tbody></table>
         )}
       </Section>
       {confirmFile && (
@@ -301,6 +301,12 @@ function SyncTab() {
   const st = sync?.status?.state;
   const stateLabel = !sync?.enrolled ? t('header.syncOff') : st === 'syncing' ? t('header.syncing') : st === 'offline' ? t('header.offline') : st === 'error' ? t('header.syncError') : st === 'unauthorised' ? t('header.unauthorised') : t('header.synced');
   const tone = !sync?.enrolled ? 'neutral' : st === 'idle' ? 'green' : st === 'syncing' ? 'blue' : st === 'offline' ? 'amber' : 'red';
+  /** "duplicate_barcode" reads as "Same barcode on two records". */
+  const conflictKind = (kind: string) => {
+    const dup = /^duplicate_(.+)$/.exec(kind);
+    if (dup?.[1]) return t('settings.conflictDuplicate', { field: t(`settings.conflictField.${dup[1]}`, { defaultValue: dup[1] }) });
+    return t(`settings.conflictKind.${kind}`, { defaultValue: kind });
+  };
   return (
     <div className="space-y-5">
       <Section
@@ -328,8 +334,15 @@ function SyncTab() {
             <tbody>
               {conflicts.map((c) => (
                 <tr key={c.id}>
-                  <td className="text-ink-600">{dateTime(c.createdAt, fmt.lang)}</td><td>{c.kind}</td><td>{c.entity}</td>
-                  <td className="max-w-80 truncate text-xs text-ink-500">{JSON.stringify(c.details)}</td>
+                  <td className="text-ink-600">{dateTime(c.createdAt, fmt.lang)}</td>
+                  <td>{conflictKind(c.kind)}</td>
+                  <td>{t(`settings.entity.${c.entity}`, { defaultValue: c.entity })}</td>
+                  <td className="max-w-80 text-xs text-ink-500">
+                    <details>
+                      <summary className="cursor-pointer select-none">{t('settings.technical')}</summary>
+                      <pre dir="ltr" className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-all text-start text-[11px]">{JSON.stringify(c.details, null, 2)}</pre>
+                    </details>
+                  </td>
                   <td className="text-end">
                     {c.resolvedAt ? <Badge tone="green" icon="check">{t('settings.resolved')}{c.resolution ? `: ${c.resolution}` : ''}</Badge> : <button className="btn btn-sm" onClick={() => setResolving(c.id)}>{t('settings.resolve')}</button>}
                   </td>
@@ -464,6 +477,12 @@ function RolesTab() {
 
 const ITEM_FIELDS = ['code', 'nameAr', 'nameEn', 'barcode', 'unit', 'category', 'cost', 'price', 'currency', 'quantity', 'minQty'];
 const PARTY_FIELDS = ['code', 'nameAr', 'nameEn', 'phone', 'address', 'balanceUsd', 'balanceSyp', 'creditLimitUsd'];
+/** What each import column is called on screen. */
+const FIELD_LABELS: Record<string, string> = {
+  code: 'common.code', nameAr: 'common.nameAr', nameEn: 'common.nameEn', barcode: 'catalog.barcode', unit: 'common.unit', category: 'catalog.category',
+  cost: 'settings.field.cost', price: 'common.price', currency: 'common.currency', quantity: 'settings.field.quantity', minQty: 'catalog.minQty',
+  phone: 'settings.phone', address: 'settings.address', balanceUsd: 'settings.field.balanceUsd', balanceSyp: 'settings.field.balanceSyp', creditLimitUsd: 'parties.creditLimit',
+};
 
 function ImportTab() {
   const { t } = useTranslation();
@@ -506,7 +525,7 @@ function ImportTab() {
         <Section title={t('settings.mapping')} sub={`${t('settings.rows')}: ${current.rowCount}`} icon="grid">
           <div className="grid grid-cols-4 gap-3">
             {fields.map((f) => (
-              <Field key={f} label={f}>
+              <Field key={f} label={t(FIELD_LABELS[f] ?? f, { defaultValue: f })}>
                 <select className="input" value={mapping[f] ?? ''} onChange={(e) => { const m = { ...mapping }; if (e.target.value === '') delete m[f]; else m[f] = Number(e.target.value); setMapping(m); }}>
                   <option value="">{t('settings.ignore')}</option>
                   {current.headers.map((h, i) => <option key={i} value={i}>{h || `#${i + 1}`}</option>)}
@@ -555,7 +574,7 @@ function UpdatesTab() {
           <div className="num text-start text-[26px] font-bold">{info?.version}</div>
         </div>
         <div className="ms-auto">
-          {state.kind === 'ready' ? <Badge tone="green" icon="check">{t('settings.updateReady', { version: state.version })}</Badge> : state.kind === 'downloading' ? <Badge tone="blue">{`${state.percent ?? 0}%`}</Badge> : state.kind === 'error' ? <Badge tone="red">{state.message}</Badge> : state.kind !== 'idle' ? <Badge>{state.kind}</Badge> : null}
+          {state.kind === 'ready' ? <Badge tone="green" icon="check">{t('settings.updateReady', { version: state.version })}</Badge> : state.kind === 'downloading' ? <Badge tone="blue">{t('settings.updateState.downloading')} <span className="num">{`${state.percent ?? 0}%`}</span></Badge> : state.kind === 'error' ? <Badge tone="red">{t('settings.updateState.error')}{state.message ? `: ${state.message}` : ''}</Badge> : state.kind !== 'idle' ? <Badge>{t(`settings.updateState.${state.kind}`, { defaultValue: state.kind })}</Badge> : null}
         </div>
       </div>
       <div className="mt-4 flex gap-2 border-t border-ink-100 pt-4">

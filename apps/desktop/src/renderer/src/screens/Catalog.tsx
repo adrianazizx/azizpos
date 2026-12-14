@@ -4,7 +4,7 @@ import { parseDecimal } from '@azizpos/core';
 import { call } from '../api';
 import { useApp } from '../state';
 import { parseQty, parseUnitPrice, qty as fmtQty, unitPrice, unitPriceInput } from '../lib/format';
-import { Badge, Check, Dialog, Empty, Field, SearchInput, Toolbar, currencyMark, useAction, useWithApproval } from '../components/ui';
+import { Badge, Check, Dialog, Empty, Field, SearchInput, Toolbar, currencyMark, useAction, useConfirm, useToast, useWithApproval } from '../components/ui';
 import { Icon } from '../components/icons';
 import { forgetItem, itemDetail, type ItemDetail, type ItemHit } from '../components/pickers';
 import { LabelsDialog } from '../components/labels';
@@ -185,11 +185,14 @@ function ItemEditor({ id, onClose, onSaved }: { id: string | null; onClose: () =
       setUnits((us) => us.map((x, j) => (j === i ? { ...x, barcodes: x.barcodes.trim() ? `${x.barcodes.trim()}, ${code}` : code } : x)));
     });
 
+  const confirm = useConfirm();
+  const toast = useToast();
   const remove = () =>
     act(async () => {
       if (!id) return;
+      if (!(await confirm({ title: t('catalog.deleteTitle'), body: t('catalog.deleteBody', { name: f.nameAr }), confirmLabel: t('common.delete'), danger: true }))) return;
       const r = await call<'deleted' | 'deactivated'>('catalog.delete', { id });
-      if (r === 'deactivated') alert(t('catalog.deactivated'));
+      if (r === 'deactivated') toast(t('catalog.deactivated'), 'info');
       onSaved(id);
     });
 
@@ -324,6 +327,7 @@ function ItemEditor({ id, onClose, onSaved }: { id: string | null; onClose: () =
 function CategoriesDialog({ onClose }: { onClose: () => void }) {
   const { t } = useTranslation();
   const act = useAction();
+  const confirm = useConfirm();
   const [rows, setRows] = useState<Category[]>([]);
   const [name, setName] = useState('');
   const [parent, setParent] = useState('');
@@ -348,7 +352,7 @@ function CategoriesDialog({ onClose }: { onClose: () => void }) {
                 <tr key={c.id} className="group">
                   <td className="font-semibold">{c.nameAr}</td>
                   <td className="text-ink-500">{rows.find((p) => p.id === c.parentId)?.nameAr}</td>
-                  <td className="w-12 text-end"><button className="btn btn-ghost btn-sm btn-icon opacity-0 group-hover:opacity-100 hover:!text-red-600" aria-label={t('common.delete')} onClick={() => void act(async () => { await call('categories.delete', { id: c.id }); load(); })}><Icon name="trash" /></button></td>
+                  <td className="w-12 text-end"><button className="btn btn-ghost btn-sm btn-icon opacity-0 group-hover:opacity-100 hover:!text-red-600" aria-label={t('common.delete')} onClick={() => void act(async () => { if (!(await confirm({ title: t('catalog.deleteCategoryTitle'), body: t('catalog.deleteCategoryBody', { name: c.nameAr }), confirmLabel: t('common.delete'), danger: true }))) return; await call('categories.delete', { id: c.id }); load(); })}><Icon name="trash" /></button></td>
                 </tr>
               ))}
             </tbody>

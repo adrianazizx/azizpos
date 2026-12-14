@@ -133,7 +133,9 @@ function TopBar({ screen, setScreen }: { screen: Screen; setScreen: (s: Screen) 
           <span className={`size-2 rounded-full ${shift ? 'bg-emerald-500' : 'bg-ink-300'}`} />
           {shift ? t('header.shiftOpen') : t('header.noShift')}
         </button>
-        <div className={`flex h-9 items-center gap-1.5 rounded-lg px-2 text-[12px] font-medium ${syncTone}`} title={syncTitle}>
+        {/* A till that is not enrolled has nothing to sync: no chip (Settings → Sync still shows it). */}
+        {sync?.enrolled && (
+        <div data-testid="sync-chip" className={`flex h-9 items-center gap-1.5 rounded-lg px-2 text-[12px] font-medium ${syncTone}`} title={syncTitle}>
           <Icon name={!sync?.enrolled || s === 'offline' ? 'cloudOff' : 'cloud'} className={`size-[18px] ${s === 'syncing' ? 'animate-pulse' : ''}`} />
           <span className="hidden xl:inline">{syncLabel}</span>
           {sync?.enrolled && (sync.pending ?? 0) > 0 && <span className="num rounded-full bg-ink-100 px-1.5 text-[11px] text-ink-600">{sync.pending}</span>}
@@ -143,6 +145,7 @@ function TopBar({ screen, setScreen }: { screen: Screen; setScreen: (s: Screen) 
             </button>
           )}
         </div>
+        )}
       </div>
     </header>
   );

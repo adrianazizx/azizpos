@@ -17,6 +17,7 @@ import { tillBoxes } from './shifts';
 import { WAREHOUSE_MAIN_ID } from './setup';
 import { getShopSetting } from './settings';
 import { resolveTracking, trackingFields, type LineTracking } from './tracking';
+import { clearCurrent, loadCurrent, saveCurrent } from './drafts';
 
 const NO_CASH_ROUNDING: CashRoundingConfig = { USD: { stepMinor: 1, direction: 'nearest' }, SYP: { stepMinor: 1, direction: 'nearest' } };
 const currency = z.enum(['USD', 'SYP']);
@@ -181,8 +182,24 @@ export function postPurchaseDocument(ctx: AppContext, raw: unknown, approval?: A
       journal: r.journal,
     });
     ctx.audit(input.kind === 'purchase' ? 'purchase.post' : 'purchase.return', { entity: 'documents', entityId: posted.id, approval: approval ?? null, details: { totalUsd: settlement.total.usd.minor } });
+    clearCurrent(ctx, 'purchase');
     return posted;
   });
+}
+
+/**
+ * The purchase being typed in, kept as the screen's own form state (text as typed) so it survives
+ * moving to another screen or a restart. Posting removes it in the same transaction.
+ */
+export function saveCurrentPurchase(ctx: AppContext, form: Record<string, unknown> | null): void {
+  ctx.require('purchase.post');
+  if (form && JSON.stringify(form).length > 1_000_000) throw new AppError('errors.invalid_input', { detail: 'too large' });
+  saveCurrent(ctx, 'purchase', form);
+}
+
+export function currentPurchase(ctx: AppContext): Record<string, unknown> | null {
+  ctx.require('purchase.post');
+  return loadCurrent(ctx, 'purchase')?.data ?? null;
 }
 
 /* ---------------- Adjustments, opening stock, stocktake ---------------- */
