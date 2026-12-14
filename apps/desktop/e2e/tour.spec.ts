@@ -183,6 +183,25 @@ test('tour every screen', async () => {
   await scan.fill('');
   await page.waitForTimeout(200);
   await shot('05-sale-cart');
+  // A long basket: at 1366×768 at least 12 lines must be visible without scrolling.
+  for (const b of ['6211000000109', '6211000000116', '6211000000055', '6211000000079', '6211000000093', '6211000000024', '6211000000031']) {
+    await scan.fill(b);
+    await scan.press('Enter');
+    await page.waitForTimeout(120);
+  }
+  await page.waitForTimeout(800); // the scanned line's flash fades
+  await shot('05c-sale-long-cart');
+  const fullyVisible = await page.locator('table tbody tr').evaluateAll((rows) => {
+    const box = rows[0]?.closest('.overflow-auto')?.getBoundingClientRect();
+    return box ? rows.filter((r) => { const b = r.getBoundingClientRect(); return b.top >= box.top - 1 && b.bottom <= box.bottom + 1; }).length : 0;
+  });
+  expect(fullyVisible).toBeGreaterThanOrEqual(12);
+  // An unknown code: the box turns red and says so.
+  await scan.fill('9999999999994');
+  await scan.press('Enter');
+  await expect(page.getByText(/لا توجد مادة بالرمز/)).toBeVisible();
+  await shot('05d-not-found');
+  await scan.fill('');
   await page.keyboard.press('F12');
   await page.waitForTimeout(300);
   await shot('06-payment');
@@ -208,8 +227,8 @@ test('tour every screen', async () => {
   await page.keyboard.press('F7');
   await page.getByPlaceholder('رقم الفاتورة').fill(partCredit.number);
   await page.keyboard.press('Enter');
-  await page.locator('tr', { hasText: 'لمبة LED' }).locator('input').fill('2');
-  await page.locator('tr', { hasText: 'طقم كاسات' }).locator('input').fill('1');
+  await page.getByRole('dialog').locator('tr', { hasText: 'لمبة LED' }).locator('input').fill('2');
+  await page.getByRole('dialog').locator('tr', { hasText: 'طقم كاسات' }).locator('input').fill('1');
   await page.getByRole('button', { name: /رد المدفوع/ }).click();
   await shot('07e-return-credit');
   await page.getByLabel('مدفوع دولار').fill('9.90');

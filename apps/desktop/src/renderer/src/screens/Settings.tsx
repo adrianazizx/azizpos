@@ -8,6 +8,7 @@ import { Badge, Callout, Check, Dialog, Empty, Field, Section, Segmented, SideNa
 import { Icon, type IconName } from '../components/icons';
 import { LabelTemplatesSection } from '../components/labels';
 import { applyLanguage } from '../i18n';
+import { scanSound } from '../lib/sound';
 
 const TABS = ['shop', 'currency', 'printing', 'backup', 'sync', 'users', 'roles', 'import', 'updates'] as const;
 type Tab = (typeof TABS)[number];
@@ -198,6 +199,11 @@ function PrintingTab() {
         <div className="col-span-2 flex gap-8 border-t border-ink-100 pt-4">
           <Check label={t('settings.autoPrint')} checked={!!d.autoPrint} onChange={(v) => void set({ autoPrint: v })} />
           <Check label={t('settings.openDrawer')} checked={!!d.openDrawerOnCash} onChange={(v) => void set({ openDrawerOnCash: v })} />
+        </div>
+        <div className="col-span-2">
+          <span className="label">{t('settings.scanSound')}</span>
+          <Segmented value={String(d.scanSound ?? 'errors') as 'off' | 'errors' | 'all'} onChange={(v) => { void set({ scanSound: v }); if (v !== 'off') scanSound('error'); }} options={[['off', t('settings.scanSoundOff')], ['errors', t('settings.scanSoundErrors')], ['all', t('settings.scanSoundAll')]]} />
+          <span className="hint">{t('settings.scanSoundHint')}</span>
         </div>
       </div>
     </Section>

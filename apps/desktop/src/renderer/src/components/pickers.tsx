@@ -34,13 +34,15 @@ export async function itemDetail(id: string, fresh = false): Promise<ItemDetail>
 export const forgetItem = (id: string) => unitCache.delete(id);
 
 /** Search box with keyboard-navigable results. Enter on an exact barcode picks immediately. */
-export function ItemSearch({ onPick, placeholder, autoFocus, priceLevelId, inputRef, size = 'md', shortcut }: { onPick: (hit: { itemId: string; unitId?: string }) => void; placeholder: string; autoFocus?: boolean; priceLevelId?: string | null; inputRef?: React.RefObject<HTMLInputElement | null>; size?: 'md' | 'lg'; shortcut?: string }) {
+export function ItemSearch({ onPick, onNotFound, placeholder, autoFocus, priceLevelId, inputRef, size = 'md', shortcut }: { onPick: (hit: { itemId: string; unitId?: string }) => void; onNotFound?: (text: string) => void; placeholder: string; autoFocus?: boolean; priceLevelId?: string | null; inputRef?: React.RefObject<HTMLInputElement | null>; size?: 'md' | 'lg'; shortcut?: string }) {
   const { t } = useTranslation();
   const { fmt } = useApp();
   const [q, setQ] = useState('');
   const [hits, setHits] = useState<ItemHit[]>([]);
   const [sel, setSel] = useState(0);
   const [open, setOpen] = useState(false);
+  /** The text of a scan that matched nothing: the box stays red until it changes. */
+  const [missing, setMissing] = useState<string | null>(null);
   const own = useRef<HTMLInputElement>(null);
   const ref = inputRef ?? own;
 
@@ -80,17 +82,25 @@ export function ItemSearch({ onPick, placeholder, autoFocus, priceLevelId, input
       const exact = await call<{ itemId: string; unitId: string }[]>('catalog.barcode', { code: text });
       if (exact.length === 1 && exact[0]) onPick(exact[0]);
       else if (highlighted) onPick({ itemId: highlighted.id });
-      else setQ(text); // nothing matched: give the text back so the cashier can see it
+      else {
+        // Nothing matched: give the text back (selected, so the next scan replaces it) and say so.
+        setQ(text);
+        setMissing(text);
+        onNotFound?.(text);
+        setTimeout(() => ref.current?.select(), 0);
+      }
     }).catch(() => undefined);
   };
 
   const lg = size === 'lg';
+  const notFound = missing !== null && missing === q && hits.length === 0;
   return (
     <div className="relative">
       <Icon name={lg ? 'scan' : 'search'} className={`pointer-events-none absolute inset-y-0 my-auto text-ink-400 ${lg ? 'start-4 size-5' : 'start-3 size-4'}`} />
       <input
         ref={ref}
-        className={`input ${lg ? 'input-lg ps-12 pe-14 text-[15px]' : 'ps-9'}`}
+        className={`input ${lg ? 'input-lg ps-12 pe-14 text-[15px]' : 'ps-9'} ${notFound ? '!border-red-400 !ring-red-500/15 !outline-red-400' : ''}`}
+        aria-invalid={notFound}
         placeholder={placeholder}
         autoFocus={autoFocus}
         value={q}
@@ -115,7 +125,7 @@ export function ItemSearch({ onPick, placeholder, autoFocus, priceLevelId, input
       {shortcut && <Kbd className="pointer-events-none absolute inset-y-0 end-4 my-auto">{shortcut}</Kbd>}
       {open && q.trim().length >= 2 && (
         <div className="absolute inset-x-0 top-full z-30 mt-1.5 max-h-[22rem] animate-pop-in overflow-auto rounded-xl border border-ink-150 bg-white p-1.5 shadow-pop">
-          {hits.length === 0 && <div className="px-3 py-6 text-center text-[13px] text-ink-500">{t('sale.notFound')}</div>}
+          {hits.length === 0 && <div className={`px-3 py-6 text-center text-[13px] ${notFound ? 'font-semibold text-red-600' : 'text-ink-500'}`}>{notFound ? t('sale.codeNotFound', { code: q }) : t('sale.notFound')}</div>}
           {hits.map((h, i) => (
             <button key={h.id} onMouseDown={() => pick(h)} onMouseEnter={() => setSel(i)} className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-start ${i === sel ? 'bg-brand-50' : ''}`}>
               <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-ink-100 text-ink-500"><Icon name="box" /></span>

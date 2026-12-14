@@ -82,6 +82,8 @@ export interface DeviceSettings {
   /** Rotate 180° for printers that feed the stickers upside down. */
   labelFlip: boolean;
   lastLabelTemplateId: string | null;
+  /** Sale screen sounds: none, only for a code that is not found (scanners beep on a read), or every scan. */
+  scanSound: 'off' | 'errors' | 'all';
 }
 
 export const DEVICE_DEFAULTS: DeviceSettings = {
@@ -102,6 +104,7 @@ export const DEVICE_DEFAULTS: DeviceSettings = {
   labelGapMm: 2,
   labelFlip: false,
   lastLabelTemplateId: null,
+  scanSound: 'errors',
 };
 
 /** What `settings.setDevice` accepts (every key optional, unknown keys refused). */
@@ -124,6 +127,7 @@ export const deviceSettingsPatch = z
     labelGapMm: z.number().int().min(0).max(10),
     labelFlip: z.boolean(),
     lastLabelTemplateId: z.string().max(100).nullable(),
+    scanSound: z.enum(['off', 'errors', 'all']),
   })
   .partial()
   .strict();
