@@ -1,3 +1,4 @@
+import type { TFunction } from 'i18next';
 import { formatMoney, formatRate, formatScaled, normalizeDigits, parseDecimal, parseMoney, toArabicDigits, type Money, type SypUnit, type DigitStyle } from '@azizpos/core';
 
 export interface Fmt {
@@ -62,3 +63,11 @@ export const daysToExpiry = (ms: number, now = Date.now()) => {
 /** Serial numbers as the main process compares them: Latin digits, no spaces, upper case. */
 export const normalizeSerial = (s: string) => normalizeDigits(s).replace(/\s+/g, '').toUpperCase();
 export const serialList = (text: string) => text.split(/[\n,]+/).map(normalizeSerial).filter(Boolean);
+
+/** How long ago, in minutes, hours or days ("5 د", "3 h", "2 يوم"). */
+export function ageText(ms: number, t: TFunction): string {
+  const m = Math.floor(ms / 60_000);
+  if (m < 60) return t('age.minutes', { n: m });
+  if (m < 48 * 60) return t('age.hours', { n: Math.floor(m / 60) });
+  return t('age.days', { n: Math.floor(m / 1440) });
+}

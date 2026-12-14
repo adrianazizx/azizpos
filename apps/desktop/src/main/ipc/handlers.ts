@@ -21,6 +21,7 @@ import * as shifts from '../services/shifts';
 import * as inventory from '../services/inventory';
 import * as vouchers from '../services/vouchers';
 import * as reports from '../services/reports';
+import { dashboard } from '../services/dashboard';
 import * as printing from '../services/printing';
 import * as backup from '../services/backup';
 import * as importer from '../services/importer';
@@ -261,6 +262,7 @@ export const METHODS: Record<string, Method> = {
   'books.expenseAccounts': m(z.undefined(), (rt) => vouchers.expenseAccounts(rt.ctx)),
 
   /* ---------------- Reports and export ---------------- */
+  'dashboard.today': m(z.undefined(), (rt) => dashboard(rt.ctx)),
   'reports.run': m(any, (rt, a) => reports.runReport(rt.ctx, a)),
   'reports.export': m(
     z.object({ params: z.unknown(), format: z.enum(['xlsx', 'pdf']), labels: z.object({ title: z.string(), headers: z.record(z.string(), z.string()), values: z.record(z.string(), z.string()).optional(), lang: z.enum(['ar', 'en']), sypUnit: z.enum(['new', 'old']) }) }),

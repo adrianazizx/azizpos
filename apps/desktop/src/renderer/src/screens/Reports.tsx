@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { parseRate } from '@azizpos/core';
 import { call } from '../api';
 import { useApp } from '../state';
+import { useNavParams } from '../nav';
 import { bps, date, dateTime, dayText, money, qty as fmtQty, rate as fmtRate, unitPrice } from '../lib/format';
 import { Badge, Empty, Field, PickerButton, Segmented, useAction, useToast } from '../components/ui';
 import { Icon, type IconName } from '../components/icons';
@@ -53,7 +54,8 @@ export function Reports() {
   const { fmt } = useApp();
   const act = useAction();
   const toast = useToast();
-  const [id, setId] = useState('sales_by_day');
+  const { report } = useNavParams();
+  const [id, setId] = useState(() => report ?? 'sales_by_day');
   const [[from, to], setRange] = useState<[string, string]>(PRESETS.thisMonth);
   const [view, setView] = useState<'usd' | 'syp_doc' | 'syp_at'>('usd');
   const [viewRate, setViewRate] = useState('');

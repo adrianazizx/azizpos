@@ -221,6 +221,7 @@ test('tour every screen', async () => {
     await page.getByRole('button', { name: label, exact: true }).first().click();
     await shot(name);
   };
+  await nav('اليوم', '08a-home');
   await nav('الوردية', '08-shift');
   await nav('المواد', '09-catalog');
   await page.getByText('زيت زيتون ١ لتر').first().click();
@@ -252,6 +253,9 @@ test('tour every screen', async () => {
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Items', exact: true }).click();
   await shot('21-en-catalog');
+  await page.getByRole('button', { name: 'Today', exact: true }).click();
+  await expect(page.getByTestId('home')).toBeVisible();
+  await shot('22-en-home');
 
   expect(errors).toEqual([]);
 });

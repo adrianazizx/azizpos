@@ -6,7 +6,7 @@ import { login, logout, approve, saveUser } from '../src/main/services/auth';
 import { currentRate, setRate } from '../src/main/services/rates';
 import { checkClock, confirmClock, guardClock, recordServerTime } from '../src/main/services/clock';
 import { nextDocumentNumber } from '../src/main/services/numbering';
-import { roleIdForKey } from '../src/main/services/setup';
+import { roleIdForKey, tillName } from '../src/main/services/setup';
 import { currentSchemaVersion, migrate, NewerSchemaError, SCHEMA_VERSION } from '../src/main/db/migrations';
 import { openSqlite } from '../src/main/db/connection';
 import { InsertOnlyError } from '../src/main/repo/repo';
@@ -139,5 +139,16 @@ describe('numbering and clock guard', () => {
     const ctx = openTestApp();
     expect(ctx.isSetUp()).toBe(false);
     expect(() => ctx.identity()).toThrow();
+  });
+});
+
+describe('till cash-box names', () => {
+  it('do not repeat صندوق / Till when the device name already has it', () => {
+    expect(tillName('الصندوق ١', 'ar', 'T1')).toBe('الصندوق ١');
+    expect(tillName('صندوق المدخل', 'ar', 'T2')).toBe('صندوق المدخل');
+    expect(tillName('Front', 'ar', 'T1')).toBe('صندوق Front');
+    expect(tillName('Till 1', 'en', 'T1')).toBe('Till 1');
+    expect(tillName('Front', 'en', 'T1')).toBe('Till Front');
+    expect(tillName('الصندوق ١', 'en', 'T1')).toBe('Till T1');
   });
 });
