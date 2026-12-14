@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from 'react';
+import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useApp } from '../state';
 import { expiryMs, expiryText, parseQty, qty as fmtQty, serialList } from '../lib/format';
@@ -48,7 +48,7 @@ function piecesOf(l: ItemLine): number | null {
  * the document brings goods in ('in': a batch number is required), takes them out ('out': the
  * batch can be left empty for the first to expire), or either ('signed': adjustments).
  */
-export function ItemLines({ lines, onChange, valueLabel, showUnit = true, showValue = true, emptyText, direction = 'in', warehouseId = null }: { lines: ItemLine[]; onChange: (l: ItemLine[]) => void; valueLabel: string; showUnit?: boolean; showValue?: boolean; emptyText?: string; direction?: 'in' | 'out' | 'signed'; warehouseId?: string | null }) {
+export function ItemLines({ lines, onChange, valueLabel, showUnit = true, showValue = true, emptyText, direction = 'in', warehouseId = null, hint }: { lines: ItemLine[]; onChange: (l: ItemLine[]) => void; valueLabel: string; showUnit?: boolean; showValue?: boolean; emptyText?: string; direction?: 'in' | 'out' | 'signed'; warehouseId?: string | null; /** Shown under a line's value input (e.g. the last purchase cost). */ hint?: (line: ItemLine, index: number) => ReactNode }) {
   const { t } = useTranslation();
   const { fmt } = useApp();
   const [err, setErr] = useState<string | null>(null);
@@ -111,7 +111,7 @@ export function ItemLines({ lines, onChange, valueLabel, showUnit = true, showVa
                       </td>
                     )}
                     <td><input className="input input-sm num text-center" aria-label={t('common.qty')} value={l.qty} onFocus={(e) => e.target.select()} onChange={(e) => set(i, { qty: e.target.value })} /></td>
-                    {showValue && <td><input className="input input-sm num text-center" aria-label={valueLabel} value={l.value} onChange={(e) => set(i, { value: e.target.value })} /></td>}
+                    {showValue && <td><input className="input input-sm num text-center" aria-label={valueLabel} value={l.value} onChange={(e) => set(i, { value: e.target.value })} />{hint?.(l, i)}</td>}
                     <td><button className="btn btn-ghost btn-sm btn-icon opacity-60 group-hover:opacity-100 hover:!text-red-600" aria-label={t('common.delete')} onClick={() => onChange(lines.filter((_, j) => j !== i))}><Icon name="trash" /></button></td>
                   </tr>
                   {tracked && (

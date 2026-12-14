@@ -1,18 +1,21 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { parseRate } from '@azizpos/core';
+import { convertUnit, costChangeBps, parseRate, unitCost } from '@azizpos/core';
 import { call } from '../api';
 import { useApp } from '../state';
-import { money, parseAmount, parseQty, parseUnitPrice } from '../lib/format';
+import { money, parseAmount, parseQty, parseUnitPrice, unitPrice } from '../lib/format';
 import { Check, Field, MoneyInput, PickerButton, Section, Segmented, Toolbar, currencyMark, useAction, useWithApproval } from '../components/ui';
 import { Icon } from '../components/icons';
 import { PartyPicker, type PartyRow } from '../components/pickers';
 import { ItemLines, lineTracking, type ItemLine } from '../components/lines';
 import { useKeptForm } from '../lib/keep';
+import { ChangeBadge, CostChangesDialog, ltr, pricingCostE4 } from '../components/costs';
+import { ItemEditor } from './Catalog';
+import type { CostSummary } from '../../../shared/costs';
 
 export function Purchases() {
   const { t } = useTranslation();
-  const { fmt } = useApp();
+  const { fmt, can, rate: current } = useApp();
   const act = useAction();
   const withApproval = useWithApproval();
   const [kind, setKind] = useState<'purchase' | 'return'>('purchase');
@@ -30,6 +33,39 @@ export function Purchases() {
   useKeptForm('purchases', { kind, supplier, currency, rate, lines, paidUsd, paidSyp, credit, invoiceNo }, (f) => f.lines.length === 0, (f) => {
     setKind(f.kind); setSupplier(f.supplier); setCurrency(f.currency); setRate(f.rate); setLines(f.lines); setPaidUsd(f.paidUsd); setPaidSyp(f.paidSyp); setCredit(f.credit); setInvoiceNo(f.invoiceNo);
   });
+  // Last and average cost of the items on the lines (T51), and the items to re-price after posting.
+  const [costs, setCosts] = useState<Map<string, CostSummary>>(new Map());
+  const [review, setReview] = useState<CostSummary[] | null>(null);
+  const [editItem, setEditItem] = useState<string | null>(null);
+  const seeCost = can('cost.view');
+
+  useEffect(() => {
+    const missing = [...new Set(lines.map((l) => l.itemId))].filter((id) => !costs.has(id));
+    if (!seeCost || missing.length === 0) return;
+    void call<CostSummary[]>('costs.summary', { itemIds: missing }).then((list) => setCosts((m) => new Map([...m, ...list.map((c) => [c.itemId, c] as const)])));
+  }, [lines, seeCost]);
+
+  const lineHint = (l: ItemLine) => {
+    const s = costs.get(l.itemId);
+    const ce = pricingCostE4(s);
+    if (ce === null) return null;
+    const last = unitCost({ currency: 'USD', e4: ce }, l.units.find((u) => u.id === l.unitId)?.factorE3 ?? 1000);
+    const typed = l.value.trim() ? parseUnitPrice(l.value, currency, fmt) : null;
+    const r = (rate ? parseRate(rate) : null) ?? current?.rateE4 ?? null;
+    const typedUsd = typed === null ? null : currency === 'USD' ? typed : r ? convertUnit({ currency: 'SYP', e4: typed }, 'USD', r).e4 : null;
+    return (
+      <div className="mt-1 flex flex-wrap items-center justify-center gap-x-1.5 gap-y-1 text-[11px] text-ink-500">
+        <span className="whitespace-nowrap tabular-nums">{t(s?.last ? 'costs.lineLast' : 'costs.lineAvg', { amount: ltr(unitPrice('USD', last.e4, fmt)) })}</span>
+        <ChangeBadge value={typedUsd === null ? null : costChangeBps(last.e4, typedUsd)} />
+      </div>
+    );
+  };
+
+  const refreshReview = async (ids: string[], documentId?: string) => {
+    const after = await call<CostSummary[]>('costs.summary', { itemIds: ids });
+    setCosts((m) => new Map([...m, ...after.map((c) => [c.itemId, c] as const)]));
+    return after.filter((c) => (documentId ? c.last?.documentId === documentId : true) && c.previous && c.changeBps);
+  };
 
   const input = () => ({
     kind,
@@ -49,7 +85,13 @@ export function Purchases() {
   }, [lines, currency, rate, paidUsd, paidSyp, credit, kind, supplier]);
 
   const post = () => act(async () => {
-    await withApproval((tok) => call('purchases.post', { input: input(), approvalToken: tok.approvalToken ?? null }));
+    const posted = await withApproval((tok) => call<{ id: string }>('purchases.post', { input: input(), approvalToken: tok.approvalToken ?? null }));
+    const ids = [...new Set(lines.map((l) => l.itemId))];
+    if (kind === 'purchase' && seeCost && ids.length > 0) {
+      // Costs that moved on this invoice: offer to re-price those items now.
+      const changed = await refreshReview(ids, posted.id);
+      if (changed.length > 0) setReview(changed);
+    }
     setLines([]);
     setPaidUsd('');
     setPaidSyp('');
@@ -63,7 +105,7 @@ export function Purchases() {
       </Toolbar>
       <div className="grid grid-cols-3 items-start gap-5">
         <Section flush title={t('purchases.items')} icon="box" className="col-span-2">
-          <ItemLines lines={lines} onChange={setLines} direction={kind === 'purchase' ? 'in' : 'out'} valueLabel={`${t('purchases.unitCost')} (${currencyMark(currency)})`} emptyText={t('purchases.emptyLines')} />
+          <ItemLines lines={lines} onChange={setLines} direction={kind === 'purchase' ? 'in' : 'out'} valueLabel={`${t('purchases.unitCost')} (${currencyMark(currency)})`} emptyText={t('purchases.emptyLines')} hint={seeCost ? lineHint : undefined} />
         </Section>
         <div className="space-y-5">
           <Section title={t('purchases.details')} icon="file">
@@ -94,6 +136,17 @@ export function Purchases() {
           </Section>
         </div>
       </div>
+      {review && <CostChangesDialog items={review} onEdit={setEditItem} onClose={() => setReview(null)} />}
+      {editItem && (
+        <ItemEditor
+          id={editItem}
+          onClose={() => setEditItem(null)}
+          onSaved={() => {
+            setEditItem(null);
+            if (review) void refreshReview(review.map((r) => r.itemId)).then((list) => setReview(list.length ? list : null));
+          }}
+        />
+      )}
       {pick && <PartyPicker kind="supplier" onClose={() => setPick(false)} onPick={(p) => { setSupplier(p); setPick(false); }} />}
     </div>
   );

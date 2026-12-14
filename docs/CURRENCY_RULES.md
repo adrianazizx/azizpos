@@ -103,6 +103,11 @@ so E6 is **not** flagged at 10%. It would be flagged with a 20% threshold.
 - Selling more than is on hand is allowed (offline tills). The missing units are costed
   at the last average. When stock arrives, the difference is corrected in Cost of Goods
   Sold.
+- For pricing, the **last cost** is shown beside the average (DECISIONS T51): what one
+  piece cost on the newest purchase invoice, in dollars at that invoice's rate, after
+  discounts and free pieces. Example: 2 bought at $5.00, then 2 at $10.00 → last cost
+  **$10.00**, average **$7.50**. Sales stay costed at the average. A sale made before the
+  $10.00 purchase keeps its $5.00 cost, and its higher margin, for good.
 
 ## 9. Rounding in general
 
