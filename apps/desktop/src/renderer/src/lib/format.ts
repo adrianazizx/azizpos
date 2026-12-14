@@ -1,4 +1,4 @@
-import { formatMoney, formatRate, formatScaled, parseDecimal, parseMoney, toArabicDigits, type Money, type SypUnit, type DigitStyle } from '@azizpos/core';
+import { formatMoney, formatRate, formatScaled, normalizeDigits, parseDecimal, parseMoney, toArabicDigits, type Money, type SypUnit, type DigitStyle } from '@azizpos/core';
 
 export interface Fmt {
   sypUnit: SypUnit;
@@ -42,3 +42,18 @@ export const unitPriceInput = (currency: 'USD' | 'SYP', e4: number, f: Fmt) => {
   return formatScaled(v, 4).replace(/\.?0+$/, '').replace(/,/g, '');
 };
 export const moneyInput = (m: Money, f: Fmt) => formatMoney(m, { sypUnit: f.sypUnit, withCurrency: false }).replace(/,/g, '');
+
+/** Expiry dates are stored as UTC midnight of the day. */
+export const expiryText = (ms: number | null | undefined) => (ms === null || ms === undefined ? '' : new Date(ms).toISOString().slice(0, 10));
+export const expiryMs = (text: string): number | null => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text.trim());
+  return m ? Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : null;
+};
+/** Whole days from today (local calendar) to an expiry date; negative once expired. */
+export const daysToExpiry = (ms: number, now = Date.now()) => {
+  const d = new Date(now);
+  return Math.floor((ms - Date.UTC(d.getFullYear(), d.getMonth(), d.getDate())) / 86_400_000);
+};
+/** Serial numbers as the main process compares them: Latin digits, no spaces, upper case. */
+export const normalizeSerial = (s: string) => normalizeDigits(s).replace(/\s+/g, '').toUpperCase();
+export const serialList = (text: string) => text.split(/[\n,]+/).map(normalizeSerial).filter(Boolean);

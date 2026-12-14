@@ -2,7 +2,7 @@
 
 _A new session resumes from this file. Keep it current._
 
-**Mode:** one-shot build (DECISIONS D13). Last updated 2026-12-02.
+**Mode:** one-shot build (DECISIONS D13). Last updated 2026-12-14.
 
 ## Built and verified on the developer Mac
 - Money and currency core: E1–E8 (with owner adjustments), 100% coverage of `money/**`, property
@@ -50,7 +50,7 @@ _A new session resumes from this file. Keep it current._
 
 ## Done since the last status
 - **Returns against credit invoices (2026-12-14)**: cash handed back is capped at what the customer paid on
-  the invoice (less earlier refunds); the rest comes off their account (DECISIONS T44). The return dialog
+  the invoice (less earlier refunds); the rest comes off their account (DECISIONS T50). The return dialog
   shows paid / on credit / already refunded / most cash to give back. Two new desktop tests; the e2e tour
   now opens this dialog on a partly paid credit invoice (`07e`, `07f` screenshots).
 - **Barcode labels (2026-12-14)**, DECISIONS T45–T49: item form → **Generate** (توليد) creates an unused in-store
@@ -59,9 +59,30 @@ _A new session resumes from this file. Keep it current._
   ZPL, dpi, gap, rotate, test label) and **Label templates** with a designer (sticker size presets or custom, add any
   product field, drag, resize, font, alignment, prefix text, price level). Tests: `test/labels.test.ts`,
   `src/shared/labels.test.ts`, `src/shared/barcode/barcode.test.ts`, `src/main/printing/labelcmd.test.ts`, and
-  `e2e/labels.spec.ts` (Arabic UI, screenshots in `test-results/labels/`; nothing is printed). Built on `main`
-  in branch `barcode-labels`, apart from the batches/Z-report work: merging touches the same printing files,
-  i18n files and docs (additions only).
+  `e2e/labels.spec.ts` (Arabic UI, screenshots in `test-results/labels/`; nothing is printed). Merged on
+  `main` (PR #3), then merged into the batches/Z-report branch.
+- **Open an invoice from a statement or a report (2026-12-14)**, DECISIONS T44: in Customers & suppliers → Statement,
+  clicking (or Enter on) a line opens that document read-only; in Reports, document numbers are links to it
+  (documents, item movement, serial history, party statement, cash box movement, realised exchange); on the Sale
+  screen, rows of Recent invoices (آخر الفواتير) open it too. It shows: items, prices, discounts, batch/serials, returned quantities,
+  totals, how it was paid and what went on account; returns and invoices link to each other; reprint for sales.
+  Escape now closes only the top dialog. Tests: `test/documents.test.ts`; checked in the built app with Playwright.
+- **Batches, expiry dates and serial numbers on documents (2026-12-14)**, DECISIONS T38–T41: purchases,
+  purchase returns, opening stock, adjustments and transfers take a batch + expiry and/or serial numbers
+  for items that track them; the sale screen shows the batch a line comes from (first to expire by
+  default, can be changed) with an expiry warning, and scanning a serial item asks for its serial number
+  (Pay waits until every serial line is complete). Returns tick which serials come back. New reports:
+  Batches and expiry, Serial number history. Receipts and invoices print batch, expiry and serials.
+  No schema or sync change: the data is on document lines. Tests: `test/tracking.test.ts`.
+- **X/Z reports print as a receipt (2026-12-14)**, T42: Shift screen buttons print on the receipt printer;
+  the Z report prints automatically at shift close when auto-print is on.
+- **Sale screen fix (2026-12-14)**: pressing Delete while editing text in the search box also removed the
+  selected cart line; Delete now removes a line only when the search box is empty.
+- Verified 2026-12-14: `pnpm check` green (135 package tests, 42 desktop tests), Playwright e2e green
+  (the tour now scans a serial item, a batch item and opens the batch report), macOS `--dir` package
+  built with the new icon.
+- **AzizPOS icon (2026-12-14)**, T43: `apps/desktop/build/icon.{png,ico,icns}` from `build/icon-src/*.svg`
+  (`scripts/make-icons.py`), used by the Windows installer and the macOS build.
 - **Quick customer registration at checkout (2026-12-02)**: F4 or the + beside the customer card opens a
   name + phone form; on F3, a name or number nobody has becomes a new customer with Enter. Warns when the
   phone already belongs to a customer. Codes generated per device; new `party.create` permission for
@@ -83,14 +104,13 @@ _A new session resumes from this file. Keep it current._
   Playwright e2e, cloud and desktop builds.
 
 ## Blocked on the owner
-- Move the project out of iCloud Drive (e.g. `~/Developer/AzizPOS`) or mark it "Keep Downloaded".
-- GitHub repo, Neon project (Frankfurt), Vercel project and their secrets (docs/DEPLOYMENT.md).
+- Neon project (Frankfurt), Vercel project and their secrets (docs/DEPLOYMENT.md §2–3). The GitHub
+  repository exists and the project is out of iCloud (both done 2026-12-01).
 - Confirm: supplier balances stay in the purchase document's currency (D10 assumption).
 - Code signing decision (docs/DEPLOYMENT.md §5).
 
 ## Known limitations
-- Batch/expiry and serial-number columns exist and can be enabled per item, but there is no screen
-  yet for entering batches/serials on documents.
 - Two-rate (buy/sell) mode deferred (D12).
-- The shift X/Z "Print" button prints the screen via the browser print dialog, not a receipt template.
-- Default Electron icon (no AzizPOS icon yet).
+- Batches carry no cost of their own (weighted average per item), and stocktakes count per item, not
+  per batch or serial (T38, T40). One batch per document line.
+- The 16 px icon is a simplified storefront; check it on the Windows taskbar of the shop PC.

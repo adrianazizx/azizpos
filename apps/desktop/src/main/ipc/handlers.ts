@@ -15,6 +15,7 @@ import { AppError } from '../services/errors';
 import * as auth from '../services/auth';
 import * as catalog from '../services/catalog';
 import * as parties from '../services/parties';
+import * as documents from '../services/documents';
 import * as sales from '../services/sales';
 import * as shifts from '../services/shifts';
 import * as inventory from '../services/inventory';
@@ -33,6 +34,7 @@ import { listAccounts } from '../services/accounts';
 import { setupNewShop } from '../services/setup';
 import { enrol, finishJoin } from '../services/sync';
 import * as repricing from '../services/repricing';
+import * as tracking from '../services/tracking';
 
 const id = z.object({ id: z.string().min(1) });
 const token = z.string().nullable().optional();
@@ -161,6 +163,7 @@ export const METHODS: Record<string, Method> = {
   'parties.save': m(any, (rt, a) => parties.saveParty(rt.ctx, a)),
   'parties.quickAdd': m(parties.quickCustomerInput, (rt, a) => parties.quickAddCustomer(rt.ctx, a)),
   'parties.statement': m(z.object({ partyId: z.string(), currency: z.enum(['USD', 'SYP']), from: z.number().nullable().optional(), to: z.number().nullable().optional() }), (rt, a) => parties.partyStatement(rt.ctx, a)),
+  'documents.get': m(id, (rt, a) => documents.documentDetail(rt.ctx, a.id)),
 
   /* ---------------- Sales ---------------- */
   'sales.price': m(any, (rt, a) => sales.priceCart(rt.ctx, a)),
@@ -210,8 +213,17 @@ export const METHODS: Record<string, Method> = {
     } catch (e) {
       backupError = e instanceof Error ? e.message : String(e);
     }
+    // The Z report prints like a receipt when receipts print automatically. Never blocks closing.
+    let printError: string | null = null;
+    if (settings.getDeviceSettings(rt.ctx).autoPrint) {
+      try {
+        await printing.printShiftReport(rt.ctx, rt.printer(), report.shift.id);
+      } catch (e) {
+        printError = e instanceof Error ? e.message : String(e);
+      }
+    }
     void rt.engine?.syncNow();
-    return { report, backupError };
+    return { report, backupError, printError };
   }),
   'shifts.list': m(z.undefined(), (rt) => shifts.listShifts(rt.ctx)),
 
@@ -224,6 +236,10 @@ export const METHODS: Record<string, Method> = {
   'stocktake.preview': m(any, (rt, a) => inventory.previewStocktake(rt.ctx, a)),
   'stocktake.post': m(z.object({ input: z.unknown(), approvalToken: token }), (rt, a) => inventory.postStocktake(rt.ctx, a.input, approval(rt, a.approvalToken, 'stocktake.post'))),
   'warehouses.list': m(z.undefined(), (rt) => inventory.listWarehouses(rt.ctx)),
+  'tracking.stock': m(z.object({ itemId: z.string().min(1), warehouseId: z.string().nullable().optional() }), (rt, a) => {
+    rt.ctx.requireSession();
+    return tracking.trackingStock(rt.ctx, a.itemId, inventory.warehouseOrDefault(rt.ctx, a.warehouseId));
+  }),
   'warehouses.save': m(any, (rt, a) => inventory.saveWarehouse(rt.ctx, a)),
 
   /* ---------------- Vouchers and books ---------------- */
@@ -269,6 +285,7 @@ export const METHODS: Record<string, Method> = {
   ),
 
   /* ---------------- Printing and drawer ---------------- */
+  'print.shiftReport': m(z.object({ id: z.string().nullable().optional() }), (rt, a) => printing.printShiftReport(rt.ctx, rt.printer(), a.id ?? null)),
   'print.preview': m(z.object({ id: z.string(), format: z.enum(['receipt', 'A4', 'A5']) }), (rt, a) => printing.documentHtml(rt.ctx, a.id, a.format)),
   'print.document': m(z.object({ id: z.string(), format: z.enum(['receipt', 'A4', 'A5']), copy: z.boolean().optional() }), (rt, a) => printing.printDocument(rt.ctx, rt.printer(), a.id, a.format, { copy: a.copy ?? true })),
   'print.statement': m(z.object({ partyId: z.string(), currency: z.enum(['USD', 'SYP']), from: z.number().nullable().optional(), to: z.number().nullable().optional() }), async (rt, a) => {

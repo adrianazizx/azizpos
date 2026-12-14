@@ -36,6 +36,7 @@ import { getShopSetting } from './settings';
 import { requireOpenShift, tillBoxes } from './shifts';
 import { WAREHOUSE_MAIN_ID } from './setup';
 import { newId } from './ids';
+import { batchesInStock, joinSerials, normalizeSerial, resolveTracking, splitSerials, type BatchStock } from './tracking';
 
 export interface PricedLine {
   itemId: string;
@@ -56,6 +57,14 @@ export interface PricedLine {
   discount: Cart['lines'][number]['discount'];
   totals: InvoiceLineTotals;
   stockQtyE3: number;
+  trackBatches: boolean;
+  trackSerials: boolean;
+  /** The batch this line will be sold from (chosen, or first to expire), and its expiry. */
+  batchNo: string | null;
+  expiryDate: number | null;
+  /** Batches with stock in this till's warehouse, first to expire first. */
+  batches: BatchStock[];
+  serials: string[];
 }
 
 export interface PricedCart {
@@ -89,6 +98,12 @@ export function priceCart(ctx: AppContext, raw: unknown): PricedCart {
   const itemRows = itemIds.length ? ctx.db.select().from(items).where(inArray(items.id, itemIds)).all() : [];
   const unitRows = cart.lines.length ? ctx.db.select().from(itemUnits).where(inArray(itemUnits.id, [...new Set(cart.lines.map((l) => l.unitId))])).all() : [];
   const stock = stockOnHand(ctx, itemIds);
+  const warehouseId = warehouseOf(ctx);
+  const batchCache = new Map<string, BatchStock[]>();
+  const batchesOf = (itemId: string) => {
+    if (!batchCache.has(itemId)) batchCache.set(itemId, batchesInStock(ctx, itemId, warehouseId));
+    return batchCache.get(itemId)!;
+  };
 
   const lines = cart.lines.map((l) => {
     const item = itemRows.find((i) => i.id === l.itemId);
@@ -128,26 +143,36 @@ export function priceCart(ctx: AppContext, raw: unknown): PricedCart {
     currency: cart.currency,
     rateE4: rate,
     priceLevelId,
-    lines: lines.map((x, i) => ({
-      itemId: x.item.id,
-      unitId: x.unit.id,
-      code: x.item.code,
-      nameAr: x.item.nameAr,
-      nameEn: x.item.nameEn,
-      unitNameAr: x.unit.nameAr,
-      unitNameEn: x.unit.nameEn,
-      factorE3: x.unit.factorE3,
-      qtyE3: x.input.qtyE3,
-      baseQtyE3: x.baseQtyE3,
-      priceCurrency: x.original.currency,
-      originalPriceE4: x.original.e4,
-      unitPriceE4: x.unitPrice.e4,
-      overridden: x.overridden,
-      taxBps: x.item.taxBps,
-      discount: x.input.discount ?? null,
-      totals: totals.lines[i] as InvoiceLineTotals,
-      stockQtyE3: stock.get(x.item.id) ?? 0,
-    })),
+    lines: lines.map((x, i) => {
+      const batches = x.item.trackBatches ? batchesOf(x.item.id) : [];
+      const chosen = x.input.batchNo ? batches.find((b) => b.batchNo === x.input.batchNo) : batches[0];
+      return {
+        itemId: x.item.id,
+        unitId: x.unit.id,
+        code: x.item.code,
+        nameAr: x.item.nameAr,
+        nameEn: x.item.nameEn,
+        unitNameAr: x.unit.nameAr,
+        unitNameEn: x.unit.nameEn,
+        factorE3: x.unit.factorE3,
+        qtyE3: x.input.qtyE3,
+        baseQtyE3: x.baseQtyE3,
+        priceCurrency: x.original.currency,
+        originalPriceE4: x.original.e4,
+        unitPriceE4: x.unitPrice.e4,
+        overridden: x.overridden,
+        taxBps: x.item.taxBps,
+        discount: x.input.discount ?? null,
+        totals: totals.lines[i] as InvoiceLineTotals,
+        stockQtyE3: stock.get(x.item.id) ?? 0,
+        trackBatches: x.item.trackBatches,
+        trackSerials: x.item.trackSerials,
+        batchNo: x.item.trackBatches ? (x.input.batchNo || chosen?.batchNo || null) : null,
+        expiryDate: x.item.trackBatches ? (chosen?.expiryDate ?? null) : null,
+        batches,
+        serials: x.item.trackSerials ? (x.input.serials ?? []).map(normalizeSerial).filter(Boolean) : [],
+      };
+    }),
     totals,
     otherTotal,
     discountBps,
@@ -202,6 +227,12 @@ export function postSaleDocument(ctx: AppContext, rawCart: unknown, rawPayment: 
   if (!settlement.settled) throw new AppError('errors.not_paid');
 
   const warehouseId = warehouseOf(ctx);
+  const tracking = resolveTracking(
+    ctx,
+    priced.lines.map((l, i) => ({ itemId: l.itemId, baseQtyE3: l.baseQtyE3, direction: 'out' as const, batchNo: cart.lines[i]?.batchNo ?? null, serials: cart.lines[i]?.serials ?? null })),
+    warehouseId,
+    { unknownSerial: 'report' },
+  );
   if (!getShopSetting(ctx, 'sales.allowNegativeStock')) {
     const need = new Map<string, number>();
     for (const l of priced.lines) need.set(l.itemId, (need.get(l.itemId) ?? 0) + l.baseQtyE3);
@@ -209,6 +240,8 @@ export function postSaleDocument(ctx: AppContext, rawCart: unknown, rawPayment: 
       const have = priced.lines.find((l) => l.itemId === itemId)?.stockQtyE3 ?? 0;
       if (have < q) ctx.require('stock.adjust', approvals.negativeStock);
     }
+    // A serial number this till does not have in stock is treated like negative stock.
+    if (tracking.unknownSerials.length) ctx.require('stock.adjust', approvals.negativeStock);
   }
 
   const boxes = tillBoxes(ctx);
@@ -267,6 +300,7 @@ export function postSaleDocument(ctx: AppContext, rawCart: unknown, rawPayment: 
         costUsd: stock.lineCosts[i]?.minor ?? 0,
         currency: priced.currency,
         amount: l.totals.net.minor,
+        ...tracking.lines[i],
       })),
       payments: [
         ...settlement.tenders.map((p) => ({ kind: 'tender' as const, cashBoxId: cashBoxes[p.money.currency], currency: p.money.currency, amount: p.money.minor, rateE4: priced.rateE4, usd: p.usd.minor })),
@@ -356,6 +390,12 @@ export function findInvoice(ctx: AppContext, idOrNumber: string) {
         WHERE d.type = 'sales_return' AND d.original_document_id = ? GROUP BY dl.original_line_id`,
     )
     .all(doc.id) as { lineId: string; qty: number }[];
+  const returnedSerials = ctx.sqlite
+    .prepare(
+      `SELECT dl.original_line_id AS lineId, dl.serial_no AS serials FROM document_lines dl JOIN documents d ON d.id = dl.document_id
+        WHERE d.type = 'sales_return' AND d.original_document_id = ? AND dl.serial_no IS NOT NULL`,
+    )
+    .all(doc.id) as { lineId: string; serials: string }[];
   const itemRows = lines.length ? ctx.db.select().from(items).where(inArray(items.id, lines.map((l) => l.itemId as string))).all() : [];
   const unitRows = lines.length ? ctx.db.select().from(itemUnits).where(inArray(itemUnits.id, lines.map((l) => l.unitId as string))).all() : [];
   return {
@@ -364,7 +404,16 @@ export function findInvoice(ctx: AppContext, idOrNumber: string) {
     lines: lines.map((l) => {
       const it = itemRows.find((i) => i.id === l.itemId);
       const un = unitRows.find((u) => u.id === l.unitId);
-      return { ...l, nameAr: it?.nameAr ?? '', nameEn: it?.nameEn ?? null, code: it?.code ?? '', unitNameAr: un?.nameAr ?? '', returnedQtyE3: returned.find((r) => r.lineId === l.id)?.qty ?? 0 };
+      return {
+        ...l,
+        nameAr: it?.nameAr ?? '',
+        nameEn: it?.nameEn ?? null,
+        code: it?.code ?? '',
+        unitNameAr: un?.nameAr ?? '',
+        returnedQtyE3: returned.find((r) => r.lineId === l.id)?.qty ?? 0,
+        serials: splitSerials(l.serialNo),
+        returnedSerials: returnedSerials.filter((r) => r.lineId === l.id).flatMap((r) => splitSerials(r.serials)),
+      };
     }),
   };
 }
@@ -408,6 +457,19 @@ function invoicePayment(ctx: AppContext, doc: { id: string; currency: Currency; 
   return { paid, refunded, debtUsd: doc.debtUsd, cashLimit: doc.debtUsd > 0 ? (remaining > 0 ? remaining : 0) : null };
 }
 
+/** A line sold with serial numbers comes back with the ones the customer returns: one per piece. */
+function returnedSerialNo(line: { serials: string[]; returnedSerials: string[]; factorE3: number; nameAr: string; code: string }, qtyE3: number, requested: readonly string[]): string | null {
+  if (line.serials.length === 0) return null;
+  const pieces = Number((BigInt(qtyE3) * BigInt(line.factorE3)) / 1000n);
+  const list = requested.map(normalizeSerial).filter(Boolean);
+  if (pieces % 1000 !== 0 || list.length !== pieces / 1000) throw new AppError('errors.serials_count', { code: line.code, need: Math.floor(pieces / 1000), got: list.length });
+  const open = new Set(line.serials.filter((s) => !line.returnedSerials.includes(s)));
+  for (const s of list) {
+    if (!open.delete(s)) throw new AppError('errors.serial_not_on_invoice', { serial: s });
+  }
+  return joinSerials(list);
+}
+
 const share = (value: number, part: number, whole: number) => Number((BigInt(value) * BigInt(part) * 2n + BigInt(whole)) / (2n * BigInt(whole)));
 
 export function postReturnDocument(ctx: AppContext, raw: unknown, approval?: Approval | null) {
@@ -428,7 +490,7 @@ export function postReturnDocument(ctx: AppContext, raw: unknown, approval?: App
     const line = original.lines.find((l) => l.id === r.originalLineId);
     assert(line, 'errors.not_found');
     assert(r.qtyE3 <= line.qtyE3 - line.returnedQtyE3, 'errors.return_exceeds_sold');
-    return { line, qtyE3: r.qtyE3 };
+    return { line, qtyE3: r.qtyE3, serialNo: returnedSerialNo(line, r.qtyE3, r.serials ?? []) };
   });
 
   // Return values are the original line values, pro rata. Each piece is rounded once.
@@ -526,6 +588,9 @@ export function postReturnDocument(ctx: AppContext, raw: unknown, approval?: App
         currency: c,
         amount: lineTotals[i]!.net.minor,
         originalLineId: line.id,
+        batchNo: line.batchNo,
+        expiryDate: line.expiryDate,
+        serialNo: picked[i]!.serialNo,
       })),
       payments: [
         ...settlement.tenders.map((p) => ({ kind: 'tender' as const, cashBoxId: cashBoxes[p.money.currency], currency: p.money.currency, amount: -p.money.minor, rateE4: rate, usd: -p.usd.minor })),

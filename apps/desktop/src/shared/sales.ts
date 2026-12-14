@@ -15,6 +15,10 @@ export const cartLineSchema = z.object({
   /** Manual unit price in the document currency (needs sale.price_override). */
   priceOverrideE4: z.number().int().nonnegative().nullable().optional(),
   discount: discountSchema.nullable().optional(),
+  /** Batch to sell from (batch-tracked items). Empty: the first batch to expire (FEFO). */
+  batchNo: z.string().trim().max(60).nullable().optional(),
+  /** Serial numbers sold on this line (serial-tracked items): one per piece. */
+  serials: z.array(z.string().max(80)).max(1000).nullable().optional(),
 });
 
 export const cartSchema = z.object({
@@ -39,7 +43,8 @@ export type Payment = z.infer<typeof paymentSchema>;
 
 export const returnSchema = z.object({
   originalId: z.string().min(1),
-  lines: z.array(z.object({ originalLineId: z.string().min(1), qtyE3: z.number().int().positive() })).min(1),
+  /** `serials`: which of the line's serial numbers come back (lines sold with serials). */
+  lines: z.array(z.object({ originalLineId: z.string().min(1), qtyE3: z.number().int().positive(), serials: z.array(z.string().max(80)).max(1000).nullable().optional() })).min(1),
   /** Refund in cash (tenders = what the shop pays out) or to the customer's account. */
   refund: z.object({
     tenders: z.array(z.object({ currency: currencySchema, minor: z.number().int().nonnegative() })).max(10),
