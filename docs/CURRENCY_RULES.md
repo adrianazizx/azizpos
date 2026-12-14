@@ -66,7 +66,17 @@ the customer pays **1,150.00**. The 3.45 pounds ($0.03) goes to Rounding Differe
 - When the customer later pays in pounds, the payment is converted at **that day's**
   rate. There is no exchange difference, because the debt was in dollars all along.
 
+- **Returns against a credit invoice** (DECISIONS T50): the cash handed back is at most what the
+  customer paid on that invoice, less cash already refunded by its earlier returns; the rest comes
+  off the dollar balance. "Paid" is counted in the invoice currency, each payment at its own day's
+  rate (a dollar invoice uses the stored dollar equivalents); the cash handed back is valued at the
+  return day's rate.
+
 **E4**: a $10.00 debt paid when the rate is 125 needs **1,250.00** pounds.
+
+**Return example**: a $54.00 invoice, $20.00 paid and $34.00 on account. Returning one $27.00 item
+gives back at most $20.00 (for example 2,300.00 pounds at 115) and takes $7.00 off the balance.
+Returning the second item gives back no cash: all $27.00 comes off the balance.
 
 **E3 (changed by the owner's decision)**: the spec's example was a 1,150.00-pound credit
 sale at 115, paid with 1,150.00 pounds when the rate is 125. Kept in pounds, that

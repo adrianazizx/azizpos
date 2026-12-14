@@ -10,10 +10,14 @@ _A new session resumes from this file. Keep it current._
 - Posting rules for every document type, hand-calculated stock/voucher examples.
 - Desktop services: setup, users/roles/PIN/approvals, audit, settings, rates, clock guard, gapless
   numbering, catalog + Arabic FTS search, parties + statements, sales (two currencies, credit in
-  USD, discounts, overrides, park/resume, returns), shifts with variance, purchases, stock
-  (adjust, opening, transfer, stocktake), vouchers, revaluation, year-end, lock date, 24 reports,
+  USD, discounts, overrides, park/resume, returns; a return on a credit invoice gives back at most
+  the cash paid on it), shifts with variance, purchases, stock (adjust, opening, transfer,
+  stocktake), batches/expiry and serial numbers on document lines, read-only document viewer (from
+  statements, reports and recent invoices), vouchers, revaluation, year-end, lock date, 27 reports,
   Excel/PDF export, export-everything, import wizard (xlsx/csv, Windows-1256), printing (HTML +
-  ESC/POS raster, drawer pulse, labels), backup/restore, sync store + HTTPS transport + enrolment.
+  ESC/POS raster, drawer pulse, X/Z reports on the receipt printer), barcode labels (generated
+  in-store EAN-13, template designer, label printer via Windows driver / TSPL / ZPL),
+  backup/restore, sync store + HTTPS transport + enrolment.
 - Tests: full shop day; scripted month (trial balance balances, statements per currency, E3/E4/E5
   on real documents); backup round trip; power-cut (100 hard kills); sync simulation (3 tills, real
   Postgres, faults, convergence, replay-safe); HTTP end to end against `next start`; architecture
@@ -38,15 +42,27 @@ _A new session resumes from this file. Keep it current._
 - The first 11 commits live in the old copy `~/Desktop/AzizPOS/.git`. This repo starts with a single
   import commit whose files were verified byte-for-byte against that repo's index. To bring the old
   history in once iCloud has downloaded it: `git fetch ~/Desktop/AzizPOS main:refs/heads/desktop-history`.
-- The old copy also holds a worktree from another session
-  (`.claude/worktrees/appliances-dollar-store-fit-6306a9`, branch
-  `pomidor/appliances-dollar-store-fit-6306a9` at `ae9cbe7`, no extra commits); it was not copied.
+- The old copy also holds about ten worktrees under `.claude/worktrees/`, from sessions that were
+  started there by mistake; all sit at its last commit `aad9281` with no work of their own (checked
+  2026-12-15). A session that starts in `~/Desktop/AzizPOS` should move to `~/Developer/AzizPOS`.
+- Sessions here work in git worktrees under `~/Developer/AzizPOS/.claude/worktrees/`. That folder
+  is excluded in this clone's `.git/info/exclude` (not in `.gitignore`), so the main checkout's
+  `git status` stays clean.
 
-## GitHub and CI (2026-12-01)
+## GitHub and CI (updated 2026-12-15)
 - Repository: https://github.com/adrianazizx/azizpos (public), branch `main`.
 - CI is green on Linux (lint, typecheck, all tests incl. sync simulation on Postgres, migrations,
   builds, Playwright e2e under xvfb) and on Windows (desktop tests incl. power-cut, NSIS installer).
 - The first Windows run found that backups failed on Windows (fsync on a read-only handle); fixed.
+- Work lands through pull requests merged with a merge commit: #1 interface redesign, #2 returns
+  against credit invoices, #3 barcode labels, #4 batches/serials/Z reports/icon, #5 item cost history,
+  #6 UX round 1, #7 UI round 2. Each PR runs
+  "Lint, typecheck, tests (Linux + Postgres)" and "Windows installer"; a Vercel project (`sync`,
+  root `apps/cloud`) builds a preview of the cloud app for each PR.
+- `main` has no required checks and the repository does not allow auto-merge, so wait for both CI
+  jobs to pass before merging by hand. Parallel branches touch the same files (`sales.ts`, i18n,
+  these docs); merge `main` into a branch before merging it, and take the next free DECISIONS number
+  at that point (two branches both picked T44 once).
 
 ## Done since the last status
 - **UI round 2: till density, Home screen, back-office lists (2026-12-15)**, DECISIONS T55–T60, branch `ui-round2`
@@ -88,6 +104,9 @@ _A new session resumes from this file. Keep it current._
   (`services/costs.ts`, `costs.summary`/`costs.item`), no schema or sync change. Tests: `test/costs.test.ts`,
   `packages/core/src/money/margin.test.ts`, `e2e/costs.spec.ts`. Branch `item-cost-history` (PR #5), with `main`
   merged in after batches/Z reports (PR #4); the purchase line shows the last cost under the cost and the batch row below.
+- Verified 2026-12-15 on `main` `454f577` (#2, #3 and #4 together; same tree as the PR #2 head that
+  was tested): `pnpm check` green (135 package tests, 80 desktop tests; 3 skipped need Postgres or
+  `PERF=1`), Playwright e2e 3/3 (app, labels, tour), and both CI jobs green on GitHub.
 - **Returns against credit invoices (2026-12-14)**: cash handed back is capped at what the customer paid on
   the invoice (less earlier refunds); the rest comes off their account (DECISIONS T50). The return dialog
   shows paid / on credit / already refunded / most cash to give back. Two new desktop tests; the e2e tour
@@ -143,8 +162,11 @@ _A new session resumes from this file. Keep it current._
   Playwright e2e, cloud and desktop builds.
 
 ## Blocked on the owner
-- Neon project (Frankfurt), Vercel project and their secrets (docs/DEPLOYMENT.md §2–3). The GitHub
-  repository exists and the project is out of iCloud (both done 2026-12-01).
+- Neon project (Frankfurt) and the production secrets (docs/DEPLOYMENT.md §2–3). A Vercel project
+  (`sync`, root `apps/cloud`) now exists and is connected to the GitHub repository: it built a ready
+  preview for PR #2 on 2026-12-14. Whether its environment variables and the Neon database are set
+  up has not been checked. The GitHub repository exists and the project is out of iCloud (both done
+  2026-12-01).
 - Confirm: supplier balances stay in the purchase document's currency (D10 assumption).
 - Code signing decision (docs/DEPLOYMENT.md §5).
 
@@ -153,3 +175,6 @@ _A new session resumes from this file. Keep it current._
 - Batches carry no cost of their own (weighted average per item), and stocktakes count per item, not
   per batch or serial (T38, T40). One batch per document line.
 - The 16 px icon is a simplified storefront; check it on the Windows taskbar of the shop PC.
+- Receipt vouchers are not tied to invoices, so a customer paying off a debt later does not raise
+  the cash a return may give back on that invoice; the rest goes to the account, which can go into
+  credit (pay it out with a payment voucher). See T50.
