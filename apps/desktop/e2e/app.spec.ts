@@ -56,7 +56,7 @@ test('first run, login, sell, and stay offline', async () => {
   await page.getByLabel('الاسم العربي').fill('صابون غار');
   await page.getByLabel('الباركود').first().fill('6211000000017');
   await page.getByLabel('مفرق — قطعة').fill('2.5');
-  await page.getByRole('button', { name: 'حفظ' }).click();
+  await page.getByRole('button', { name: 'حفظ', exact: true }).click();
   await expect(page.getByText('صابون غار')).toBeVisible();
 
   // Open a shift.

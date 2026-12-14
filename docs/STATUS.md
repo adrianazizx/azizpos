@@ -27,6 +27,8 @@ _A new session resumes from this file. Keep it current._
   a real Windows 10 PC yet.
 - Vercel + Neon deployment, the Neon–Vercel integration variable names, Neon PITR window.
 - Real receipt printer, cash drawer and barcode scanner.
+- Real label printer (Windows driver, TSPL, ZPL): use Settings → Printing → Label printer → Test label on the shop PC.
+  If a TSPL label prints black and white swapped, the bit inversion in `printing/labelcmd.ts` is the one line to change.
 - Performance on the shop's hard-disk PC (numbers above are from an SSD).
 
 ## Where the project lives (2026-12-01)
@@ -51,6 +53,15 @@ _A new session resumes from this file. Keep it current._
   the invoice (less earlier refunds); the rest comes off their account (DECISIONS T44). The return dialog
   shows paid / on credit / already refunded / most cash to give back. Two new desktop tests; the e2e tour
   now opens this dialog on a partly paid credit invoice (`07e`, `07f` screenshots).
+- **Barcode labels (2026-12-14)**, DECISIONS T45–T49: item form → **Generate** (توليد) creates an unused in-store
+  EAN-13 for a unit; **Save & print label**. Item list → tick items → **Print labels**: template (with an exact preview),
+  unit and quantity per item, label printer or A4 sheet. Settings → Printing: **Label printer** (Windows driver / TSPL /
+  ZPL, dpi, gap, rotate, test label) and **Label templates** with a designer (sticker size presets or custom, add any
+  product field, drag, resize, font, alignment, prefix text, price level). Tests: `test/labels.test.ts`,
+  `src/shared/labels.test.ts`, `src/shared/barcode/barcode.test.ts`, `src/main/printing/labelcmd.test.ts`, and
+  `e2e/labels.spec.ts` (Arabic UI, screenshots in `test-results/labels/`; nothing is printed). Built on `main`
+  in branch `barcode-labels`, apart from the batches/Z-report work: merging touches the same printing files,
+  i18n files and docs (additions only).
 - **Quick customer registration at checkout (2026-12-02)**: F4 or the + beside the customer card opens a
   name + phone form; on F3, a name or number nobody has becomes a new customer with Enter. Warns when the
   phone already belongs to a customer. Codes generated per device; new `party.create` permission for

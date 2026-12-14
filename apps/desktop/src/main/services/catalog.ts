@@ -2,12 +2,14 @@
  * Catalog: categories, items, units, barcodes, price levels and prices (spec §4), plus
  * search (FTS5 with Arabic normalisation, spec §8) and barcode lookup.
  */
+import { randomInt } from 'node:crypto';
 import { z } from 'zod';
 import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { barcodes, categories, itemUnits, items, priceLevels, prices, stockMovements } from '@azizpos/db/sqlite';
 import { ftsQuery, normalizeArabic } from '@azizpos/core';
 import type { AppContext, Approval } from './context';
 import { AppError, assert } from './errors';
+import { ean13CheckDigit } from '../../shared/barcode/ean13';
 
 const currency = z.enum(['USD', 'SYP']);
 
@@ -198,6 +200,25 @@ export function lookupBarcode(ctx: AppContext, code: string): BarcodeHit[] {
     .where(and(eq(items.code, c), isNull(items.deletedAt), eq(items.active, true)))
     .all();
   return byCode;
+}
+
+/**
+ * A new in-store EAN-13 nobody uses yet: "20" + 10 random digits + check digit. Random rather
+ * than a counter because tills generate offline and device codes are letters; 10^10 values make
+ * a clash between two tills before they sync practically impossible, and a clash with anything
+ * already here is retried. Writes nothing: the code is saved with the item (catalog.save).
+ */
+export function generateBarcode(ctx: AppContext, rand: (maxExclusive: number) => number = (n) => randomInt(n)): string {
+  ctx.require('catalog.edit');
+  for (let attempt = 0; attempt < 50; attempt++) {
+    const body = `20${String(rand(100_000)).padStart(5, '0')}${String(rand(100_000)).padStart(5, '0')}`;
+    const code = `${body}${ean13CheckDigit(body)}`;
+    const used =
+      ctx.db.select({ id: barcodes.id }).from(barcodes).where(and(eq(barcodes.barcode, code), isNull(barcodes.deletedAt))).get() ??
+      ctx.db.select({ id: items.id }).from(items).where(and(eq(items.code, code), isNull(items.deletedAt))).get();
+    if (!used) return code;
+  }
+  throw new AppError('errors.barcode_generate_failed');
 }
 
 export function getItem(ctx: AppContext, id: string): ItemDetail {

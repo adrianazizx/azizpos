@@ -3,11 +3,13 @@
  * deterministic id so every till edits the same row). Device-only settings (printer,
  * backup folder, API address) live in `local_state` and never sync.
  */
+import { z } from 'zod';
 import { and, eq, isNull } from 'drizzle-orm';
 import { settings as settingsTable } from '@azizpos/db/sqlite';
 import { DEFAULT_CASH_ROUNDING, DEFAULT_PRICE_ROUNDING, type CashRoundingConfig, type PriceRounding } from '@azizpos/core';
 import type { AppContext } from './context';
 import { seedId } from './ids';
+import { DEFAULT_LABEL_TEMPLATES, DEFAULT_LABEL_TEMPLATE_ID, type LabelTemplate } from '../../shared/labels';
 
 export interface ShopSettings {
   'shop.nameAr': string;
@@ -30,6 +32,9 @@ export interface ShopSettings {
   'books.lockDate': number | null;
   'catalog.showBatchFields': boolean;
   'catalog.showSerialFields': boolean;
+  /** Label designs (one synced row for all of them; saved through services/labels.ts). */
+  'labels.templates': readonly LabelTemplate[];
+  'labels.defaultTemplateId': string;
 }
 
 export const SHOP_DEFAULTS: ShopSettings = {
@@ -53,6 +58,8 @@ export const SHOP_DEFAULTS: ShopSettings = {
   'books.lockDate': null,
   'catalog.showBatchFields': false,
   'catalog.showSerialFields': false,
+  'labels.templates': DEFAULT_LABEL_TEMPLATES,
+  'labels.defaultTemplateId': DEFAULT_LABEL_TEMPLATE_ID,
 };
 
 export interface DeviceSettings {
@@ -67,6 +74,14 @@ export interface DeviceSettings {
   apiUrl: string | null;
   syncEnabled: boolean;
   language: 'ar' | 'en';
+  /** Label printer (separate from the receipt printer); the sticker size comes from the template. */
+  labelPrinterName: string | null;
+  labelDriver: 'html' | 'tspl' | 'zpl';
+  labelDpi: 203 | 300;
+  labelGapMm: number;
+  /** Rotate 180° for printers that feed the stickers upside down. */
+  labelFlip: boolean;
+  lastLabelTemplateId: string | null;
 }
 
 export const DEVICE_DEFAULTS: DeviceSettings = {
@@ -81,7 +96,37 @@ export const DEVICE_DEFAULTS: DeviceSettings = {
   apiUrl: null,
   syncEnabled: false,
   language: 'ar',
+  labelPrinterName: null,
+  labelDriver: 'html',
+  labelDpi: 203,
+  labelGapMm: 2,
+  labelFlip: false,
+  lastLabelTemplateId: null,
 };
+
+/** What `settings.setDevice` accepts (every key optional, unknown keys refused). */
+export const deviceSettingsPatch = z
+  .object({
+    printerName: z.string().max(300).nullable(),
+    printerDriver: z.enum(['html', 'escpos']),
+    paperWidthMm: z.union([z.literal(58), z.literal(80)]),
+    autoPrint: z.boolean(),
+    openDrawerOnCash: z.boolean(),
+    receiptCopies: z.number().int().min(1).max(10),
+    backupDir: z.string().max(1000).nullable(),
+    backupKeep: z.number().int().min(1).max(365),
+    apiUrl: z.string().max(500).nullable(),
+    syncEnabled: z.boolean(),
+    language: z.enum(['ar', 'en']),
+    labelPrinterName: z.string().max(300).nullable(),
+    labelDriver: z.enum(['html', 'tspl', 'zpl']),
+    labelDpi: z.union([z.literal(203), z.literal(300)]),
+    labelGapMm: z.number().int().min(0).max(10),
+    labelFlip: z.boolean(),
+    lastLabelTemplateId: z.string().max(100).nullable(),
+  })
+  .partial()
+  .strict();
 
 export function getShopSetting<K extends keyof ShopSettings>(ctx: AppContext, key: K): ShopSettings[K] {
   const row = ctx.db
@@ -111,8 +156,15 @@ export function setShopSetting<K extends keyof ShopSettings>(ctx: AppContext, ke
     const stored = { v: value };
     if (existing) ctx.repo.update('settings', id, { value: stored });
     else ctx.repo.insert('settings', { id, key, value: stored });
-    ctx.audit('settings.change', { entity: 'settings', entityId: id, details: { key, value: key === 'shop.logoDataUrl' ? '(image)' : value } });
+    ctx.audit('settings.change', { entity: 'settings', entityId: id, details: { key, value: auditValue(key, value) } });
   });
+}
+
+/** Keep audit rows small: no images, only the names of label templates. */
+function auditValue(key: keyof ShopSettings, value: unknown): unknown {
+  if (key === 'shop.logoDataUrl') return '(image)';
+  if (key === 'labels.templates') return (value as readonly LabelTemplate[]).map((t) => t.name);
+  return value;
 }
 
 export function getDeviceSettings(ctx: AppContext): DeviceSettings {
