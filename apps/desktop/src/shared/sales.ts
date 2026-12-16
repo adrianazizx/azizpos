@@ -54,3 +54,21 @@ export const returnSchema = z.object({
   reason: z.string().max(500).nullable().optional(),
 });
 export type ReturnInput = z.infer<typeof returnSchema>;
+
+/** Lines to check against cost (DECISIONS T62): a price the cashier is typing, or the cart's changed lines. */
+export const priceCheckSchema = z.object({
+  currency: currencySchema,
+  lines: z
+    .array(
+      z.object({
+        itemId: z.string().min(1),
+        unitId: z.string().min(1),
+        qtyE3: z.number().int().positive(),
+        /** Unit price in the document currency, before the line discount. */
+        unitPriceE4: z.number().int().nonnegative(),
+        discount: discountSchema.nullable().optional(),
+      }),
+    )
+    .max(500),
+});
+export type PriceCheckInput = z.infer<typeof priceCheckSchema>;

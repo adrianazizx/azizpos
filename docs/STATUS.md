@@ -65,6 +65,18 @@ _A new session resumes from this file. Keep it current._
   at that point (two branches both picked T44 once).
 
 ## Done since the last status
+- **Change a line's price on the sale screen, with cost and a below-cost warning (2026-12-16)**, DECISIONS T62,
+  branch `sale-price-edit`. F11 (or the tag button / double-click on the price) opens a price window: listed price,
+  new price per unit, line total after the line discount; with `cost.view` the last and average cost of that unit with
+  profit and margin on each (same colours as the item form); a red warning when the price is below either cost (warn
+  only), and a "below cost" mark on the cart line. Cashiers get the warning without any cost and still need a manager
+  at payment. Fixed on the way: switching the invoice currency kept a hand-set price's number ($10 → 10 pounds); it is
+  now converted at the rate, as are amount discounts. New IPC `sales.checkPrices`; `PricedLine.listedPriceE4`; the
+  override audit records `belowCost`. Tests: core `margin.test.ts` (`priceVsCost`, `netUnitPrice`), desktop
+  `costs.test.ts` (owner vs cashier, line discount, SYP, carton, audit), Playwright `e2e/price-edit.spec.ts`
+  (screenshots in `test-results/price-edit/`); `no-price.spec.ts` now types its price in this window. Verified on the
+  developer Mac after merging T63 and T64: `pnpm check` green (151 package tests, 105 desktop tests + 3 env-gated skips),
+  `PERF=1` gates pass, all 7 Playwright specs green.
 - **Customer by phone in the payment window (2026-12-16)**, DECISIONS T64, branch `invoice-customer-lookup`. The
   payment window (F12) has a **هاتف الزبون / Customer phone** box (F3): a registered number, typed in any format,
   shows that customer and Enter attaches them; a new number asks for a name and adds the customer; **Search by name**

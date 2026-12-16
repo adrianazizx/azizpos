@@ -1,13 +1,15 @@
 /**
  * The sale screen (spec §8). Keyboard first:
  *   F2 search · F3 customer · F4 new customer · F5 park · F6 parked · F7 return · F8 invoice discount
- *   F9 quantity · F10 currency · F12 pay · ↑/↓ select line · + / − quantity · Del remove line
+ *   F9 quantity · F10 currency · F11 change price · F12 pay · ↑/↓ select line · + / − quantity · Del remove line
  * Prices and totals always come from the main process (sales.price), never from here.
+ * Lines whose price or discount was changed by hand are checked against cost (sales.checkPrices, T62).
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { Money } from '@azizpos/core';
+import { convert, convertUnit, type Money } from '@azizpos/core';
 import type { Cart, CartLine } from '../../../shared/sales';
+import type { LinePriceCheck } from '../../../shared/costs';
 import { call, ApiError } from '../api';
 import { useApp } from '../state';
 import { bps as fmtBps, money, qty as fmtQty, unitPrice, parseQty, parseUnitPrice, parseAmount, rate as fmtRate, dateTime, expiryText } from '../lib/format';
@@ -17,11 +19,13 @@ import { ItemSearch, PartyPicker, cachedItem, itemDetail, useBalanceText, type I
 import { scanFeedback } from '../lib/sound';
 import { ExpiryBadge, SerialDialog, trackingStock, type BatchStock } from '../components/tracking';
 import { PaymentDialog } from './PaymentDialog';
+import { PriceDialog } from './PriceDialog';
+import { ltr } from '../components/costs';
 import { ReturnDialog } from './ReturnDialog';
 import { DocumentDialog } from './DocumentDialog';
 import { useNav } from '../nav';
 
-interface PricedLine {
+export interface PricedLine {
   itemId: string;
   unitId: string;
   code: string;
@@ -32,8 +36,11 @@ interface PricedLine {
   qtyE3: number;
   baseQtyE3: number;
   factorE3: number;
+  /** The listed price in the invoice currency (also when overridden); null when the item has no price. */
+  listedPriceE4: number | null;
   unitPriceE4: number;
   overridden: boolean;
+  discount: CartLine['discount'];
   stockQtyE3: number;
   totals: { gross: Money; lineDiscount: Money; net: Money };
   trackBatches: boolean;
@@ -56,6 +63,29 @@ export interface PricedCart {
 
 const emptyCart = (currency: 'USD' | 'SYP', priceLevelId: string | null): Cart => ({ currency, partyId: null, priceLevelId, lines: [], discount: null, draftId: null });
 
+/**
+ * Switch the invoice currency. Prices typed by hand and amount discounts are in the invoice
+ * currency, so they are converted at the rate ($10 must not become 10 pounds); without a rate
+ * they are dropped and the listed prices apply.
+ */
+function inCurrency(c: Cart, to: 'USD' | 'SYP', rateE4: number | null): Cart {
+  if (c.currency === to) return c;
+  const disc = (d: Cart['discount']): Cart['discount'] => (d?.kind === 'amount' ? (rateE4 ? { kind: 'amount', minor: convert({ currency: c.currency, minor: d.minor }, to, rateE4).minor } : null) : (d ?? null));
+  return {
+    ...c,
+    currency: to,
+    discount: disc(c.discount),
+    lines: c.lines.map((l) => ({
+      ...l,
+      priceOverrideE4: l.priceOverrideE4 === null || l.priceOverrideE4 === undefined || !rateE4 ? null : convertUnit({ currency: c.currency, e4: l.priceOverrideE4 }, to, rateE4).e4,
+      discount: disc(l.discount ?? null),
+    })),
+  };
+}
+
+/** A line as checked against cost: the same price, quantity and discount give the same answer. */
+const checkKey = (l: { itemId: string; unitId: string; qtyE3: number; unitPriceE4: number; discount?: CartLine['discount'] }) => JSON.stringify([l.itemId, l.unitId, l.qtyE3, l.unitPriceE4, l.discount ?? null]);
+
 /** The sale just posted: its change stays on screen until the next item is scanned. */
 interface LastSale {
   id: string;
@@ -66,7 +96,7 @@ interface LastSale {
 
 export function Sale() {
   const { t } = useTranslation();
-  const { settings, shift, fmt, refresh, can } = useApp();
+  const { settings, shift, fmt, refresh, can, rate } = useApp();
   const nav = useNav();
   const act = useAction();
   const toast = useToast();
@@ -171,6 +201,29 @@ export function Sale() {
       live = false;
     };
   }, [cart, errText]);
+
+  // Lines whose price or discount was changed by hand: are they below cost? (T62; numbers only with cost.view)
+  const [costChecks, setCostChecks] = useState<Map<string, LinePriceCheck>>(new Map());
+  const changedLines = priced && !pricingError ? priced.lines.filter((p) => p.overridden || p.discount).map((p) => ({ itemId: p.itemId, unitId: p.unitId, qtyE3: p.qtyE3, unitPriceE4: p.unitPriceE4, discount: p.discount ?? null })) : [];
+  const changedKey = priced ? JSON.stringify([priced.currency, changedLines.map(checkKey)]) : '';
+  useEffect(() => {
+    if (!priced || changedLines.length === 0) {
+      setCostChecks(new Map());
+      return;
+    }
+    let live = true;
+    const h = setTimeout(() => {
+      call<LinePriceCheck[]>('sales.checkPrices', { currency: priced.currency, lines: changedLines })
+        .then((r) => live && setCostChecks(new Map(r.map((c, k) => [checkKey(changedLines[k]!), c]))))
+        .catch(() => undefined);
+    }, 150);
+    return () => {
+      live = false;
+      clearTimeout(h);
+    };
+    // changedKey stands for priced.currency and changedLines.
+  }, [changedKey]);
+  const switchCurrency = (to: 'USD' | 'SYP') => setCart((c) => inCurrency(c, to, priced?.rateE4 ?? rate?.rateE4 ?? null));
 
   const focusSearch = () => setTimeout(() => searchRef.current?.focus(), 0);
 
@@ -277,7 +330,8 @@ export function Sale() {
         F7: () => setDialog('return'),
         F8: () => cart.lines.length && setDialog('discount'),
         F9: () => cart.lines.length && setDialog('qty'),
-        F10: () => setCart((c) => ({ ...c, currency: c.currency === 'USD' ? 'SYP' : 'USD' })),
+        F10: () => switchCurrency(cart.currency === 'USD' ? 'SYP' : 'USD'),
+        F11: () => cart.lines[sel] && setDialog('price'),
         F12: () => canPay && setDialog('pay'),
       };
       if (map[e.key]) {
@@ -315,6 +369,16 @@ export function Sale() {
   const name = (l: { nameAr: string; nameEn: string | null }) => (fmt.lang === 'en' && l.nameEn ? l.nameEn : l.nameAr);
   const unitName = (u: { nameAr: string; nameEn: string | null }) => (fmt.lang === 'en' && u.nameEn ? u.nameEn : u.nameAr);
   const selLine = cart.lines[sel];
+  const checkOf = (p: PricedLine) => (p.overridden || p.discount ? costChecks.get(checkKey(p)) : undefined);
+  const below = (p: PricedLine) => !!checkOf(p)?.below;
+  const belowTitle = (p: PricedLine) => {
+    const c = checkOf(p)?.costs;
+    if (!c) return t('sale.priceDlg.belowCost');
+    return [
+      c.last && c.last.profitE4 < 0 ? t('sale.priceDlg.belowLast', { amount: ltr(unitPrice('USD', -c.last.profitE4, fmt)) }) : null,
+      c.average && c.average.profitE4 < 0 ? t('sale.priceDlg.belowAverage', { amount: ltr(unitPrice('USD', -c.average.profitE4, fmt)) }) : null,
+    ].filter(Boolean).join(' · ');
+  };
   const discounts = priced ? priced.totals.lineDiscounts.minor + priced.totals.invoiceDiscount.minor : 0;
 
   return (
@@ -329,7 +393,7 @@ export function Sale() {
             size="lg"
             label={t('sale.currency')}
             value={cart.currency}
-            onChange={(c) => setCart({ ...cart, currency: c })}
+            onChange={switchCurrency}
             options={[['USD', <><span className="num">$</span><span className="text-xs font-medium text-ink-400">{t('common.usd')}</span></>], ['SYP', <><span>{currencyMark('SYP')}</span>{fmt.lang !== 'en' && <span className="text-xs font-medium text-ink-400">{t('common.syp')}</span>}</>]]}
           />
         </div>
@@ -426,7 +490,14 @@ export function Sale() {
                             <button className="grid h-7 w-8 place-items-center text-ink-500 hover:text-ink-900" onClick={() => stepQty(i, 1000)} aria-label="+"><Icon name="plus" /></button>
                           </div>
                         </td>
-                        <td className={`num text-end ${p?.overridden ? 'font-semibold text-amber-700' : 'text-ink-700'}`} onDoubleClick={() => { setSel(i); setDialog('price'); }}>{p?.noPrice ? <button className="text-xs font-semibold text-red-600 hover:underline" onClick={() => { setSel(i); setDialog('price'); }}>{t('sale.noPrice')}</button> : p ? unitPrice(cart.currency, p.unitPriceE4, fmt) : ''}</td>
+                        <td className={`num text-end ${p?.overridden ? 'font-semibold text-amber-700' : 'text-ink-700'}`} onDoubleClick={() => { setSel(i); setDialog('price'); }}>
+                          {p?.noPrice ? <button className="text-xs font-semibold text-red-600 hover:underline" onClick={() => { setSel(i); setDialog('price'); }}>{t('sale.noPrice')}</button> : p ? unitPrice(cart.currency, p.unitPriceE4, fmt) : ''}
+                          {p && below(p) && (
+                            <div className="mt-0.5 flex justify-end" title={belowTitle(p)}>
+                              <span className="rounded bg-red-50 px-1.5 text-[11px] font-semibold text-red-600">{t('sale.belowCostChip')}</span>
+                            </div>
+                          )}
+                        </td>
                         <td className="text-end">
                           <div className="num text-[14.5px] font-bold text-ink-900">{p && !p.noPrice ? money(p.totals.net, fmt) : ''}</div>
                           {p && p.totals.lineDiscount.minor > 0 && <div className="num text-xs font-medium text-emerald-700">−{money(p.totals.lineDiscount, fmt)}</div>}
@@ -457,7 +528,7 @@ export function Sale() {
               </label>
             )}
             <span className="ms-auto hidden items-center gap-3 xl:flex">
-              {[['↑↓', t('sale.select')], ['+ −', t('common.qty')], ['F9', t('sale.qty')], ['Del', t('sale.removeLine')]].map(([k, l]) => <span key={k} className="flex items-center gap-1"><Kbd>{k}</Kbd>{l}</span>)}
+              {[['↑↓', t('sale.select')], ['+ −', t('common.qty')], ['F9', t('sale.qty')], ['F11', t('sale.priceOverride')], ['Del', t('sale.removeLine')]].map(([k, l]) => <span key={k} className="flex items-center gap-1"><Kbd>{k}</Kbd>{l}</span>)}
             </span>
           </div>
         </div>
@@ -584,7 +655,14 @@ export function Sale() {
         <PromptDialog title={t('sale.qty')} label={t('common.qty')} initial={fmtQty(selLine.qtyE3)} onClose={() => setDialog(null)} onOk={(v) => { const q = parseQty(v); if (q) updateLine(sel, { qtyE3: q }); setDialog(null); focusSearch(); }} />
       )}
       {dialog === 'price' && selLine && (
-        <PromptDialog title={t('sale.priceOverride')} icon="tag" label={t('sale.unitPrice')} hint={t('sale.priceOverrideHint')} onClose={() => setDialog(null)} onOk={(v) => { const e4 = parseUnitPrice(v, cart.currency, fmt); updateLine(sel, { priceOverrideE4: v.trim() === '' ? null : e4 }); setDialog(null); }} />
+        <PriceDialog
+          currency={cart.currency}
+          rateE4={priced?.rateE4 ?? rate?.rateE4 ?? null}
+          cartLine={selLine}
+          line={L[sel] && L[sel].itemId === selLine.itemId && L[sel].unitId === selLine.unitId && priced?.currency === cart.currency ? L[sel] : undefined}
+          onClose={() => { setDialog(null); focusSearch(); }}
+          onApply={(e4) => { updateLine(sel, { priceOverrideE4: e4 }); setDialog(null); focusSearch(); }}
+        />
       )}
       {(dialog === 'discount' || dialog === 'lineDiscount') && (
         <DiscountDialog

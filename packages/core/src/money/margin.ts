@@ -1,5 +1,7 @@
 import { big, divRound, num } from './round';
 import { BPS, QTY_SCALE, UNIT_EXTRA_SCALE, type UnitAmount } from './money';
+import { convertUnit } from './rate';
+import { lineAfterDiscount, type InvoiceLineInput } from './invoice';
 
 /**
  * Cost and margin helpers for pricing (DECISIONS T51). The books stay on weighted-average
@@ -45,4 +47,48 @@ export function unitMargin(price: UnitAmount, cost: UnitAmount): UnitMargin {
 export function costChangeBps(previousE4: number, lastE4: number): number | null {
   if (previousE4 === 0) return null;
   return num(divRound((big(lastE4) - big(previousE4)) * BPS, big(previousE4)));
+}
+
+/** What one unit of a sale line brings in after the line's own discount (before any invoice discount), e4 in the line's currency. */
+export function netUnitPrice(line: InvoiceLineInput): UnitAmount {
+  const { net } = lineAfterDiscount(line);
+  return { currency: net.currency, e4: num(divRound(big(net.minor) * UNIT_EXTRA_SCALE * QTY_SCALE, big(line.qtyE3))) };
+}
+
+/** A price against one cost, per selling unit, USD e4. */
+export interface CostComparison {
+  readonly unitCostE4: number;
+  /** Negative = below this cost. */
+  readonly profitE4: number;
+  readonly marginBps: number | null;
+  readonly markupBps: number | null;
+}
+
+/** Which cost a price falls below (DECISIONS T62). */
+export type BelowCost = 'last' | 'average' | 'both' | null;
+
+export interface PriceVsCost {
+  readonly last: CostComparison | null;
+  readonly average: CostComparison | null;
+  readonly below: BelowCost;
+}
+
+/**
+ * A selling price (any currency, per unit of `factorE3` base units) against the item's LAST and
+ * AVERAGE cost per base unit (USD e4), compared in USD at `rateE4` (DECISIONS T62). A cost that is
+ * null or zero is unknown: no comparison, no warning. Below = profit under zero.
+ */
+export function priceVsCost(input: { price: UnitAmount; rateE4: number; factorE3: number; lastBaseE4: number | null; avgBaseE4: number | null }): PriceVsCost {
+  const priceUsd = input.price.currency === 'USD' ? input.price : convertUnit(input.price, 'USD', input.rateE4);
+  const against = (baseE4: number | null): CostComparison | null => {
+    if (baseE4 === null || baseE4 <= 0) return null;
+    const cost = unitCost({ currency: 'USD', e4: baseE4 }, input.factorE3);
+    const m = unitMargin(priceUsd, cost);
+    return { unitCostE4: cost.e4, profitE4: m.profit.e4, marginBps: m.marginBps, markupBps: m.markupBps };
+  };
+  const last = against(input.lastBaseE4);
+  const average = against(input.avgBaseE4);
+  const underLast = !!last && last.profitE4 < 0;
+  const underAverage = !!average && average.profitE4 < 0;
+  return { last, average, below: underLast && underAverage ? 'both' : underLast ? 'last' : underAverage ? 'average' : null };
 }

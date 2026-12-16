@@ -54,7 +54,12 @@ const en: Strings = {
     priceOverride: 'Change price', percent: 'Percent %', fixed: 'Amount', noCustomer: 'No customer', recent: 'Recent invoices', reprint: 'Reprint', shortcuts: 'Shortcuts', newCustomer: 'New customer',
     noShiftTitle: 'No shift is open', noShiftHint: 'Open a shift by counting the cash in the drawer to start selling.', noShiftAsk: 'Ask a manager to open a shift to start selling.',
     emptyTitle: 'The invoice is empty', emptyHint: 'Scan an item\'s barcode or search for it by name to add it.', linesCount: 'Lines: {{n}}', defaultLevel: 'Retail price', select: 'Move',
-    lineDiscount: 'Line discount', priceOverrideHint: 'Leave empty to go back to the listed price.', discountHint: 'Leave empty to remove the discount.',
+    lineDiscount: 'Line discount', discountHint: 'Leave empty to remove the discount.', belowCostChip: 'Below cost',
+    priceDlg: {
+      listed: 'Listed price', noListed: 'No listed price', newPrice: 'New price per {{unit}}', lineTotal: 'Line total', afterDiscount: 'after the line discount ({{discount}})',
+      backToListed: 'Back to listed price', costsPer: 'Cost per {{unit}}', belowCost: 'This price is below cost.', belowLast: '{{amount}} below the last cost', belowAverage: '{{amount}} below the average cost',
+      needsApproval: "A manager's approval is needed at payment.", invalid: 'Enter a price',
+    },
   },
   pay: {
     title: 'Payment', due: 'Due', dueUsd: 'Due in USD', dueSyp: 'Due in SYP', paidUsd: 'Paid USD', paidSyp: 'Paid SYP',
@@ -204,7 +209,7 @@ const en: Strings = {
     not_set_up: 'This device is not set up', already_set_up: 'This device is already set up', no_rate: 'No exchange rate', invalid_rate: 'Invalid rate', no_open_shift: 'No open shift', shift_already_open: 'A shift is already open',
     empty_cart: 'The invoice is empty', not_paid: 'Not enough paid', credit_needs_customer: 'A credit sale needs a customer', not_a_customer: 'This party is not a customer', no_price: 'No price for item {{code}}',
     item_inactive: 'Item {{code}} is inactive', item_code_taken: 'Code {{code}} is already used', barcode_taken: 'Barcode {{barcode}} is already used', party_code_taken: 'Code {{code}} is already used', party_phone_taken: 'This number belongs to {{name}} ({{code}})', username_taken: 'Username already used',
-    not_found: 'Not found', return_exceeds_sold: 'Return quantity is more than sold', refund_incomplete: 'Refund is incomplete', refund_exceeds_paid: 'The cash refund is more than the customer paid on this invoice', period_locked: 'This period is locked', clock_check: "The computer's date looks wrong. A manager must confirm.",
+    not_found: 'Not found', discount_exceeds_line: 'The discount is more than the line', return_exceeds_sold: 'Return quantity is more than sold', refund_incomplete: 'Refund is incomplete', refund_exceeds_paid: 'The cash refund is more than the customer paid on this invoice', period_locked: 'This period is locked', clock_check: "The computer's date looks wrong. A manager must confirm.",
     unbalanced: 'The entry does not balance', account_missing: 'Account missing', cash_box_missing: 'Cash box missing', one_base_unit: 'Exactly one base unit is required', base_unit_factor: 'The base unit must be 1 piece',
     invalid_unit: 'Invalid unit', category_cycle: 'Category cycle', category_in_use: 'Category in use', backup_missing: 'Backup file missing', backup_checksum: 'Backup is damaged (checksum mismatch)',
     backup_corrupt: 'Backup is damaged', backup_newer_schema: 'Backup is from a newer version', sync_not_configured: 'Sync is not set up', sync_failed: 'Sync failed: {{reason}}', invalid_input: 'Invalid data: {{detail}}',
