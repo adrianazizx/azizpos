@@ -1,13 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Money } from '@azizpos/core';
 import type { Cart } from '../../../shared/sales';
-import { call } from '../api';
+import { ApiError, call } from '../api';
 import { useApp } from '../state';
 import { money, moneyInput, parseAmount } from '../lib/format';
-import { Callout, Check, Dialog, Field, MoneyInput, Segmented, useErrorText, useWithApproval } from '../components/ui';
+import { Callout, Check, Dialog, Field, Kbd, MoneyInput, Segmented, initials, useErrorText, useWithApproval } from '../components/ui';
 import { Icon } from '../components/icons';
-import type { PartyRow } from '../components/pickers';
+import { PartyPicker, PhoneMatch, usePhoneLookup, useBalanceText, type PartyRow } from '../components/pickers';
 import type { PricedCart } from './Sale';
 
 interface Settlement {
@@ -43,7 +43,11 @@ function quickAmounts(due: number, c: 'USD' | 'SYP'): number[] {
   return out;
 }
 
-export function PaymentDialog({ cart, priced, party, onClose, onPosted }: { cart: Cart; priced: PricedCart; party: PartyRow | null; onClose: () => void; onPosted: (r: { id: string; number: string; change: Money | null; debt: Money | null; printError: string | null }) => void }) {
+/**
+ * Taking payment. The customer can be attached here too (DECISIONS T64): type their phone number; a
+ * number that is already registered shows that customer to use, a new one asks for a name.
+ */
+export function PaymentDialog({ cart, priced, party, onParty, onClose, onPosted }: { cart: Cart; priced: PricedCart; party: PartyRow | null; onParty: (p: PartyRow | null) => void; onClose: () => void; onPosted: (r: { id: string; number: string; change: Money | null; debt: Money | null; printError: string | null }) => void }) {
   const { t } = useTranslation();
   const { fmt } = useApp();
   const errText = useErrorText();
@@ -51,11 +55,34 @@ export function PaymentDialog({ cart, priced, party, onClose, onPosted }: { cart
   // Default: the customer pays the whole amount in the invoice currency.
   const [usd, setUsd] = useState(priced.currency === 'USD' ? moneyInput(priced.totals.total, fmt) : '');
   const [syp, setSyp] = useState(priced.currency === 'SYP' ? moneyInput(priced.totals.total, fmt) : '');
+  /** True once the cashier typed or chose an amount: a new total then no longer replaces it. */
+  const [typed, setTyped] = useState(false);
   const [changeCurrency, setChangeCurrency] = useState<'USD' | 'SYP'>('SYP');
   const [credit, setCredit] = useState(false);
   const [s, setS] = useState<Settlement | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const tenderRef = useRef<HTMLInputElement>(null);
+
+  // The customer's price level can change the total: the untouched default amount follows it.
+  const total = priced.totals.total.minor;
+  const shownTotal = useRef(total);
+  const [repriced, setRepriced] = useState(false);
+  useEffect(() => {
+    if (total === shownTotal.current) return;
+    shownTotal.current = total;
+    setRepriced(true);
+    if (typed) return;
+    const text = moneyInput(priced.totals.total, fmt);
+    if (priced.currency === 'USD') setUsd(text);
+    else setSyp(text);
+  }, [total]);
+
+  const attach = (p: PartyRow | null) => {
+    onParty(p);
+    if (!p) setCredit(false);
+    setTimeout(() => tenderRef.current?.focus(), 0);
+  };
 
   const tenders = () => {
     const u = parseAmount(usd, 'USD', fmt);
@@ -76,7 +103,7 @@ export function PaymentDialog({ cart, priced, party, onClose, onPosted }: { cart
         .catch((e: unknown) => setError(errText(e)));
     }, 80);
     return () => clearTimeout(h);
-  }, [usd, syp, changeCurrency, credit]);
+  }, [usd, syp, changeCurrency, credit, cart]);
 
   const confirm = async () => {
     const tn = tenders();
@@ -98,6 +125,7 @@ export function PaymentDialog({ cart, priced, party, onClose, onPosted }: { cart
   /** What the whole invoice costs in one currency (the other one is the converted total). */
   const dueIn = (c: 'USD' | 'SYP') => (c === priced.currency ? priced.totals.total : priced.otherTotal);
   const payAll = (c: 'USD' | 'SYP', minor: number) => {
+    setTyped(true);
     const text = moneyInput({ currency: c, minor }, fmt);
     if (c === 'USD') {
       setUsd(text);
@@ -115,7 +143,11 @@ export function PaymentDialog({ cart, priced, party, onClose, onPosted }: { cart
           size="lg"
           currency={c}
           value={c === 'USD' ? usd : syp}
-          onChange={c === 'USD' ? setUsd : setSyp}
+          onChange={(v) => {
+            setTyped(true);
+            (c === 'USD' ? setUsd : setSyp)(v);
+          }}
+          ref={priced.currency === c ? tenderRef : undefined}
           autoFocus={priced.currency === c}
           onFocus={(e) => e.target.select()}
           onKeyDown={(e) => e.key === 'Enter' && void confirm()}
@@ -158,6 +190,8 @@ export function PaymentDialog({ cart, priced, party, onClose, onPosted }: { cart
             </div>
             <div className="num text-[17px] font-semibold text-ink-500">{money(priced.otherTotal, fmt)}</div>
           </div>
+          <CustomerRow party={party} onAttach={attach} />
+          {repriced && party && <Callout tone="blue" icon="tag">{t('phoneLookup.repriced', { total: money(priced.totals.total, fmt) })}</Callout>}
           {tender('USD')}
           {tender('SYP')}
         </div>
@@ -199,5 +233,144 @@ export function PaymentDialog({ cart, priced, party, onClose, onPosted }: { cart
         </div>
       </div>
     </Dialog>
+  );
+}
+
+/**
+ * Who the invoice is for. Walk-in: a phone box (F3) that finds the customer with that number or, for a
+ * number nobody has, adds a new customer by name. Attached: the customer, to change or remove.
+ */
+function CustomerRow({ party, onAttach }: { party: PartyRow | null; onAttach: (p: PartyRow | null) => void }) {
+  const { t } = useTranslation();
+  const { can } = useApp();
+  const errText = useErrorText();
+  const balance = useBalanceText();
+  const canCreate = can('party.create') || can('party.edit');
+  const [phone, setPhone] = useState('');
+  const [name, setName] = useState('');
+  const [picker, setPicker] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const phoneRef = useRef<HTMLInputElement>(null);
+  const nameRef = useRef<HTMLInputElement>(null);
+  const lookup = usePhoneLookup(phone);
+  const found = lookup.match;
+
+  const use = (p: PartyRow | null) => {
+    setPicker(false);
+    setPhone('');
+    setName('');
+    setError(null);
+    onAttach(p);
+  };
+
+  // F3: the phone box (or, with a customer attached, the customer search).
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => {
+      if (e.key !== 'F3' || picker) return;
+      e.preventDefault();
+      if (party) setPicker(true);
+      else phoneRef.current?.focus();
+    };
+    window.addEventListener('keydown', k);
+    return () => window.removeEventListener('keydown', k);
+  });
+
+  /** Enter in the phone box: use the customer who has the number, or go on to their name. */
+  const phoneEnter = async () => {
+    if (!lookup.key || busy) return;
+    const p = found ?? (await lookup.check().catch(() => null));
+    if (p) use(p);
+    else if (canCreate) setTimeout(() => nameRef.current?.focus(), 0);
+  };
+
+  const addNew = async () => {
+    if (!name.trim() || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      if (await lookup.check()) return;
+      use(await call<PartyRow>('parties.quickAdd', { nameAr: name.trim(), phone: phone.trim() }));
+    } catch (e) {
+      if (!(e instanceof ApiError && e.code === 'errors.party_phone_taken' && (await lookup.check().catch(() => null)))) setError(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const pickerDialog = picker && <PartyPicker kind="customer" allowCreate onClose={() => setPicker(false)} onPick={use} />;
+
+  if (party) {
+    return (
+      <div className="flex items-center gap-3 rounded-xl border border-brand-200 bg-brand-50 px-3.5 py-2.5" data-testid="pay-customer">
+        <span className="grid size-10 shrink-0 place-items-center rounded-full bg-brand-100 text-[13px] font-bold text-brand-800">{initials(party.nameAr)}</span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-xs text-ink-500">{t('sale.customer')}</span>
+          <span className="block truncate text-[14.5px] font-bold text-ink-900">{party.nameAr}</span>
+          <span className="block truncate text-xs text-ink-500">
+            <span className="num">{party.code}</span>
+            {party.phone && <> · <bdi className="num">{party.phone}</bdi></>}
+            {balance(party) && <> · {t('parties.balances')}: <span className="num">{balance(party)}</span></>}
+          </span>
+        </span>
+        <button type="button" className="btn btn-sm" onClick={() => setPicker(true)}>{t('phoneLookup.change')}<Kbd>F3</Kbd></button>
+        <button type="button" className="btn btn-ghost btn-sm btn-icon hover:!bg-red-50 hover:!text-red-600" title={t('phoneLookup.remove')} aria-label={t('phoneLookup.remove')} onClick={() => use(null)}><Icon name="x" /></button>
+        {pickerDialog}
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-2.5 rounded-xl border border-ink-150 p-3.5">
+      <div className="flex items-end gap-2">
+        <Field label={t('phoneLookup.label')} className="min-w-0 flex-1">
+          <div className="relative">
+            <Icon name="phone" className="pointer-events-none absolute inset-y-0 start-3 my-auto size-4 text-ink-400" />
+            <input
+              ref={phoneRef}
+              className="input num ps-9 pe-12"
+              inputMode="tel"
+              placeholder={t('phoneLookup.placeholder')}
+              value={phone}
+              onChange={(e) => {
+                setPhone(e.target.value);
+                setError(null);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  void phoneEnter();
+                }
+              }}
+            />
+            <Kbd className="pointer-events-none absolute inset-y-0 end-3 my-auto">F3</Kbd>
+          </div>
+        </Field>
+        <button type="button" className="btn" onClick={() => setPicker(true)}><Icon name="search" />{t('phoneLookup.byName')}</button>
+      </div>
+      {found && <PhoneMatch party={found} onUse={() => use(found)} enterKey />}
+      {!found && lookup.key && canCreate && (
+        <div className="flex items-end gap-2">
+          <Field label={t('phoneLookup.newName')} className="min-w-0 flex-1">
+            <input
+              ref={nameRef}
+              className="input"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  void addNew();
+                }
+              }}
+            />
+          </Field>
+          <button type="button" className="btn btn-soft" disabled={!name.trim() || busy || !lookup.settled} onClick={() => void addNew()}><Icon name="plus" />{t('phoneLookup.add')}</button>
+        </div>
+      )}
+      {!found && lookup.settled && !canCreate && <div className="flex items-center gap-1.5 text-xs text-ink-500"><Icon name="info" className="size-3.5" />{t('phoneLookup.noMatch')}</div>}
+      {error && <Callout tone="red">{error}</Callout>}
+      {pickerDialog}
+    </div>
   );
 }

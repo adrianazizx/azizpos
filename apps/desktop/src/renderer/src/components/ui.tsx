@@ -149,7 +149,7 @@ export function PickerButton({ value, placeholder, onClick, icon = 'search', lab
 }
 
 /** Text input with a currency mark at its end. */
-export function MoneyInput({ currency, value, onChange, className, size = 'md', ...rest }: { currency: 'USD' | 'SYP'; value: string; onChange: (v: string) => void; className?: string; size?: 'md' | 'lg' } & Omit<React.InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange' | 'size'>) {
+export function MoneyInput({ currency, value, onChange, className, size = 'md', ...rest }: { currency: 'USD' | 'SYP'; value: string; onChange: (v: string) => void; className?: string; size?: 'md' | 'lg'; ref?: React.Ref<HTMLInputElement> } & Omit<React.InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange' | 'size'>) {
   // Amounts read left to right ("12.50 $"), so the mark sits at the physical right in both languages.
   return (
     <div className={`relative ${className ?? ''}`}>

@@ -80,3 +80,20 @@ export interface ItemCostDetail {
   /** All sales of the item, not only the rows listed. */
   readonly salesTotals: SalesTotals;
 }
+
+/**
+ * A sale price against the item's last and average cost (DECISIONS T62). `below` is given to
+ * everyone who sells; `costs` only with `cost.view` (cashiers learn THAT a price is below cost,
+ * never the cost). Costs, profits: USD e4 per selling unit (base cost x unit factor).
+ */
+export interface LinePriceCheck {
+  /** One unit after the line discount, document currency e4. */
+  readonly netUnitE4: number;
+  /** The line after its own discount (before any invoice discount). */
+  readonly lineNet: { readonly currency: 'USD' | 'SYP'; readonly minor: number };
+  readonly below: 'last' | 'average' | 'both' | null;
+  readonly costs: {
+    readonly last: { readonly unitCostE4: number; readonly profitE4: number; readonly marginBps: number | null; readonly markupBps: number | null; readonly date: number; readonly number: string; readonly type: CostPoint['type']; readonly partyName: string | null } | null;
+    readonly average: { readonly unitCostE4: number; readonly profitE4: number; readonly marginBps: number | null; readonly markupBps: number | null; readonly stockQtyE3: number } | null;
+  } | null;
+}

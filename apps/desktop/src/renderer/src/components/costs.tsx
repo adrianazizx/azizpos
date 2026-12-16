@@ -22,21 +22,30 @@ export function pricingCostE4(s: CostSummary | null | undefined): number | null 
   return s.avgCostE4 > 0 ? s.avgCostE4 : null;
 }
 
-type MarginTone = 'bad' | 'low' | 'ok';
-const TONE_TEXT: Record<MarginTone, string> = { bad: 'text-red-600', low: 'text-amber-700', ok: 'text-emerald-700' };
+export type MarginTone = 'bad' | 'low' | 'ok';
+export const TONE_TEXT: Record<MarginTone, string> = { bad: 'text-red-600', low: 'text-amber-700', ok: 'text-emerald-700' };
+
+/** Red below cost, amber when the markup is under the shop's alert threshold (D11), else green. */
+export const marginTone = (profitE4: number, markupBps: number | null, thresholdBps: number): MarginTone =>
+  profitE4 < 0 ? 'bad' : markupBps !== null && markupBps < thresholdBps ? 'low' : 'ok';
+
+/** The shop's margin alert threshold, bps of cost. */
+export function useMarginThreshold(): number {
+  const { settings } = useApp();
+  return Number(settings?.shop['currency.marginThresholdBps'] ?? 1000);
+}
 
 /** Profit of a price (any currency) over a base-unit USD cost, for a unit of `factorE3` base units. */
 function evaluate(price: UnitAmount, costE4: number, factorE3: number, rateE4: number | null, thresholdBps: number) {
   const priceUsd = price.currency === 'USD' ? price : rateE4 ? convertUnit(price, 'USD', rateE4) : null;
   if (!priceUsd) return null;
   const m = unitMargin(priceUsd, unitCost({ currency: 'USD', e4: costE4 }, factorE3));
-  const tone: MarginTone = m.profit.e4 < 0 ? 'bad' : m.markupBps !== null && m.markupBps < thresholdBps ? 'low' : 'ok';
-  return { ...m, tone };
+  return { ...m, tone: marginTone(m.profit.e4, m.markupBps, thresholdBps) };
 }
 
 function useMargin() {
-  const { rate, settings } = useApp();
-  const threshold = Number(settings?.shop['currency.marginThresholdBps'] ?? 1000);
+  const { rate } = useApp();
+  const threshold = useMarginThreshold();
   return (price: UnitAmount, costE4: number, factorE3 = 1000) => evaluate(price, costE4, factorE3, rate?.rateE4 ?? null, threshold);
 }
 

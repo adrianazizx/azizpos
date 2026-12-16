@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest';
 import type { AppContext } from '../src/main/services/context';
 import { newShop, type TestClock } from './helpers';
 import { baseUnitOf, makeItem, makeSupplier, unitByName } from './fixtures';
-import { costSummaries, itemCostDetail } from '../src/main/services/costs';
+import { checkLinePrices, costSummaries, itemCostDetail } from '../src/main/services/costs';
 import { postAdjustmentDocument, postPurchaseDocument } from '../src/main/services/inventory';
-import { postReturnDocument, postSaleDocument } from '../src/main/services/sales';
+import { postReturnDocument, postSaleDocument, priceCart } from '../src/main/services/sales';
 import { openShift } from '../src/main/services/shifts';
 import { runReport } from '../src/main/services/reports';
 import { login, logout, saveUser } from '../src/main/services/auth';
@@ -131,5 +131,78 @@ describe('item cost: last cost, average and real margins (T51)', () => {
     await login(ctx, { username: 'cash1', secret: 'cashier1', kind: 'password' });
     expect(() => costSummaries(ctx, [iron])).toThrow();
     expect(() => itemCostDetail(ctx, iron)).toThrow();
+  });
+});
+
+describe('sale prices against the last and average cost (T62)', () => {
+  async function boughtTwice() {
+    const { ctx, clock, iron, sup } = await shop();
+    const piece = baseUnitOf(ctx, iron);
+    buy(ctx, sup, [{ itemId: iron, unitId: piece, qtyE3: 2_000, unitCostE4: 50_000 }]);
+    clock.advance(DAY);
+    const second = buy(ctx, sup, [{ itemId: iron, unitId: piece, qtyE3: 2_000, unitCostE4: 100_000 }]);
+    const check = (unitPriceE4: number, discount: { kind: 'percent'; bps: number } | { kind: 'amount'; minor: number } | null = null, currency: 'USD' | 'SYP' = 'USD') =>
+      checkLinePrices(ctx, { currency, lines: [{ itemId: iron, unitId: piece, qtyE3: 1_000, unitPriceE4, discount }] })[0]!;
+    return { ctx, iron, piece, second, check };
+  }
+
+  it('bought at $5 then $10 (last $10, average $7.50): the owner sees both costs and the margin', async () => {
+    const { second, check } = await boughtTwice();
+    expect(check(175_000)).toEqual({
+      netUnitE4: 175_000,
+      lineNet: { currency: 'USD', minor: 1_750 },
+      below: null,
+      costs: {
+        last: { unitCostE4: 100_000, profitE4: 75_000, marginBps: 4_286, markupBps: 7_500, date: expect.any(Number), number: second.number, type: 'purchase_invoice', partyName: 'مورد S1' },
+        average: { unitCostE4: 75_000, profitE4: 100_000, marginBps: 5_714, markupBps: 13_333, stockQtyE3: 4_000 },
+      },
+    });
+    expect(check(80_000).below).toBe('last');
+    expect(check(70_000).below).toBe('both');
+    expect(check(100_000).below).toBeNull(); // at cost is not below
+  });
+
+  it('counts the line discount, and a pound price at the rate', async () => {
+    const { check } = await boughtTwice();
+    // $9.50 less 20% = $7.60: under the last cost, over the average.
+    expect(check(95_000, { kind: 'percent', bps: 2_000 })).toMatchObject({ netUnitE4: 76_000, lineNet: { minor: 760 }, below: 'last' });
+    expect(() => check(95_000, { kind: 'amount', minor: 1_000 })).toThrow(/discount_exceeds_line/);
+    // 1,000.00 SYP at 115 = $8.70; 1,200.00 SYP = $10.43.
+    expect(check(10_000_000, null, 'SYP').below).toBe('last');
+    expect(check(12_000_000, null, 'SYP').below).toBeNull();
+  });
+
+  it('a carton is compared with the cost of its pieces', async () => {
+    const { ctx, sup } = await shop();
+    const soap = makeItem(ctx, { code: 'S1', nameAr: 'صابون غار', priceUsdE4: 25_000, cartonFactor: 12, cartonPriceE4: 270_000 });
+    const carton = unitByName(ctx, soap, 'كرتونة');
+    buy(ctx, sup, [{ itemId: soap, unitId: carton, qtyE3: 1_000, unitCostE4: 240_000 }]); // $24 a carton = $2 a piece
+    const [r] = checkLinePrices(ctx, { currency: 'USD', lines: [{ itemId: soap, unitId: carton, qtyE3: 1_000, unitPriceE4: 230_000 }] });
+    expect(r).toMatchObject({ below: 'both', costs: { last: { unitCostE4: 240_000, profitE4: -10_000 }, average: { unitCostE4: 240_000 } } });
+  });
+
+  it('an item never bought is never below cost', async () => {
+    const { ctx, iron } = await shop();
+    const [r] = checkLinePrices(ctx, { currency: 'USD', lines: [{ itemId: iron, unitId: baseUnitOf(ctx, iron), qtyE3: 1_000, unitPriceE4: 1 }] });
+    expect(r).toMatchObject({ below: null, costs: { last: null, average: null } });
+  });
+
+  it('cashiers learn that a price is below cost, never the cost', async () => {
+    const { ctx, check } = await boughtTwice();
+    await saveUser(ctx, { username: 'cash1', displayName: 'C', roleId: roleIdForKey('cashier'), password: 'cashier1' });
+    logout(ctx);
+    await login(ctx, { username: 'cash1', secret: 'cashier1', kind: 'password' });
+    expect(check(80_000)).toEqual({ netUnitE4: 80_000, lineNet: { currency: 'USD', minor: 800 }, below: 'last', costs: null });
+    expect(check(175_000)).toMatchObject({ below: null, costs: null });
+  });
+
+  it('the cart keeps the listed price beside a changed one, and the audit names a sale below cost', async () => {
+    const { ctx, iron, piece } = await boughtTwice();
+    const cart = { currency: 'SYP' as const, lines: [{ itemId: iron, unitId: piece, qtyE3: 1_000, priceOverrideE4: 9_000_000 }] };
+    const line = priceCart(ctx, cart).lines[0]!;
+    expect(line).toMatchObject({ overridden: true, unitPriceE4: 9_000_000, listedPriceE4: 20_130_000 }); // $17.50 at 115 = 2,012.50 → 2,013 SYP
+    postSaleDocument(ctx, cart, { tenders: [{ currency: 'SYP', minor: 90_000 }], changeCurrency: 'SYP' });
+    const audit = ctx.sqlite.prepare("SELECT details FROM audit_log WHERE action = 'sale.price_override'").get() as { details: string };
+    expect(JSON.parse(audit.details)).toEqual({ lines: [{ itemId: iron, from: 175_000, to: 9_000_000, belowCost: 'last' }] });
   });
 });
