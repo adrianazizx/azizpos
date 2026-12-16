@@ -64,6 +64,22 @@ input, textarea, select { user-select: text; }
 
 /* Numbers: tabular, always left-to-right inside Arabic text. */
 .num { font-variant-numeric: tabular-nums; direction: ltr; unicode-bidi: isolate; }
+/*
+ * A table cell marked `.num` is itself left-to-right, so its own start and end are left and right even
+ * on an Arabic page: its number sat on the other side of the column from the header. On a right-to-left
+ * page these give such a cell the page's start and end again. The default lives in the components layer
+ * so `text-center` still wins; `text-start`/`text-end` need the utilities layer to beat the utilities.
+ * A number block inside a cell (an amount, a code under a name) takes the cell's alignment as the cell
+ * reads it (`match-parent`; Chromium knows only the prefixed name), not start/end re-read left to right.
+ */
+@layer components {
+  :is(td, th).num:dir(rtl) { text-align: right; }
+  :is(td, th) div.num { text-align: -webkit-match-parent; }
+}
+@layer utilities {
+  :is(td, th).num.text-start:dir(rtl) { text-align: right; }
+  :is(td, th).num.text-end:dir(rtl) { text-align: left; }
+}
 
 @layer components {
   /* Buttons */
