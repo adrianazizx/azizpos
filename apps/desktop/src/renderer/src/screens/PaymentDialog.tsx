@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Money } from '@azizpos/core';
 import type { Cart } from '../../../shared/sales';
@@ -264,8 +264,9 @@ function CustomerRow({ party, onAttach }: { party: PartyRow | null; onAttach: (p
     onAttach(p);
   };
 
-  // F3: the phone box (or, with a customer attached, the customer search).
-  useEffect(() => {
+  // F3: the phone box (or, with a customer attached, the customer search). Swapped in a layout effect, so a key
+  // pressed the moment a customer is attached or the picker closes sees that already (T65).
+  useLayoutEffect(() => {
     const k = (e: KeyboardEvent) => {
       if (e.key !== 'F3' || picker) return;
       e.preventDefault();
