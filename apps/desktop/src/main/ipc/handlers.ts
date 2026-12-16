@@ -167,6 +167,7 @@ export const METHODS: Record<string, Method> = {
   'parties.get': m(id, (rt, a) => parties.getParty(rt.ctx, a.id)),
   'parties.save': m(any, (rt, a) => parties.saveParty(rt.ctx, a)),
   'parties.quickAdd': m(parties.quickCustomerInput, (rt, a) => parties.quickAddCustomer(rt.ctx, a)),
+  'parties.byPhone': m(z.object({ phone: z.string().max(40) }), (rt, a) => parties.findCustomersByPhone(rt.ctx, a.phone)),
   'parties.statement': m(z.object({ partyId: z.string(), currency: z.enum(['USD', 'SYP']), from: z.number().nullable().optional(), to: z.number().nullable().optional() }), (rt, a) => parties.partyStatement(rt.ctx, a)),
   'documents.get': m(id, (rt, a) => documents.documentDetail(rt.ctx, a.id)),
 
