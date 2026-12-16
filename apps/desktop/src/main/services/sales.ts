@@ -57,6 +57,8 @@ export interface PricedLine {
   listedPriceE4: number | null;
   unitPriceE4: number;
   overridden: boolean;
+  /** The item has no price at this level and none was typed: priced at zero, and the sale cannot be paid (DECISIONS T63). */
+  noPrice: boolean;
   taxBps: number;
   discount: Cart['lines'][number]['discount'];
   totals: InvoiceLineTotals;
@@ -88,7 +90,7 @@ function warehouseOf(ctx: AppContext): string {
   return dev?.defaultWarehouseId ?? WAREHOUSE_MAIN_ID;
 }
 
-/** Price every line of a cart at the current rate. Throws if an item has no price. */
+/** Price every line of a cart at the current rate. A line with no price is flagged (noPrice), not thrown, so the till still shows the cart. */
 export function priceCart(ctx: AppContext, raw: unknown): PricedCart {
   const cart = cartSchema.parse(raw);
   const rate = requireRate(ctx).rateE4;
@@ -116,10 +118,11 @@ export function priceCart(ctx: AppContext, raw: unknown): PricedCart {
     if (!item.active) throw new AppError('errors.item_inactive', { code: item.code });
     const price = findPrice(ctx, l.itemId, l.unitId, priceLevelId, retail);
     const overridden = l.priceOverrideE4 !== null && l.priceOverrideE4 !== undefined;
-    if (!price && !overridden) throw new AppError('errors.no_price', { code: item.code });
+    const noPrice = !price && !overridden;
     const original: UnitAmount = price ? { currency: price.currency, e4: price.priceE4 } : { currency: cart.currency, e4: 0 };
     const listed: UnitAmount | null = price ? sellingUnitPrice(original, cart.currency, rate, priceRounding) : null;
-    const unitPrice: UnitAmount = overridden ? { currency: cart.currency, e4: l.priceOverrideE4 as number } : (listed as UnitAmount);
+    // No price and none typed (T63): priced at zero, and the sale cannot be paid.
+    const unitPrice: UnitAmount = overridden ? { currency: cart.currency, e4: l.priceOverrideE4 as number } : (listed ?? { currency: cart.currency, e4: 0 });
     return {
       item,
       unit,
@@ -128,6 +131,7 @@ export function priceCart(ctx: AppContext, raw: unknown): PricedCart {
       listed,
       unitPrice,
       overridden,
+      noPrice,
       baseQtyE3: Number((BigInt(l.qtyE3) * BigInt(unit.factorE3)) / 1000n),
     };
   });
@@ -168,6 +172,7 @@ export function priceCart(ctx: AppContext, raw: unknown): PricedCart {
         listedPriceE4: x.listed?.e4 ?? null,
         unitPriceE4: x.unitPrice.e4,
         overridden: x.overridden,
+        noPrice: x.noPrice,
         taxBps: x.item.taxBps,
         discount: x.input.discount ?? null,
         totals: totals.lines[i] as InvoiceLineTotals,
@@ -189,6 +194,8 @@ export function priceCart(ctx: AppContext, raw: unknown): PricedCart {
 /** Preview the payment dialog: change, remaining due in each currency, rounding. */
 export function previewPayment(ctx: AppContext, rawCart: unknown, rawPayment: unknown): { priced: PricedCart; settlement: SettlementResult } {
   const priced = priceCart(ctx, rawCart);
+  const unpriced = priced.lines.find((l) => l.noPrice);
+  if (unpriced) throw new AppError('errors.no_price', { code: unpriced.code });
   const payment = paymentSchema.parse(rawPayment);
   const settlement = settle({
     total: priced.totals.total,

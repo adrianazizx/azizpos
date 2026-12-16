@@ -37,7 +37,7 @@ export function PriceDialog({ currency, rateE4, cartLine, line, onApply, onClose
   useEffect(() => void itemDetail(cartLine.itemId).then(setDetail).catch(() => undefined), [cartLine.itemId]);
 
   const listedE4 = line?.listedPriceE4 ?? null;
-  const [text, setText] = useState(() => (line ? unitPriceInput(currency, line.unitPriceE4, fmt) : ''));
+  const [text, setText] = useState(() => (line && !line.noPrice ? unitPriceInput(currency, line.unitPriceE4, fmt) : ''));
   const priceE4 = text.trim() === '' ? null : parseUnitPrice(text, currency, fmt);
 
   const [check, setCheck] = useState<LinePriceCheck | null>(null);
