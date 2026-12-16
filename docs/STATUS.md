@@ -76,8 +76,15 @@ _A new session resumes from this file. Keep it current._
   scrambled Arabic ageing headers; scrambled date in the invoice window. Tests: `test/documents.test.ts` (list, filters,
   totals past the cut, permissions), new `test/party-overview.test.ts` (customer, supplier, cashier without costs, report
   party ids), Playwright `e2e/customer-invoices.spec.ts` (screenshots in `test-results/customer-page/`). Verified on the
-  developer Mac after merging T62–T65: `pnpm check` green (151 package tests, 112 desktop tests + 3 env-gated skips), all
+  developer Mac after merging T62–T65 and T67: `pnpm check` green (151 package tests, 112 desktop tests + 3 env-gated skips), all
   9 Playwright specs green (before T65, labels and tour each failed once with stray keystrokes in the window, then passed).
+- **Numbers line up under their headers in every table (2026-12-16)**, DECISIONS T67, branch `table-alignment`. In
+  Arabic every number column (`num text-end` cells: reports, cart, catalog, shift, statement, documents, stock, costs…)
+  sat on the opposite side of the column from its header, because `.num` made the whole cell left to right. Fixed once in
+  `styles.css` (right-to-left pages only; English unchanged), plus `SortTh` putting its arrow before the label in number
+  columns. Audited by measuring every reachable table before and after (80 misaligned columns → none); `tour.spec.ts`
+  now asserts the cart and the sales report. Verified on the developer Mac: `pnpm check` green (151 package tests,
+  105 desktop tests + 3 env-gated skips), all 8 Playwright specs green after merging T65.
 - **Till shortcuts right after a dialog closes (2026-12-16)**, DECISIONS T65, branch `dialog-key-race`: a shortcut
   pressed the moment a dialog closed after a save (F3 right after F4 → Enter) could be ignored, which made
   `e2e/app.spec.ts` fail once on CI (and probably the tour's F7 right after the payment window closed, noted under T64).
