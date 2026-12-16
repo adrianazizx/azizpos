@@ -65,6 +65,13 @@ _A new session resumes from this file. Keep it current._
   at that point (two branches both picked T44 once).
 
 ## Done since the last status
+- **Reports list redesign (2026-12-16)**, DECISIONS T70, branch `reports-list-redesign`. The report list on the
+  Reports screen is now a white panel: the search at the top, recently used reports as chips (never the open one, so it
+  no longer shows twice), and groups with an icon tile and a count. The reports sit under a guide line, and the open one
+  is tinted with a bar like the main sidebar. The list scrolls inside the panel, so Accounts and Records are reachable,
+  and Enter in the search opens the first match. Verified on the developer Mac: `pnpm check` green (113 desktop tests +
+  3 env-gated skips); tour, customer-invoices and costs Playwright specs green; screenshots checked in Arabic and
+  English (chips, scrolled to the bottom, search, no match).
 - **Open an invoice from an item's cost tabs (2026-12-16)**, DECISIONS T68, branch `invoice-from-history`. In the item
   window, a row of الكلفة والمشتريات (purchase history) opens that purchase invoice over the window: supplier with code and
   phone, the supplier's own invoice number, every line with its price, and (with `cost.view`) two new columns, الكلفة /

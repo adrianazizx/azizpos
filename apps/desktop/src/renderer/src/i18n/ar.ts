@@ -128,7 +128,7 @@ const ar = {
   rates: { title: 'سعر الصرف', current: 'السعر الحالي', newRate: 'السعر الجديد (ليرة جديدة/دولار)', set: 'تغيير السعر', confirmTitle: 'تأكيد تغيير السعر', old: 'القديم', new: 'الجديد', change: 'التغير', impact: 'أثر التغيير', flagged: 'مواد هامشها تحت الحد', unrealised: 'فرق تقييم الليرة', history: 'سجل الأسعار', note: 'ملاحظة', setBy: 'بواسطة' ,
     reprice: 'إعادة تسعير مواد الليرة', byPercent: 'بنسبة مئوية', toMargin: 'لاستعادة هامش على الكلفة', value: 'النسبة %', preview: 'معاينة', apply: 'تطبيق', repriced: 'تم تحديث {{n}} سعر', noChanges: 'لا توجد أسعار تتغير', oldPrice: 'السعر الحالي', newPrice: 'السعر الجديد', level: 'الشريحة', hint: 'أسعار الليرة ومعادلات الدولار تُحسب من هذا السعر. يُسجّل كل تغيير مع اسم من غيّره.', repriceHint: 'بعد تغيير السعر، حدّث أسعار المواد المسعّرة بالليرة دفعة واحدة مع معاينة قبل التطبيق.' },
   reports: {
-    find: 'ابحث عن تقرير', groupRecent: 'المستخدمة مؤخراً',
+    find: 'ابحث عن تقرير', groupRecent: 'المستخدمة مؤخراً', noMatch: 'لا يوجد تقرير بهذا الاسم',
     title: 'التقارير', run: 'عرض', view: 'العرض', viewUsd: 'بالدولار', viewSypDoc: 'بالليرة بسعر المستندات', viewSypAt: 'بالليرة بسعر محدد', rateFor: 'السعر', xlsx: 'Excel', pdf: 'PDF',
     item: 'المادة', party: 'الطرف', opening_balance: 'الرصيد الافتتاحي', current_earnings: 'أرباح الفترة الحالية', totals: 'المجاميع', exported: 'تم التصدير إلى {{file}}',
     sales_by_day: 'المبيعات حسب اليوم', sales_by_cashier: 'المبيعات حسب الكاشير', sales_by_item: 'المبيعات حسب المادة', sales_by_category: 'المبيعات حسب التصنيف', sales_by_customer: 'المبيعات حسب الزبون',
