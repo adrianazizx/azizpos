@@ -84,8 +84,9 @@ test('tour every screen', async () => {
   });
   await inv('auth.login', { username: 'owner', secret: 'secret123', kind: 'password' });
   await inv('settings.setDevice', { autoPrint: false });
-  const levels = await inv<{ id: string }[]>('priceLevels.list');
+  const levels = await inv<{ id: string; code: string }[]>('priceLevels.list');
   const retail = levels[0]?.id as string;
+  const wholesale = levels.find((l) => l.code === 'W')?.id as string;
   const cats: string[] = [];
   for (const name of ['منظفات', 'مواد غذائية', 'أدوات منزلية', 'كهربائيات']) cats.push(await inv<string>('categories.save', { nameAr: name, parentId: null }));
   const ids: Record<string, { itemId: string; unitId: string }> = {};
@@ -94,7 +95,11 @@ test('tour every screen', async () => {
       item: {
         id: null, code: it.code, nameAr: it.ar, nameEn: it.en, categoryId: cats[it.cat], taxBps: 0, minQtyE3: 10_000, maxQtyE3: null, active: true, trackBatches: false, trackSerials: false, notes: null,
         units: [{ id: null, nameAr: 'قطعة', nameEn: 'Piece', factorE3: 1000, isBase: true, barcodes: [it.barcode] }],
-        prices: [{ unitIndex: 0, priceLevelId: retail, currency: it.usd ? 'USD' : 'SYP', priceE4: it.usd ? it.usd * 100 : (it.syp ?? 0) * 10_000 }],
+        prices: [
+          { unitIndex: 0, priceLevelId: retail, currency: it.usd ? 'USD' : 'SYP', priceE4: it.usd ? it.usd * 100 : (it.syp ?? 0) * 10_000 },
+          // Rice is cheaper at wholesale, for the wholesale customer below.
+          ...(it.code === 'F2' ? [{ unitIndex: 0, priceLevelId: wholesale, currency: 'USD', priceE4: 800 * 100 }] : []),
+        ],
       },
       approvalToken: null,
     });
@@ -134,6 +139,7 @@ test('tour every screen', async () => {
   for (const [code, ar, phone] of [['C1', 'أبو أحمد الحلبي', '0944 123 456'], ['C2', 'مطعم الياسمين', '0933 765 432'], ['C3', 'أم خالد', '0955 222 111']] as const) {
     customers.push(await inv<string>('parties.save', { id: null, code, nameAr: ar, nameEn: null, kind: 'customer', phone, address: null, creditLimitUsd: 50_000 }));
   }
+  await inv('parties.save', { id: null, code: 'C4', nameAr: 'محل الجملة', nameEn: null, kind: 'customer', phone: '0988 100 200', address: null, creditLimitUsd: null, defaultPriceLevelId: wholesale });
   await inv('parties.save', { id: null, code: 'V1', nameAr: 'شركة النور للتوزيع', nameEn: null, kind: 'supplier', phone: '011 444 5566', address: null, creditLimitUsd: null });
   await inv('shifts.open', { counts: { USD: 10_000, SYP: 500_000 }, confirmedRateE4: 1_150_000 });
   const line = (code: string, qty: number) => ({ ...ids[code], qtyE3: qty * 1000 });
@@ -223,6 +229,24 @@ test('tour every screen', async () => {
   await page.keyboard.press('Enter');
   await expect(page.getByRole('button', { name: /أبو محمد/ })).toBeVisible();
   await shot('07d-customer-set');
+  // The payment window shows the customer; a registered number typed another way finds its customer (T64).
+  await page.keyboard.press('F12');
+  await expect(page.getByTestId('pay-customer')).toContainText('أبو محمد');
+  await page.getByRole('button', { name: 'إزالة الزبون (زبون عابر)' }).click();
+  await page.getByLabel('هاتف الزبون').fill('+963 944 123 456');
+  await expect(page.getByTestId('phone-match')).toContainText('أبو أحمد الحلبي');
+  await shot('07d2-pay-customer-found');
+  // A wholesale customer: the total follows their prices, and the untouched amount follows the total.
+  await page.getByLabel('هاتف الزبون').fill('0988100200');
+  await page.getByLabel('هاتف الزبون').press('Enter');
+  await expect(page.getByTestId('pay-customer')).toContainText('محل الجملة');
+  await expect(page.getByText(/تغيّر الإجمالي حسب أسعار هذا الزبون/)).toBeVisible();
+  await expect(page.getByText('لا باقي — المبلغ مضبوط')).toBeVisible();
+  await shot('07d3-pay-customer-repriced');
+  await page.getByRole('button', { name: 'إزالة الزبون (زبون عابر)' }).click();
+  await expect(page.getByTestId('pay-customer')).toBeHidden();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('heading', { name: 'الدفع' })).toBeHidden();
   // Return against an invoice sold partly on credit: cash back is capped at what was paid.
   await page.keyboard.press('F7');
   await page.getByPlaceholder('رقم الفاتورة').fill(partCredit.number);

@@ -253,9 +253,12 @@ export function Sale() {
   const unpriced = priced?.lines.find((p) => p.noPrice) ?? null;
   const canPay = cart.lines.length > 0 && !!priced && !pricingError && !missingSerials && !unpriced;
   const canAddCustomer = can('party.create') || can('party.edit');
-  const pickParty = (p: PartyRow | null) => {
+  const setCustomer = (p: PartyRow | null) => {
     setParty(p);
     setCart((c) => ({ ...c, partyId: p?.id ?? null }));
+  };
+  const pickParty = (p: PartyRow | null) => {
+    setCustomer(p);
     setDialog(null);
     focusSearch();
   };
@@ -547,6 +550,7 @@ export function Sale() {
           cart={cart}
           priced={priced}
           party={party}
+          onParty={setCustomer}
           onClose={() => { setDialog(null); focusSearch(); }}
           onPosted={(r) => {
             toast(t('sale.posted', { number: r.number }) + (r.change ? ` — ${t('sale.change')}: ${money(r.change, fmt)}` : ''));
