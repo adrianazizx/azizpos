@@ -10,6 +10,7 @@ import { forgetItem, itemDetail, type ItemDetail, type ItemHit } from '../compon
 import { LabelsDialog } from '../components/labels';
 import { ChangeBadge, CostStrip, CostTab, MarginCell, MarginHint, SalesTab, pricingCostE4 } from '../components/costs';
 import { DocumentDialog } from './DocumentDialog';
+import { BarcodeTaken, splitBarcodes, useBarcodeCheck } from '../components/barcodeCheck';
 import type { CostSummary, ItemCostDetail } from '../../../shared/costs';
 
 interface Category {
@@ -17,7 +18,12 @@ interface Category {
   parentId: string | null;
   nameAr: string;
   nameEn: string | null;
+  /** The number in front of its new items' codes (T69); null until first needed. */
+  code: string | null;
+  sort: number;
 }
+/** "3 — Food": a category with its number, where one is chosen. */
+const categoryLabel = (c: Category) => (c.code ? `${c.code} — ${c.nameAr}` : c.nameAr);
 interface Level {
   id: string;
   nameAr: string;
@@ -148,7 +154,7 @@ export function Catalog() {
           </table>
         )}
       </div>
-      {editing && <ItemEditor id={editing === 'new' ? null : editing} onClose={() => setEditing(null)} onSaved={(savedId, printLabel) => { setEditing(null); load(); if (printLabel) setLabels([savedId]); }} />}
+      {editing && <ItemEditor key={editing} id={editing === 'new' ? null : editing} useExisting={{ label: t('catalog.openThisItem'), onUse: (itemId) => setEditing(itemId) }} onClose={() => setEditing(null)} onSaved={(savedId, printLabel) => { setEditing(null); load(); if (printLabel) setLabels([savedId]); }} />}
       {cats && <CategoriesDialog onClose={() => setCats(false)} />}
       {labels.length > 0 && <LabelsDialog items={labels.map((itemId) => ({ itemId }))} onClose={() => setLabels([])} />}
     </div>
@@ -164,15 +170,21 @@ interface UnitDraft {
   barcodes: string;
 }
 
-export function ItemEditor({ id, onClose, onSaved }: { id: string | null; onClose: () => void; onSaved: (id: string, printLabel?: boolean) => void }) {
+/**
+ * The item window. A new item chooses its category first; its code then fills in from the
+ * category ("3-0001") and can still be typed over. Barcodes another item already has are shown
+ * with that item, and `useExisting` offers it instead (on Purchases: put it on the invoice) (T69).
+ */
+export function ItemEditor({ id, onClose, onSaved, initial, useExisting }: { id: string | null; onClose: () => void; onSaved: (id: string, printLabel?: boolean) => void; initial?: { barcode?: string; nameAr?: string }; useExisting?: { label: string; onUse: (itemId: string, unitId: string) => void } }) {
   const { t } = useTranslation();
   const { fmt, can, settings } = useApp();
   const act = useAction();
   const withApproval = useWithApproval();
   const [cats, setCats] = useState<Category[]>([]);
   const [levels, setLevels] = useState<Level[]>([]);
-  const [f, setF] = useState({ code: '', nameAr: '', nameEn: '', categoryId: '', tax: '0', minQty: '', maxQty: '', active: true, trackBatches: false, trackSerials: false, notes: '' });
-  const [units, setUnits] = useState<UnitDraft[]>([{ nameAr: 'قطعة', nameEn: 'Piece', factor: '1', isBase: true, barcodes: '' }]);
+  // codeAuto: the code shown is the one the category gives (a new item, not typed over).
+  const [f, setF] = useState({ code: '', codeAuto: !id, nameAr: initial?.nameAr ?? '', nameEn: '', categoryId: '', tax: '0', minQty: '', maxQty: '', active: true, trackBatches: false, trackSerials: false, notes: '' });
+  const [units, setUnits] = useState<UnitDraft[]>([{ nameAr: 'قطعة', nameEn: 'Piece', factor: '1', isBase: true, barcodes: initial?.barcode ?? '' }]);
   // prices[unitIndex][levelId] = { currency, text }
   const [prices, setPrices] = useState<Record<number, Record<string, { currency: 'USD' | 'SYP'; text: string }>>>({});
   const [stock, setStock] = useState<number | null>(null);
@@ -189,7 +201,7 @@ export function ItemEditor({ id, onClose, onSaved }: { id: string | null; onClos
     if (!id) return;
     void itemDetail(id, true).then((d: ItemDetail) => {
       const it = d.item;
-      setF({ code: it.code, nameAr: it.nameAr, nameEn: it.nameEn ?? '', categoryId: it.categoryId ?? '', tax: String(it.taxBps / 100), minQty: it.minQtyE3 === null ? '' : fmtQty(it.minQtyE3), maxQty: it.maxQtyE3 === null ? '' : fmtQty(it.maxQtyE3), active: it.active, trackBatches: it.trackBatches, trackSerials: it.trackSerials, notes: it.notes ?? '' });
+      setF({ code: it.code, codeAuto: false, nameAr: it.nameAr, nameEn: it.nameEn ?? '', categoryId: it.categoryId ?? '', tax: String(it.taxBps / 100), minQty: it.minQtyE3 === null ? '' : fmtQty(it.minQtyE3), maxQty: it.maxQtyE3 === null ? '' : fmtQty(it.maxQtyE3), active: it.active, trackBatches: it.trackBatches, trackSerials: it.trackSerials, notes: it.notes ?? '' });
       setUnits(d.units.map((u) => ({ id: u.id, nameAr: u.nameAr, nameEn: u.nameEn ?? '', factor: fmtQty(u.factorE3), isBase: u.isBase, barcodes: u.barcodes.join(', ') })));
       const p: typeof prices = {};
       d.units.forEach((u, i) => {
@@ -206,7 +218,8 @@ export function ItemEditor({ id, onClose, onSaved }: { id: string | null; onClos
     act(async () => {
       const item = {
         id,
-        code: f.code,
+        // Still the category's code: left to the main process, which gives the next one (T69).
+        code: !id && f.codeAuto ? null : f.code,
         nameAr: f.nameAr,
         nameEn: f.nameEn || null,
         categoryId: f.categoryId || null,
@@ -217,7 +230,7 @@ export function ItemEditor({ id, onClose, onSaved }: { id: string | null; onClos
         trackBatches: f.trackBatches,
         trackSerials: f.trackSerials,
         notes: f.notes || null,
-        units: units.map((u) => ({ id: u.id ?? null, nameAr: u.nameAr, nameEn: u.nameEn || null, factorE3: parseQty(u.factor) ?? 1000, isBase: u.isBase, barcodes: u.barcodes.split(/[,\s]+/).map((b) => b.trim()).filter(Boolean) })),
+        units: units.map((u) => ({ id: u.id ?? null, nameAr: u.nameAr, nameEn: u.nameEn || null, factorE3: parseQty(u.factor) ?? 1000, isBase: u.isBase, barcodes: splitBarcodes(u.barcodes) })),
         prices: Object.entries(prices).flatMap(([ui, byLevel]) =>
           Object.entries(byLevel)
             .filter(([, p]) => p.text.trim() !== '')
@@ -254,6 +267,27 @@ export function ItemEditor({ id, onClose, onSaved }: { id: string | null; onClos
   const editable = can('catalog.edit');
   const baseUnit = units.find((u) => u.isBase)?.nameAr ?? '';
   const costE4 = pricingCostE4(cost?.summary);
+  const isNew = !id;
+  const check = useBarcodeCheck(units.map((u) => u.barcodes), id);
+  const blocked = (isNew && !f.categoryId) || check.clash;
+  const chooseCategory = (categoryId: string) => {
+    setF((x) => ({ ...x, categoryId, ...(x.codeAuto ? { code: '' } : {}) }));
+    if (!isNew || !categoryId) return;
+    void call<string>('catalog.nextCode', { categoryId })
+      .then((code) => setF((x) => (x.codeAuto && x.categoryId === categoryId ? { ...x, code } : x)))
+      .catch(() => undefined);
+  };
+  // A category added from here (a new shop has none, and Purchases has no Categories button).
+  const [newCat, setNewCat] = useState<string | null>(null);
+  const addCategory = () =>
+    act(async () => {
+      const nameAr = (newCat ?? '').trim();
+      if (!nameAr) return;
+      const categoryId = await call<string>('categories.save', { nameAr });
+      setCats(await call<Category[]>('categories.list'));
+      setNewCat(null);
+      chooseCategory(categoryId);
+    });
   return (
     <Dialog
       title={id ? f.nameAr || '…' : t('catalog.newItem')}
@@ -265,9 +299,10 @@ export function ItemEditor({ id, onClose, onSaved }: { id: string | null; onClos
         editable && (
           <>
             {id && <button className="btn btn-ghost me-auto !text-red-600 hover:!bg-red-50" onClick={() => void remove()}><Icon name="trash" />{t('common.delete')}</button>}
+            {isNew && !f.categoryId && <span className="me-auto text-xs text-ink-500">{t('catalog.categoryFirst')}</span>}
             <button className="btn" onClick={onClose}>{t('common.cancel')}</button>
-            <button className="btn" onClick={() => void save(true)}><Icon name="printer" />{t('labels.saveAndPrint')}</button>
-            <button className="btn btn-primary min-w-28" onClick={() => void save()}><Icon name="check" />{t('common.save')}</button>
+            <button className="btn" disabled={blocked} onClick={() => void save(true)}><Icon name="printer" />{t('labels.saveAndPrint')}</button>
+            <button className="btn btn-primary min-w-28" disabled={blocked} onClick={() => void save()}><Icon name="check" />{t('common.save')}</button>
           </>
         )
       }
@@ -292,16 +327,30 @@ export function ItemEditor({ id, onClose, onSaved }: { id: string | null; onClos
         <section>
           <h3 className="mb-3 text-[13px] font-bold text-ink-700">{t('catalog.basics')}</h3>
           <div className="grid grid-cols-6 gap-3">
-            <Field label={t('common.code')}><input className="input num" value={f.code} onChange={(e) => setF({ ...f, code: e.target.value })} autoFocus /></Field>
-            <Field label={t('common.nameAr')} className="col-span-3"><input className="input" value={f.nameAr} onChange={(e) => setF({ ...f, nameAr: e.target.value })} /></Field>
-            <Field label={t('common.nameEn')} className="col-span-2"><input className="input" dir="ltr" value={f.nameEn} onChange={(e) => setF({ ...f, nameEn: e.target.value })} /></Field>
-            <Field label={t('catalog.category')} className="col-span-2">
-              <select className="input" value={f.categoryId} onChange={(e) => setF({ ...f, categoryId: e.target.value })}>
-                <option value="">{t('common.none')}</option>
-                {cats.map((c) => <option key={c.id} value={c.id}>{c.nameAr}</option>)}
-              </select>
+            {/* Category first: a new item's code comes from it (T69). */}
+            <Field label={isNew ? `${t('catalog.category')} *` : t('catalog.category')} className="col-span-3">
+              {newCat === null ? (
+                <div className="flex gap-1.5">
+                  <select className="input min-w-0 flex-1" aria-label={t('catalog.category')} value={f.categoryId} onChange={(e) => chooseCategory(e.target.value)} autoFocus={isNew}>
+                    {isNew ? <option value="" disabled>{t('catalog.categoryFirst')}</option> : <option value="">{t('common.none')}</option>}
+                    {cats.map((c) => <option key={c.id} value={c.id}>{categoryLabel(c)}</option>)}
+                  </select>
+                  {editable && <button type="button" className="btn shrink-0" onClick={() => setNewCat('')}><Icon name="plus" />{t('catalog.newCategory')}</button>}
+                </div>
+              ) : (
+                <div className="flex gap-1.5">
+                  <input className="input min-w-0 flex-1" autoFocus aria-label={t('catalog.newCategory')} placeholder={t('catalog.newCategory')} value={newCat} onChange={(e) => setNewCat(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void addCategory(); } }} />
+                  <button type="button" className="btn btn-primary shrink-0" disabled={!newCat.trim()} onClick={() => void addCategory()}><Icon name="check" />{t('common.add')}</button>
+                  <button type="button" className="btn btn-ghost btn-icon shrink-0" aria-label={t('common.cancel')} onClick={() => setNewCat(null)}><Icon name="x" /></button>
+                </div>
+              )}
             </Field>
-            <div className="col-span-4 flex items-end gap-6 pb-2">
+            <Field label={t('common.code')} className="col-span-3" hint={isNew && f.categoryId ? t('catalog.codeAuto') : undefined}>
+              <input className="input num" aria-label={t('common.code')} placeholder={isNew && !f.categoryId ? t('catalog.categoryFirst') : undefined} value={f.code} onChange={(e) => setF({ ...f, code: e.target.value, codeAuto: isNew && e.target.value.trim() === '' })} autoFocus={!isNew} />
+            </Field>
+            <Field label={t('common.nameAr')} className="col-span-3"><input className="input" value={f.nameAr} onChange={(e) => setF({ ...f, nameAr: e.target.value })} /></Field>
+            <Field label={t('common.nameEn')} className="col-span-3"><input className="input" dir="ltr" value={f.nameEn} onChange={(e) => setF({ ...f, nameEn: e.target.value })} /></Field>
+            <div className="col-span-6 flex items-end gap-6">
               <Check label={t('common.active')} checked={f.active} onChange={(v) => setF({ ...f, active: v })} />
               {showBatch && <Check label={t('catalog.batch')} checked={f.trackBatches} onChange={(v) => setF({ ...f, trackBatches: v })} />}
               {showSerial && <Check label={t('catalog.serial')} checked={f.trackSerials} onChange={(v) => setF({ ...f, trackSerials: v })} />}
@@ -341,6 +390,7 @@ export function ItemEditor({ id, onClose, onSaved }: { id: string | null; onClos
               </tbody>
             </table>
           </div>
+          <BarcodeTaken owners={check.owners} repeated={check.repeated} action={useExisting} />
         </section>
 
         <section>
@@ -401,12 +451,25 @@ function CategoriesDialog({ onClose }: { onClose: () => void }) {
   const [rows, setRows] = useState<Category[]>([]);
   const [name, setName] = useState('');
   const [parent, setParent] = useState('');
+  const [code, setCode] = useState('');
   const load = () => void call<Category[]>('categories.list').then(setRows);
   useEffect(load, []);
-  const add = () => void act(async () => { await call('categories.save', { nameAr: name, parentId: parent || null }); setName(''); load(); });
+  // A category's number (T69): empty on a new one gives the next number.
+  const add = () => void act(async () => { await call('categories.save', { nameAr: name, parentId: parent || null, code: code || null }); setName(''); setCode(''); load(); });
+  const renumber = (c: Category, typed: string) => {
+    if (!typed.trim() || typed.trim() === (c.code ?? '')) return;
+    void act(async () => {
+      try {
+        await call('categories.save', { id: c.id, nameAr: c.nameAr, nameEn: c.nameEn, parentId: c.parentId, sort: c.sort, code: typed.trim() });
+      } finally {
+        load();
+      }
+    });
+  };
   return (
     <Dialog title={t('catalog.categories')} icon="grid" onClose={onClose} size="md">
       <div className="mb-4 flex gap-2">
+        <input className="input num w-28 shrink-0" aria-label={t('catalog.categoryCode')} placeholder={t('catalog.categoryCodeAuto')} value={code} onChange={(e) => setCode(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && name && add()} />
         <input className="input" placeholder={t('catalog.newCategory')} value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && name && add()} />
         <select className="input w-48" value={parent} onChange={(e) => setParent(e.target.value)}>
           <option value="">{t('catalog.parent')}</option>
@@ -420,6 +483,9 @@ function CategoriesDialog({ onClose }: { onClose: () => void }) {
             <tbody>
               {rows.map((c) => (
                 <tr key={c.id} className="group">
+                  <td className="w-24">
+                    <input key={c.code ?? ''} className="input input-sm num w-20" aria-label={`${t('catalog.categoryCode')} — ${c.nameAr}`} placeholder="—" defaultValue={c.code ?? ''} onBlur={(e) => renumber(c, e.target.value)} onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()} />
+                  </td>
                   <td className="font-semibold">{c.nameAr}</td>
                   <td className="text-ink-500">{rows.find((p) => p.id === c.parentId)?.nameAr}</td>
                   <td className="w-12 text-end"><button className="btn btn-ghost btn-sm btn-icon opacity-0 group-hover:opacity-100 hover:!text-red-600" aria-label={t('common.delete')} onClick={() => void act(async () => { if (!(await confirm({ title: t('catalog.deleteCategoryTitle'), body: t('catalog.deleteCategoryBody', { name: c.nameAr }), confirmLabel: t('common.delete'), danger: true }))) return; await call('categories.delete', { id: c.id }); load(); })}><Icon name="trash" /></button></td>

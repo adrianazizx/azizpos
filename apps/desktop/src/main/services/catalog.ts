@@ -4,7 +4,7 @@
  */
 import { randomInt } from 'node:crypto';
 import { z } from 'zod';
-import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, like, sql } from 'drizzle-orm';
 import { barcodes, categories, itemUnits, items, priceLevels, prices, stockMovements } from '@azizpos/db/sqlite';
 import { ftsQuery, normalizeArabic } from '@azizpos/core';
 import type { AppContext, Approval } from './context';
@@ -15,7 +15,8 @@ const currency = z.enum(['USD', 'SYP']);
 
 export const itemInput = z.object({
   id: z.string().nullable().optional(),
-  code: z.string().trim().min(1).max(40),
+  /** Empty or missing on a new item: the next code in its category is generated (DECISIONS T69). */
+  code: z.string().trim().max(40).nullable().optional(),
   nameAr: z.string().trim().min(1).max(200),
   nameEn: z.string().trim().max(200).nullable().optional(),
   categoryId: z.string().nullable().optional(),
@@ -205,6 +206,35 @@ export function lookupBarcode(ctx: AppContext, code: string): BarcodeHit[] {
   return byCode;
 }
 
+export interface BarcodeOwner {
+  barcode: string;
+  itemId: string;
+  unitId: string;
+  code: string;
+  nameAr: string;
+  nameEn: string | null;
+  active: boolean;
+  unitNameAr: string;
+}
+
+/**
+ * The items that already have these barcodes, inactive ones included (a scan cannot find those,
+ * so this is what tells the item window a barcode is taken). Deleted items and `exceptItemId`
+ * (the item being edited) are left out (DECISIONS T69).
+ */
+export function barcodeOwners(ctx: AppContext, input: { barcodes: readonly string[]; exceptItemId?: string | null }): BarcodeOwner[] {
+  const codes = [...new Set(input.barcodes.map((b) => b.trim()).filter(Boolean))];
+  if (codes.length === 0) return [];
+  return ctx.db
+    .select({ barcode: barcodes.barcode, itemId: barcodes.itemId, unitId: barcodes.unitId, code: items.code, nameAr: items.nameAr, nameEn: items.nameEn, active: items.active, unitNameAr: itemUnits.nameAr })
+    .from(barcodes)
+    .innerJoin(items, eq(items.id, barcodes.itemId))
+    .innerJoin(itemUnits, eq(itemUnits.id, barcodes.unitId))
+    .where(and(inArray(barcodes.barcode, codes), isNull(barcodes.deletedAt), isNull(items.deletedAt)))
+    .all()
+    .filter((r) => r.itemId !== input.exceptItemId);
+}
+
 /**
  * A new in-store EAN-13 nobody uses yet: "20" + 10 random digits + check digit. Random rather
  * than a counter because tills generate offline and device codes are letters; 10^10 values make
@@ -274,27 +304,79 @@ export function findPrice(ctx: AppContext, itemId: string, unitId: string, price
   return { currency: basePrice.currency, priceE4: e4, derived: true };
 }
 
+/* ---------------- Item codes (DECISIONS T69) ---------------- */
+
+/** Arabic-Indic and Persian digits to 0-9 (codes are typed on Arabic keyboards too). */
+const latinDigits = (s: string) => s.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660)).replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x6f0));
+
+/** One more than the highest category number ever given, deleted categories included. */
+function nextCategoryNumber(ctx: AppContext): string {
+  const max = ctx.db
+    .select({ code: categories.code })
+    .from(categories)
+    .all()
+    .reduce((m, r) => (r.code && /^\d+$/.test(r.code) ? Math.max(m, Number(r.code)) : m), 0);
+  return String(max + 1);
+}
+
+/**
+ * A category's number. A category that has none yet (made before numbers existed, or by the
+ * importer) is given the next one; it is written, and synced, only with `assign`.
+ */
+function categoryNumber(ctx: AppContext, categoryId: string, assign: boolean): string {
+  const cat = ctx.db.select({ code: categories.code, deletedAt: categories.deletedAt }).from(categories).where(eq(categories.id, categoryId)).get();
+  if (!cat || cat.deletedAt) throw new AppError('errors.not_found');
+  if (cat.code) return cat.code;
+  const code = nextCategoryNumber(ctx);
+  if (assign) ctx.repo.update('categories', categoryId, { code });
+  return code;
+}
+
+/**
+ * "3-0001": the category's number, a dash, and one more than the highest number after that
+ * prefix in any item code. Deleted items count too, so a code is never given twice.
+ */
+function nextItemCode(ctx: AppContext, categoryId: string, assign: boolean): string {
+  const prefix = `${categoryNumber(ctx, categoryId, assign)}-`;
+  const max = ctx.db
+    .select({ code: items.code })
+    .from(items)
+    .where(like(items.code, `${prefix}%`))
+    .all()
+    .map((r) => r.code.slice(prefix.length))
+    .reduce((m, n) => (/^\d+$/.test(n) ? Math.max(m, Number(n)) : m), 0);
+  return `${prefix}${String(max + 1).padStart(4, '0')}`;
+}
+
+/** The code a new item in this category would get now, for the item window. Writes nothing. */
+export function previewItemCode(ctx: AppContext, categoryId: string): string {
+  ctx.require('catalog.edit');
+  return nextItemCode(ctx, categoryId, false);
+}
+
 /* ---------------- Writes ---------------- */
 
-function assertUniqueLocally(ctx: AppContext, input: ItemInput, itemId: string | null): void {
+function assertUniqueLocally(ctx: AppContext, input: ItemInput, code: string, itemId: string | null): void {
   const codeClash = ctx.db
     .select({ id: items.id })
     .from(items)
-    .where(and(eq(items.code, input.code), isNull(items.deletedAt)))
+    .where(and(eq(items.code, code), isNull(items.deletedAt)))
     .all()
     .find((r) => r.id !== itemId);
-  if (codeClash) throw new AppError('errors.item_code_taken', { code: input.code });
+  if (codeClash) throw new AppError('errors.item_code_taken', { code });
   const all = input.units.flatMap((u) => u.barcodes);
   const dup = all.find((b, i) => all.indexOf(b) !== i);
-  if (dup) throw new AppError('errors.barcode_taken', { barcode: dup });
+  if (dup) throw new AppError('errors.barcode_repeated', { barcode: dup });
   if (all.length > 0) {
     const clash = ctx.db
-      .select({ barcode: barcodes.barcode, itemId: barcodes.itemId })
+      .select({ barcode: barcodes.barcode, itemId: barcodes.itemId, code: items.code, name: items.nameAr })
       .from(barcodes)
-      .where(and(inArray(barcodes.barcode, all), isNull(barcodes.deletedAt)))
+      .innerJoin(items, eq(items.id, barcodes.itemId))
+      // A deleted item keeps its barcode rows; its barcodes are free again (T69).
+      .where(and(inArray(barcodes.barcode, all), isNull(barcodes.deletedAt), isNull(items.deletedAt)))
       .all()
       .find((r) => r.itemId !== itemId);
-    if (clash) throw new AppError('errors.barcode_taken', { barcode: clash.barcode });
+    if (clash) throw new AppError('errors.barcode_taken', { barcode: clash.barcode, name: clash.name, code: clash.code });
   }
 }
 
@@ -308,9 +390,16 @@ export function saveItem(ctx: AppContext, raw: unknown, approval?: Approval | nu
 
   return ctx.repo.tx(() => {
     const id = input.id ?? null;
-    assertUniqueLocally(ctx, input, id);
+    let code = input.code ?? '';
+    if (!code) {
+      // A new item without a code takes the next one in its category (T69).
+      assert(!id, 'errors.code_required');
+      assert(input.categoryId, 'errors.category_required');
+      code = nextItemCode(ctx, input.categoryId, true);
+    }
+    assertUniqueLocally(ctx, input, code, id);
     const fields = {
-      code: input.code,
+      code,
       nameAr: input.nameAr,
       nameEn: input.nameEn ?? null,
       categoryId: input.categoryId ?? null,
@@ -323,7 +412,7 @@ export function saveItem(ctx: AppContext, raw: unknown, approval?: Approval | nu
       notes: input.notes ?? null,
     };
     const itemId = id ? (ctx.repo.update('items', id, fields), id) : ctx.repo.insert('items', fields).id;
-    if (!id) ctx.audit('item.create', { entity: 'items', entityId: itemId, details: { code: input.code } });
+    if (!id) ctx.audit('item.create', { entity: 'items', entityId: itemId, details: { code } });
 
     // Units
     const existingUnits = ctx.db
@@ -414,7 +503,7 @@ export function listCategories(ctx: AppContext) {
 
 export function saveCategory(ctx: AppContext, raw: unknown): string {
   ctx.require('catalog.edit');
-  const input = z.object({ id: z.string().nullable().optional(), parentId: z.string().nullable().optional(), nameAr: z.string().trim().min(1).max(100), nameEn: z.string().trim().max(100).nullable().optional(), sort: z.number().int().default(0) }).parse(raw);
+  const input = z.object({ id: z.string().nullable().optional(), parentId: z.string().nullable().optional(), nameAr: z.string().trim().min(1).max(100), nameEn: z.string().trim().max(100).nullable().optional(), sort: z.number().int().default(0), code: z.string().trim().max(12).nullable().optional() }).parse(raw);
   if (input.parentId && input.id) {
     // No cycles: walk up from the new parent.
     let p: string | null = input.parentId;
@@ -423,12 +512,26 @@ export function saveCategory(ctx: AppContext, raw: unknown): string {
       p = ctx.db.select({ parentId: categories.parentId }).from(categories).where(eq(categories.id, p)).get()?.parentId ?? null;
     }
   }
+  // The category's number (T69): digits only, "03" kept as "3"; one nobody else has. Left out
+  // or empty: a new category takes the next number, an existing one keeps its own.
+  const typed = latinDigits(input.code ?? '');
+  assert(typed === '' || /^\d{1,6}$/.test(typed), 'errors.category_code_invalid');
+  const code = typed ? String(Number(typed)) : null;
+  if (code) {
+    const clash = ctx.db
+      .select({ id: categories.id, nameAr: categories.nameAr })
+      .from(categories)
+      .where(and(eq(categories.code, code), isNull(categories.deletedAt)))
+      .all()
+      .find((c) => c.id !== input.id);
+    if (clash) throw new AppError('errors.category_code_taken', { code, name: clash.nameAr });
+  }
   const values = { parentId: input.parentId ?? null, nameAr: input.nameAr, nameEn: input.nameEn ?? null, sort: input.sort };
   if (input.id) {
-    ctx.repo.update('categories', input.id, values);
+    ctx.repo.update('categories', input.id, code ? { ...values, code } : values);
     return input.id;
   }
-  return ctx.repo.insert('categories', values).id;
+  return ctx.repo.insert('categories', { ...values, code: code ?? nextCategoryNumber(ctx) }).id;
 }
 
 export function deleteCategory(ctx: AppContext, id: string): void {

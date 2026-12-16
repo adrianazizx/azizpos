@@ -150,6 +150,8 @@ export const METHODS: Record<string, Method> = {
   'catalog.barcode': m(z.object({ code: z.string().max(64) }), (rt, a) => catalog.lookupBarcode(rt.ctx, a.code)),
   'catalog.save': m(z.object({ item: z.unknown(), approvalToken: token }), (rt, a) => catalog.saveItem(rt.ctx, a.item, approval(rt, a.approvalToken, 'price.edit'))),
   'catalog.generateBarcode': m(z.undefined(), (rt) => catalog.generateBarcode(rt.ctx)),
+  'catalog.nextCode': m(z.object({ categoryId: z.string().min(1) }), (rt, a) => catalog.previewItemCode(rt.ctx, a.categoryId)),
+  'catalog.barcodeOwners': m(z.object({ barcodes: z.array(z.string().trim().min(1).max(64)).max(50), exceptItemId: z.string().nullable() }), (rt, a) => catalog.barcodeOwners(rt.ctx, a)),
   'catalog.delete': m(id, (rt, a) => catalog.deleteItem(rt.ctx, a.id)),
   'catalog.rebuildSearch': m(z.undefined(), (rt) => {
     rt.ctx.require('catalog.edit');
