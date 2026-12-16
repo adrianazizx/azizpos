@@ -1,11 +1,11 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { call } from '../api';
 import { useApp } from '../state';
-import { NavCtx, NavParamsCtx, type NavParams, type Screen } from '../nav';
+import { NavCtx, NavParamsCtx, OpenPartyCtx, type NavParams, type Screen } from '../nav';
 import { ageText as age, rate as fmtRate } from '../lib/format';
 import { Icon, type IconName } from '../components/icons';
-import { initials } from '../components/ui';
+import { initials, isDialogOpen } from '../components/ui';
 import { Sale } from './Sale';
 import { ShiftScreen } from './Shift';
 import { Catalog } from './Catalog';
@@ -17,9 +17,11 @@ import { Rates } from './Rates';
 import { Reports } from './Reports';
 import { Home } from './Home';
 import { SettingsScreen } from './Settings';
+import { Invoices } from './Invoices';
+import { PartyPage } from './PartyPage';
 
 const ICONS: Record<Screen, IconName> = {
-  home: 'trend', sale: 'cart', shift: 'clock', catalog: 'box', stock: 'layers', purchases: 'truck', parties: 'users', vouchers: 'wallet', rates: 'exchange', reports: 'chart', settings: 'sliders',
+  home: 'trend', sale: 'cart', shift: 'clock', invoices: 'receipt', catalog: 'box', stock: 'layers', purchases: 'truck', parties: 'users', vouchers: 'wallet', rates: 'exchange', reports: 'chart', settings: 'sliders',
 };
 
 const readCollapsed = () => {
@@ -36,7 +38,8 @@ function Sidebar({ screen, setScreen, collapsed, setCollapsed }: { screen: Scree
   const groups: { title: string; items: [Screen, boolean][] }[] = [
     // Home sits above the groups, without a heading of its own (keeps the menu within 768 px).
     { title: '', items: [['home', can('reports.view')]] },
-    { title: t('nav.groupSell'), items: [['sale', can('sale.create')], ['shift', can('shift.manage')]] },
+    // Invoices: anyone who sells or reads reports (DECISIONS T65).
+    { title: t('nav.groupSell'), items: [['sale', can('sale.create')], ['invoices', can('sale.create') || can('reports.view')], ['shift', can('shift.manage')]] },
     { title: t('nav.groupGoods'), items: [['catalog', true], ['stock', can('stock.adjust') || can('stocktake.post')], ['purchases', can('purchase.post')]] },
     { title: t('nav.groupMoney'), items: [['parties', true], ['vouchers', can('voucher.post') || can('journal.post')], ['rates', true]] },
     { title: t('nav.groupManage'), items: [['reports', can('reports.view')], ['settings', true]] },
@@ -104,7 +107,7 @@ function Sidebar({ screen, setScreen, collapsed, setCollapsed }: { screen: Scree
   );
 }
 
-function TopBar({ screen, setScreen }: { screen: Screen; setScreen: (s: Screen) => void }) {
+function TopBar({ screen, setScreen, partyOpen }: { screen: Screen; setScreen: (s: Screen) => void; partyOpen: boolean }) {
   const { t } = useTranslation();
   const { rate, shift, sync, fmt, settings, info } = useApp();
   const staleHours = Number(settings?.shop['currency.rateStaleHours'] ?? 24);
@@ -115,8 +118,8 @@ function TopBar({ screen, setScreen }: { screen: Screen; setScreen: (s: Screen) 
   const syncTitle = [syncLabel, sync?.enrolled ? t('header.pending', { n: sync?.pending ?? 0 }) : null, info?.identity?.deviceCode, sync?.status?.lastError].filter(Boolean).join(' · ');
   return (
     <header className="flex h-14 shrink-0 items-center gap-3 border-b border-ink-150 bg-white px-5">
-      <Icon name={ICONS[screen]} className="size-5 text-ink-400" />
-      <h1 className="text-[16px] font-bold text-ink-900">{t(`nav.${screen}`)}</h1>
+      <Icon name={partyOpen ? 'users' : ICONS[screen]} className="size-5 text-ink-400" />
+      <h1 className="text-[16px] font-bold text-ink-900">{t(partyOpen ? 'nav.parties' : `nav.${screen}`)}</h1>
       <div className="ms-auto flex items-center gap-2">
         <button onClick={() => setScreen('rates')} title={stale ? t('header.stale') : undefined} className={`flex h-9 items-center gap-2 rounded-lg border px-3 transition ${stale ? 'border-amber-200 bg-amber-50 text-amber-900 hover:bg-amber-100' : 'border-ink-150 bg-ink-25 text-ink-700 hover:bg-ink-50'}`}>
           <Icon name={stale ? 'alert' : 'exchange'} className={`size-4 ${stale ? 'text-amber-600' : 'text-ink-400'}`} />
@@ -147,10 +150,25 @@ function TopBar({ screen, setScreen }: { screen: Screen; setScreen: (s: Screen) 
 }
 
 export function Shell() {
+  const { t } = useTranslation();
   const { can } = useApp();
   // Cashiers and the owner at the till land on Sale; back-office users on Home (or Catalog).
   const [{ screen, params }, setNav] = useState<{ screen: Screen; params: NavParams }>(() => ({ screen: can('sale.create') ? 'sale' : can('reports.view') ? 'home' : 'catalog', params: {} }));
-  const setScreen = useCallback((s: Screen, p: NavParams = {}) => setNav({ screen: s, params: p }), []);
+  // A customer's page over the current screen; the screen stays mounted underneath (DECISIONS T65).
+  const [partyPage, setPartyPage] = useState<string | null>(null);
+  const setScreen = useCallback((s: Screen, p: NavParams = {}) => {
+    setPartyPage(null);
+    setNav({ screen: s, params: p });
+  }, []);
+  const closeParty = useCallback(() => setPartyPage(null), []);
+  useEffect(() => {
+    if (!partyPage) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isDialogOpen() && !e.defaultPrevented) closeParty();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [partyPage, closeParty]);
   const [collapsed, setCollapsedState] = useState(readCollapsed);
   const setCollapsed = (v: boolean) => {
     setCollapsedState(v);
@@ -163,13 +181,15 @@ export function Shell() {
   return (
     <NavCtx.Provider value={setScreen}>
       <NavParamsCtx.Provider value={params}>
+      <OpenPartyCtx.Provider value={setPartyPage}>
       <div className="flex h-full">
         <Sidebar screen={screen} setScreen={setScreen} collapsed={collapsed} setCollapsed={setCollapsed} />
         <div className="flex min-w-0 flex-1 flex-col">
-          <TopBar screen={screen} setScreen={setScreen} />
-          <main key={`${screen}|${params.report ?? ''}|${params.section ?? ''}`} className={`min-h-0 min-w-0 flex-1 ${screen === 'sale' ? 'overflow-hidden p-4' : 'overflow-auto p-6'}`}>
+          <TopBar screen={screen} setScreen={setScreen} partyOpen={!!partyPage} />
+          <main key={`${screen}|${params.report ?? ''}|${params.section ?? ''}`} className={`min-h-0 min-w-0 flex-1 ${partyPage ? 'hidden' : ''} ${screen === 'sale' ? 'overflow-hidden p-4' : 'overflow-auto p-6'}`}>
             {screen === 'home' && <Home />}
             {screen === 'sale' && <Sale />}
+            {screen === 'invoices' && <Invoices />}
             {screen === 'shift' && <ShiftScreen />}
             {screen === 'catalog' && <Catalog />}
             {screen === 'parties' && <Parties />}
@@ -180,8 +200,14 @@ export function Shell() {
             {screen === 'reports' && <Reports />}
             {screen === 'settings' && <SettingsScreen />}
           </main>
+          {partyPage && (
+            <main className="min-h-0 min-w-0 flex-1 overflow-auto p-6">
+              <PartyPage key={partyPage} partyId={partyPage} backTo={t(`nav.${screen}`)} onBack={closeParty} />
+            </main>
+          )}
         </div>
       </div>
+      </OpenPartyCtx.Provider>
       </NavParamsCtx.Provider>
     </NavCtx.Provider>
   );

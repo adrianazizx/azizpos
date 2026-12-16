@@ -38,6 +38,7 @@ import * as repricing from '../services/repricing';
 import * as costs from '../services/costs';
 import { priceCheckSchema } from '../../shared/sales';
 import * as tracking from '../services/tracking';
+import { partyOverview } from '../services/partyOverview';
 
 const id = z.object({ id: z.string().min(1) });
 const token = z.string().nullable().optional();
@@ -170,6 +171,8 @@ export const METHODS: Record<string, Method> = {
   'parties.byPhone': m(z.object({ phone: z.string().max(40) }), (rt, a) => parties.findCustomersByPhone(rt.ctx, a.phone)),
   'parties.statement': m(z.object({ partyId: z.string(), currency: z.enum(['USD', 'SYP']), from: z.number().nullable().optional(), to: z.number().nullable().optional() }), (rt, a) => parties.partyStatement(rt.ctx, a)),
   'documents.get': m(id, (rt, a) => documents.documentDetail(rt.ctx, a.id)),
+  'documents.list': m(documents.listInput, (rt, a) => documents.listDocuments(rt.ctx, a)),
+  'parties.overview': m(id, (rt, a) => partyOverview(rt.ctx, a.id)),
 
   /* ---------------- Sales ---------------- */
   'sales.price': m(any, (rt, a) => sales.priceCart(rt.ctx, a)),

@@ -29,6 +29,8 @@ export interface Column {
   readonly total?: boolean;
   /** For a document number: the row key holding that document's id (the screen opens the document). */
   readonly documentIdField?: string;
+  /** For a party name: the row key holding the party's id (the screen opens the party's page). */
+  readonly partyIdField?: string;
 }
 
 /** The document-number column; its rows carry the document id in `documentIdField`. */
@@ -138,10 +140,10 @@ function salesGrouped(ctx: AppContext, p: ReportParams, groupSql: string, labelS
     .all(...v.args, ...cost.args, ...v.args, ...cost.args, from, to, p.limit) as Record<string, unknown>[];
 }
 
-function salesColumns(p: ReportParams, firstLabel: string, withQty = true, withCost = true): Column[] {
+function salesColumns(p: ReportParams, firstLabel: string, withQty = true, withCost = true, labelPartyField?: string): Column[] {
   const cur: 'USD' | 'SYP' = p.view === 'usd' ? 'USD' : 'SYP';
   return [
-    { key: 'label', label: firstLabel, kind: 'text' },
+    { key: 'label', label: firstLabel, kind: 'text', ...(labelPartyField ? { partyIdField: labelPartyField } : {}) },
     { key: 'documents', label: 'reports.col.documents', kind: 'int', total: true },
     ...(withQty ? [{ key: 'qty', label: 'reports.col.qty', kind: 'qty' as const, total: true }] : []),
     { key: 'sales', label: 'reports.col.sales', kind: 'money', currency: cur, total: true },
@@ -183,7 +185,8 @@ export function runReport(ctx: AppContext, raw: unknown): ReportResult {
     case 'sales_by_category':
       return result(p.id, salesColumns(p, 'reports.col.category', true, canSeeCost), salesGrouped(ctx, p, 'i.category_id', "COALESCE(c.name_ar, '—')", 'LEFT JOIN items i ON i.id = dl.item_id LEFT JOIN categories c ON c.id = i.category_id'));
     case 'sales_by_customer':
-      return result(p.id, salesColumns(p, 'reports.col.customer', false, canSeeCost), salesGrouped(ctx, p, 'd.party_id', "COALESCE(pa.name_ar, '—')", 'LEFT JOIN parties pa ON pa.id = d.party_id'));
+      // `key` is the customer's id (null for walk-in sales): the name opens the customer's page.
+      return result(p.id, salesColumns(p, 'reports.col.customer', false, canSeeCost, 'key'), salesGrouped(ctx, p, 'd.party_id', "COALESCE(pa.name_ar, '—')", 'LEFT JOIN parties pa ON pa.id = d.party_id'));
     case 'profit_by_item': {
       ctx.require('cost.view');
       const rows = salesGrouped(ctx, p, 'dl.item_id', "i.code || ' — ' || i.name_ar", 'LEFT JOIN items i ON i.id = dl.item_id').map((r) => ({
@@ -470,7 +473,7 @@ export function runReport(ctx: AppContext, raw: unknown): ReportResult {
     case 'documents': {
       const rows = ctx.sqlite
         .prepare(
-          `SELECT d.id AS id, d.doc_date AS date, d.number AS number, d.type AS type, pa.name_ar AS party, d.currency AS currency, d.total AS total, d.total_usd AS totalUsd, u.display_name AS who
+          `SELECT d.id AS id, d.doc_date AS date, d.number AS number, d.type AS type, d.party_id AS partyId, pa.name_ar AS party, d.currency AS currency, d.total AS total, d.total_usd AS totalUsd, u.display_name AS who
              FROM documents d LEFT JOIN parties pa ON pa.id = d.party_id LEFT JOIN users u ON u.id = d.user_id
             WHERE d.doc_date BETWEEN ? AND ? ${p.documentType ? 'AND d.type = ?' : ''} ${p.partyId ? 'AND d.party_id = ?' : ''} ORDER BY d.doc_date DESC LIMIT ?`,
         )
@@ -479,7 +482,7 @@ export function runReport(ctx: AppContext, raw: unknown): ReportResult {
         { key: 'date', label: 'reports.col.date', kind: 'datetime' },
         numberColumn('id'),
         { key: 'typeLabel', label: 'reports.col.type', kind: 'text' },
-        { key: 'party', label: 'reports.col.party', kind: 'text' },
+        { key: 'party', label: 'reports.col.party', kind: 'text', partyIdField: 'partyId' },
         { key: 'total', label: 'reports.col.total', kind: 'money', currency: { field: 'currency' } },
         { key: 'totalUsd', label: 'reports.col.usd', kind: 'money', currency: 'USD', total: true },
         { key: 'who', label: 'reports.col.user', kind: 'text' },
@@ -524,8 +527,8 @@ function ageing(ctx: AppContext, p: ReportParams): ReportResult {
       else buckets.b90 += take;
     }
     buckets.b90 += left;
-    rows.push({ label: ls[0]!.name, currency: ls[0]!.currency, balance, ...buckets });
+    rows.push({ partyId: ls[0]!.partyId, label: ls[0]!.name, currency: ls[0]!.currency, balance, ...buckets });
   }
   const money = (key: string, label: string): Column => ({ key, label, kind: 'money', currency: { field: 'currency' }, total: true });
-  return result(p.id, [{ key: 'label', label: 'reports.col.party', kind: 'text' }, { key: 'currency', label: 'reports.col.currency', kind: 'text' }, money('balance', 'reports.col.balance'), money('b0', 'reports.col.age_0_30'), money('b30', 'reports.col.age_31_60'), money('b60', 'reports.col.age_61_90'), money('b90', 'reports.col.age_90_plus')], rows);
+  return result(p.id, [{ key: 'label', label: 'reports.col.party', kind: 'text', partyIdField: 'partyId' }, { key: 'currency', label: 'reports.col.currency', kind: 'text' }, money('balance', 'reports.col.balance'), money('b0', 'reports.col.age_0_30'), money('b30', 'reports.col.age_31_60'), money('b60', 'reports.col.age_61_90'), money('b90', 'reports.col.age_90_plus')], rows);
 }
