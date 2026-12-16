@@ -65,6 +65,19 @@ _A new session resumes from this file. Keep it current._
   at that point (two branches both picked T44 once).
 
 ## Done since the last status
+- **Customer by phone in the payment window (2026-12-16)**, DECISIONS T64, branch `invoice-customer-lookup`. The
+  payment window (F12) has a **هاتف الزبون / Customer phone** box (F3): a registered number, typed in any format,
+  shows that customer and Enter attaches them; a new number asks for a name and adds the customer; **Search by name**
+  opens the picker; an attached customer can be changed or removed. One customer per phone number, enforced in the
+  main process (`errors.party_phone_taken`) and in F4 / F3 "new customer", which now show the existing customer and
+  block saving. Numbers compare by their last 9 digits (`phoneKey` in `packages/core`). The importer is exempt.
+  If the customer has their own price level the total changes at once, the untouched amount follows it and a note says
+  so. Tests: `packages/core/src/text/phone.test.ts`, three new cases in `test/parties.test.ts`, `app.spec.ts` (attach by
+  `+963…`, add a new number, F4 refuses a taken number) and `tour.spec.ts` (`07d2-pay-customer-found`,
+  `07d3-pay-customer-repriced`: a wholesale customer C4 with rice at $8.00). Verified on the developer Mac: `pnpm check`
+  green (144 package tests, 98 desktop tests + 3 env-gated skips), all 5 Playwright specs green. Once, the tour's return
+  step (F7 right after closing the payment window) did not search; the tour now waits for the window to close, and five
+  runs passed.
 - **Receive / pay from the customer list (2026-12-15)**, DECISIONS T61, branch `receive-pay` (round C item 1). Each
   customer row has **قبض / Receive** (each supplier **دفع / Pay**), shown in green when there is a balance, and the
   statement has the same buttons. The dialog shows what is owed in USD and SYP, fills the full balance (or its SYP

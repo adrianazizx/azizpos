@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { call } from '../api';
+import { phoneKey } from '@azizpos/core';
+import { ApiError, call } from '../api';
 import { useApp } from '../state';
 import { money, parseAmount, qty, unitPrice } from '../lib/format';
-import { Callout, Dialog, Empty, Field, Kbd, MoneyInput, initials, useErrorText } from './ui';
+import { Badge, Callout, Dialog, Empty, Field, Kbd, MoneyInput, initials, useErrorText } from './ui';
 import { Icon } from './icons';
 
 export interface ItemHit {
@@ -151,6 +152,7 @@ export interface PartyRow {
   kind: 'customer' | 'supplier' | 'both';
   phone: string | null;
   creditLimitUsd: number | null;
+  active?: boolean;
   balances: { currency: 'USD' | 'SYP'; ledger: 'receivable' | 'payable'; amount: number; usd: number }[];
 }
 
@@ -166,6 +168,63 @@ export function useBalanceText() {
       .filter((x) => x.v !== 0)
       .map((x) => money({ currency: x.c, minor: x.v }, fmt))
       .join(' · ');
+}
+
+/**
+ * The customer who already has the number being typed, looked up a moment after typing stops
+ * (one customer per number, DECISIONS T64). `check()` looks up at once, for Enter pressed before the
+ * delayed lookup has answered.
+ */
+export function usePhoneLookup(phone: string) {
+  const key = phoneKey(phone);
+  const [found, setFound] = useState<{ key: string; matches: PartyRow[] } | null>(null);
+  useEffect(() => {
+    if (!key) return;
+    let live = true;
+    const h = setTimeout(() => void call<PartyRow[]>('parties.byPhone', { phone }).then((r) => live && setFound({ key, matches: r })).catch(() => undefined), 150);
+    return () => {
+      live = false;
+      clearTimeout(h);
+    };
+  }, [key]);
+  const settled = key !== null && found?.key === key;
+  const check = async (): Promise<PartyRow | null> => {
+    if (!key) return null;
+    const r = await call<PartyRow[]>('parties.byPhone', { phone });
+    setFound({ key, matches: r });
+    return r[0] ?? null;
+  };
+  return { key, settled, match: settled ? (found?.matches[0] ?? null) : null, check };
+}
+
+/** "This number already belongs to…": the existing customer, with the button that uses them. */
+export function PhoneMatch({ party, onUse, enterKey }: { party: PartyRow; onUse: () => void; enterKey?: boolean }) {
+  const { t } = useTranslation();
+  const balance = useBalanceText();
+  return (
+    <div data-testid="phone-match" className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-3">
+      <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-amber-900"><Icon name="phone" className="size-3.5" />{t('phoneLookup.taken')}</div>
+      <div className="flex items-center gap-3">
+        <span className="grid size-10 shrink-0 place-items-center rounded-full bg-brand-100 text-[13px] font-bold text-brand-800">{initials(party.nameAr)}</span>
+        <span className="min-w-0 flex-1">
+          <span className="flex min-w-0 items-center gap-2">
+            <span className="truncate text-[14.5px] font-bold text-ink-900">{party.nameAr}</span>
+            {party.active === false && <Badge>{t('phoneLookup.inactive')}</Badge>}
+          </span>
+          <span className="block text-xs text-ink-600">
+            <span className="num">{party.code}</span>
+            {party.phone && <> · <bdi className="num">{party.phone}</bdi></>}
+            {balance(party) && <> · {t('parties.balances')}: <span className="num">{balance(party)}</span></>}
+          </span>
+        </span>
+        <button type="button" className="btn btn-primary btn-sm shrink-0" onClick={onUse}>
+          <Icon name="check" />
+          {t('phoneLookup.useThis')}
+          {enterKey && <kbd className="ms-1 rounded border border-white/30 bg-white/15 px-1.5 py-0.5 text-[11px] font-semibold">↵</kbd>}
+        </button>
+      </div>
+    </div>
+  );
 }
 
 const latinDigits = (s: string) => s.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 1632));
@@ -262,31 +321,32 @@ function QuickCustomer({ initial, onSaved, onPickExisting, onBack, onClose }: { 
   const [name, setName] = useState(initial.name);
   const [phone, setPhone] = useState(initial.phone);
   const [limit, setLimit] = useState('');
-  const [same, setSame] = useState<PartyRow | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-
-  // Warn when the phone number already belongs to a customer, so the same person is not added twice.
-  useEffect(() => {
-    if (latinDigits(phone).replace(/\D/g, '').length < 6) return setSame(null);
-    const h = setTimeout(() => void call<PartyRow[]>('parties.list', { query: phone, kind: 'customer', limit: 1 }).then((r) => setSame(r[0] ?? null)), 200);
-    return () => clearTimeout(h);
-  }, [phone]);
+  // One customer per phone number: a number that is taken can only be used, not added again.
+  const lookup = usePhoneLookup(phone);
+  const same = lookup.match;
 
   const save = async () => {
-    if (!name.trim() || busy) return;
+    if (!name.trim() || busy || same) return;
     setBusy(true);
     setError(null);
     try {
+      if (await lookup.check()) return;
       const creditLimitUsd = limit.trim() ? (parseAmount(limit, 'USD', fmt)?.minor ?? null) : null;
       onSaved(await call<PartyRow>('parties.quickAdd', { nameAr: name.trim(), phone: phone.trim() || null, creditLimitUsd }));
     } catch (e) {
-      setError(errText(e));
+      // Another till's customer with this number arrived by sync after the check: show them.
+      if (!(e instanceof ApiError && e.code === 'errors.party_phone_taken' && (await lookup.check().catch(() => null)))) setError(errText(e));
     } finally {
       setBusy(false);
     }
   };
-  const enter = (e: React.KeyboardEvent) => e.key === 'Enter' && void save();
+  const enter = (e: React.KeyboardEvent) => {
+    if (e.key !== 'Enter') return;
+    if (same) onPickExisting(same);
+    else void save();
+  };
 
   return (
     <Dialog
@@ -298,7 +358,7 @@ function QuickCustomer({ initial, onSaved, onPickExisting, onBack, onClose }: { 
       footer={
         <>
           <button className="btn me-auto" onClick={onBack}>{t('common.back')}</button>
-          <button className="btn btn-primary min-w-40" disabled={!name.trim() || busy} onClick={() => void save()}><Icon name="check" />{t('parties.saveAndSelect')}<kbd className="ms-1 rounded border border-white/30 bg-white/15 px-1.5 py-0.5 text-[11px] font-semibold">Enter</kbd></button>
+          <button className="btn btn-primary min-w-40" disabled={!name.trim() || busy || !!same} onClick={() => void save()}><Icon name="check" />{t('parties.saveAndSelect')}<kbd className="ms-1 rounded border border-white/30 bg-white/15 px-1.5 py-0.5 text-[11px] font-semibold">Enter</kbd></button>
         </>
       }
     >
@@ -306,14 +366,7 @@ function QuickCustomer({ initial, onSaved, onPickExisting, onBack, onClose }: { 
         <Field label={t('common.name')}><input className="input input-lg" autoFocus={!initial.name} value={name} onChange={(e) => setName(e.target.value)} onKeyDown={enter} /></Field>
         <Field label={t('parties.phone')}><input className="input input-lg num" autoFocus={!!initial.name} inputMode="tel" placeholder={t('common.optional')} value={phone} onChange={(e) => setPhone(e.target.value)} onKeyDown={enter} /></Field>
         {can('party.edit') && <Field label={t('parties.creditLimit')}><MoneyInput currency="USD" placeholder={t('common.optional')} value={limit} onChange={setLimit} onKeyDown={enter} /></Field>}
-        {same && (
-          <Callout tone="amber">
-            <div className="flex items-center gap-3">
-              <span className="flex-1">{t('parties.samePhone')}: <b>{same.nameAr}</b> <span className="num">({same.code})</span></span>
-              <button className="btn btn-sm" onClick={() => onPickExisting(same)}>{t('parties.useExisting')}</button>
-            </div>
-          </Callout>
-        )}
+        {same && <PhoneMatch party={same} onUse={() => onPickExisting(same)} enterKey />}
         {error && <Callout tone="red">{error}</Callout>}
       </div>
     </Dialog>
