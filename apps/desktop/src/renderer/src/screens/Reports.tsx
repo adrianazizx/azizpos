@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { divRound, normalizeArabic, parseRate } from '@azizpos/core';
 import { call } from '../api';
 import { useApp } from '../state';
-import { useNavParams } from '../nav';
+import { useNavParams, useOpenParty } from '../nav';
 import { bps, date, dateTime, dayText, money, qty as fmtQty, rate as fmtRate, unitPrice } from '../lib/format';
 import { Badge, Empty, Field, PickerButton, SearchInput, Segmented, SortTh, Stat, sortRows, useAction, useToast, type SortState } from '../components/ui';
 import { BarChart } from '../components/BarChart';
@@ -28,6 +28,8 @@ interface Column {
   total?: boolean;
   /** Row key holding the id of the document this number belongs to. */
   documentIdField?: string;
+  /** Row key holding the id of the party this name belongs to. */
+  partyIdField?: string;
 }
 interface Result {
   id: string;
@@ -71,6 +73,7 @@ export function Reports() {
   const act = useAction();
   const toast = useToast();
   const { report } = useNavParams();
+  const openParty = useOpenParty();
   const [id, setIdState] = useState(() => report ?? 'sales_by_day');
   const [recent, setRecent] = useState<string[]>(readRecent);
   const [find, setFind] = useState('');
@@ -141,6 +144,17 @@ export function Reports() {
     if (typeof docId !== 'string' || !docId || !row[c.key]) return null;
     return (
       <button className="num font-semibold text-brand-700 hover:underline" title={t('documents.view.open')} onClick={() => setOpenDoc(docId)}>
+        {cell(c, row)}
+      </button>
+    );
+  };
+
+  /** A customer's or supplier's name that opens their page (DECISIONS T65). */
+  const partyLink = (c: Column, row: Record<string, unknown>) => {
+    const partyId = c.partyIdField ? row[c.partyIdField] : null;
+    if (typeof partyId !== 'string' || !partyId || !row[c.key]) return null;
+    return (
+      <button className="text-start font-semibold text-brand-700 hover:underline" title={t('partyPage.open')} onClick={() => openParty(partyId)}>
         {cell(c, row)}
       </button>
     );
@@ -273,7 +287,7 @@ export function Reports() {
               <table className="tbl">
                 <thead><tr>{res.columns.map((c) => <SortTh key={c.key} k={c.key} sort={sort} onSort={setSort} className={cellClass(c.kind).replace('num', '').trim()}>{t(c.label)}</SortTh>)}</tr></thead>
                 <tbody>
-                  {rows.map((r, i) => <tr key={i}>{res.columns.map((c) => <td key={c.key} className={cellClass(c.kind)}>{docLink(c, r) ?? cell(c, r)}</td>)}</tr>)}
+                  {rows.map((r, i) => <tr key={i}>{res.columns.map((c) => <td key={c.key} className={cellClass(c.kind)}>{docLink(c, r) ?? partyLink(c, r) ?? cell(c, r)}</td>)}</tr>)}
                 </tbody>
                 {hasTotals && (
                   <tfoot className="sticky bottom-0">
@@ -286,7 +300,7 @@ export function Reports() {
         </div>
       </div>
       {pick && <PartyPicker kind={null} onClose={() => setPick(false)} onPick={(p) => { setParty(p); setPick(false); }} />}
-      {openDoc && <DocumentDialog documentId={openDoc} onClose={() => setOpenDoc(null)} />}
+      {openDoc && <DocumentDialog documentId={openDoc} onClose={() => setOpenDoc(null)} onOpenParty={(id) => { setOpenDoc(null); openParty(id); }} />}
     </div>
   );
 }

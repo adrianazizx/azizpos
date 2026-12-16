@@ -20,13 +20,16 @@ const PRINTABLE = new Set(['sales_invoice', 'sales_return']);
 /**
  * A posted document opened read-only, e.g. from a customer's statement: who, when, every line,
  * totals and how it was paid. A return's invoice and an invoice's returns open in the same window.
+ * With `onOpenParty`, the customer's name opens their page (the host closes this dialog first).
  */
 export function DocumentDialog({
   documentId,
   onClose,
+  onOpenParty,
 }: {
   documentId: string;
   onClose: () => void;
+  onOpenParty?: (partyId: string) => void;
 }) {
   const { t } = useTranslation();
   const { fmt } = useApp();
@@ -75,11 +78,24 @@ export function DocumentDialog({
       : t('common.loading');
   const subtitle = doc ? (
     <span className="flex flex-wrap items-center gap-x-2">
-      <span className="num">{dateTime(doc.date, fmt.lang)}</span>
+      {/* An Arabic date reads in its own direction (it ends in ص/م); .num would force LTR and scramble it. */}
+      <bdi className="whitespace-nowrap">{dateTime(doc.date, fmt.lang)}</bdi>
       {doc.party && (
         <>
           <span>·</span>
-          <span className="font-semibold text-ink-700">{name(doc.party)}</span>
+          {onOpenParty ? (
+            <button
+              className="font-semibold text-brand-700 hover:underline"
+              title={t('partyPage.open')}
+              onClick={() => onOpenParty(doc.party!.id)}
+            >
+              {name(doc.party)}
+            </button>
+          ) : (
+            <span className="font-semibold text-ink-700">{name(doc.party)}</span>
+          )}
+          <span className="num text-ink-400">{doc.party.code}</span>
+          {doc.party.phone && <span className="num">{doc.party.phone}</span>}
         </>
       )}
       {doc.userName && (

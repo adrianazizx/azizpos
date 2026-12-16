@@ -64,6 +64,7 @@ export interface DocumentDetail {
     readonly code: string;
     readonly nameAr: string;
     readonly nameEn: string | null;
+    readonly phone: string | null;
   } | null;
   readonly itemLines: DocumentItemLine[];
   readonly accountLines: DocumentAccountLine[];
@@ -82,4 +83,65 @@ export interface DocumentDetail {
   readonly original: DocumentRef | null;
   /** For an invoice: the returns posted against it. */
   readonly returns: DocumentRef[];
+}
+
+/**
+ * How a document was settled when it was posted: all in cash ('paid'), part cash and part on the
+ * party's account ('partial'), or all on the account ('credit'). For a return, "paid" is cash handed
+ * back and "credit" is taken off the account. Vouchers: 'none'. Receipts posted later reduce the
+ * party's balance, never one invoice, so a status never changes.
+ */
+export type DocumentPayStatus = 'paid' | 'partial' | 'credit' | 'none';
+
+/** One row of an invoice list (the Invoices screen, a customer's page). */
+export interface DocumentListRow {
+  readonly id: string;
+  readonly type: string;
+  readonly number: string | null;
+  readonly date: number;
+  readonly currency: Currency;
+  readonly total: number;
+  readonly totalUsd: number;
+  /**
+   * Cash that settled the document, net of change, in the document currency: received for a sales
+   * invoice, handed back for a sales return, paid out for a purchase invoice. Not negative in normal use.
+   */
+  readonly paid: number;
+  readonly paidUsd: number;
+  /** Left on the party's account by an invoice, or taken off it by a return (amounts not signed). */
+  readonly debt: Money | null;
+  readonly debtUsd: number;
+  readonly party: {
+    readonly id: string;
+    readonly code: string;
+    readonly nameAr: string;
+    readonly nameEn: string | null;
+    readonly phone: string | null;
+  } | null;
+  readonly userName: string;
+  /** Item lines on the document. */
+  readonly itemCount: number;
+  /** For an invoice: returns posted against it. */
+  readonly returnsCount: number;
+  /** For a return: the number of the invoice it returns. */
+  readonly originalNumber: string | null;
+  readonly status: DocumentPayStatus;
+}
+
+export interface DocumentListTotals {
+  readonly count: number;
+  /** Invoices minus returns, USD. */
+  readonly salesUsd: number;
+  /** Cash in at the till net of change and refunds, USD. */
+  readonly paidUsd: number;
+  /** Left on account by invoices minus taken off by returns, USD. */
+  readonly debtUsd: number;
+}
+
+export interface DocumentListResult {
+  readonly rows: DocumentListRow[];
+  /** More documents matched than were returned. */
+  readonly truncated: boolean;
+  /** Over every matching document, not only the rows returned. */
+  readonly totals: DocumentListTotals;
 }

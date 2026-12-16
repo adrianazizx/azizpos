@@ -4,9 +4,10 @@ import { baseUnitOf, makeCustomer, makeItem } from './fixtures';
 import { openShift } from '../src/main/services/shifts';
 import { postReturnDocument, postSaleDocument } from '../src/main/services/sales';
 import { postAdjustmentDocument } from '../src/main/services/inventory';
-import { partyStatement } from '../src/main/services/parties';
-import { documentDetail } from '../src/main/services/documents';
-import { login, logout } from '../src/main/services/auth';
+import { partyStatement, saveParty } from '../src/main/services/parties';
+import { documentDetail, listDocuments } from '../src/main/services/documents';
+import { login, logout, saveRole, saveUser } from '../src/main/services/auth';
+import { roleIdForKey } from '../src/main/services/setup';
 import { REPORT_IDS, runReport, type ReportResult } from '../src/main/services/reports';
 
 describe('opening a document from a statement', () => {
@@ -108,5 +109,88 @@ describe('opening a document from a statement', () => {
     expect(() => documentDetail(ctx, opening.id)).toThrow();
     await login(ctx, { username: OWNER.username, secret: OWNER.pin, kind: 'pin' });
     expect(documentDetail(ctx, opening.id).itemLines).toHaveLength(1);
+  });
+});
+
+describe('the Invoices list (DECISIONS T65)', () => {
+  const DAY = 86_400_000;
+  async function shop() {
+    const { ctx, clock } = await newShop();
+    const soap = makeItem(ctx, { code: 'S1', nameAr: 'صابون غار', priceUsdE4: 25_000 });
+    const tea = makeItem(ctx, { code: 'T1', nameAr: 'شاي أحمد', priceUsdE4: 100_000 });
+    postAdjustmentDocument(ctx, { kind: 'opening', lines: [{ itemId: soap, deltaQtyE3: 50_000, costUsd: 7_500 }, { itemId: tea, deltaQtyE3: 20_000, costUsd: 14_000 }] });
+    openShift(ctx, { counts: { USD: 0, SYP: 0 } });
+    const ahmad = saveParty(ctx, { code: 'C1', nameAr: 'أحمد الحلبي', kind: 'customer', phone: '0944 123 456', creditLimitUsd: 100_000 });
+    const line = (itemId: string, qtyE3: number) => ({ itemId, unitId: baseUnitOf(ctx, itemId), qtyE3 });
+    const t0 = clock.now();
+    // Day 1: a walk-in pays $10 for $5 of soap and gets $5 change.
+    const cash = postSaleDocument(ctx, { currency: 'USD', lines: [line(soap, 2000)] }, { tenders: [{ currency: 'USD', minor: 1_000 }], changeCurrency: 'USD' });
+    clock.advance(DAY);
+    // Day 2: Ahmad buys tea on account, then soap in SYP paying $4 and leaving the rest on account.
+    const credit = postSaleDocument(ctx, { currency: 'USD', partyId: ahmad, lines: [line(tea, 1000)] }, { tenders: [], changeCurrency: 'USD', credit: true });
+    const partial = postSaleDocument(ctx, { currency: 'SYP', partyId: ahmad, lines: [line(soap, 4000)] }, { tenders: [{ currency: 'USD', minor: 400 }], changeCurrency: 'SYP', credit: true });
+    // He brings the tea back: it comes off his account.
+    const teaLine = documentDetail(ctx, credit.id).itemLines[0]!;
+    const ret = postReturnDocument(ctx, { originalId: credit.id, lines: [{ originalLineId: teaLine.id, qtyE3: 1000 }], refund: { tenders: [], changeCurrency: 'USD', toAccount: true } });
+    return { ctx, clock, t0, ahmad, cash, credit, partial, ret };
+  }
+
+  it('lists invoices and returns with what was paid and left on account', async () => {
+    const { ctx, ahmad, cash, credit, partial, ret } = await shop();
+    const r = listDocuments(ctx, {});
+    expect(r.rows.map((x) => x.id)).toEqual([ret.id, partial.id, credit.id, cash.id]);
+    const row = (id: string) => r.rows.find((x) => x.id === id)!;
+
+    expect(row(cash.id)).toMatchObject({ type: 'sales_invoice', currency: 'USD', total: 500, paid: 500, paidUsd: 500, debt: null, debtUsd: 0, status: 'paid', party: null, itemCount: 1, returnsCount: 0, userName: 'Owner' });
+    expect(row(credit.id)).toMatchObject({ total: 1_000, paid: 0, debt: { currency: 'USD', minor: 1_000 }, status: 'credit', returnsCount: 1, party: { id: ahmad, code: 'C1', phone: '0944 123 456' } });
+    // $4 tendered on an SYP invoice reads as SYP at the invoice's rate (115); the debt stays in USD.
+    expect(row(partial.id)).toMatchObject({ currency: 'SYP', total: 115_000, paid: 46_000, paidUsd: 400, debt: { currency: 'USD', minor: 600 }, debtUsd: 600, status: 'partial' });
+    // A return reads in its own direction: nothing handed back in cash, $10 taken off the account.
+    expect(row(ret.id)).toMatchObject({ type: 'sales_return', originalNumber: credit.number, paid: 0, debt: { currency: 'USD', minor: 1_000 }, debtUsd: 1_000, status: 'credit' });
+
+    // Totals: invoices minus returns.
+    expect(r.totals).toEqual({ count: 4, salesUsd: 500 + 1_000 + 1_000 - 1_000, paidUsd: 500 + 400, debtUsd: 1_000 + 600 - 1_000 });
+    expect(r.truncated).toBe(false);
+  });
+
+  it('filters by kind, dates, number, name, phone and what is on account', async () => {
+    const { ctx, t0, cash, credit, partial, ret } = await shop();
+    const ids = (raw: unknown) => listDocuments(ctx, raw).rows.map((x) => x.id);
+    expect(ids({ kind: 'sales_return' })).toEqual([ret.id]);
+    expect(ids({ kind: 'sales_invoice' })).toEqual([partial.id, credit.id, cash.id]);
+    expect(ids({ from: t0 + 1, to: null })).toEqual([ret.id, partial.id, credit.id]);
+    expect(ids({ from: null, to: t0 + 1 })).toEqual([cash.id]);
+    expect(ids({ query: partial.number!.toLowerCase() })).toEqual([partial.id]);
+    // Arabic is compared without hamza; phones by their digits.
+    expect(ids({ query: 'احمد' })).toEqual([ret.id, partial.id, credit.id]);
+    expect(ids({ query: '٠٩٤٤-١٢٣' })).toEqual([ret.id, partial.id, credit.id]);
+    expect(ids({ onAccount: true })).toEqual([ret.id, partial.id, credit.id]);
+    expect(ids({ query: 'nobody' })).toEqual([]);
+  });
+
+  it('keeps the totals for every match when the list is cut', async () => {
+    const { ctx } = await shop();
+    const r = listDocuments(ctx, { limit: 2 });
+    expect(r.rows).toHaveLength(2);
+    expect(r.truncated).toBe(true);
+    expect(r.totals.count).toBe(4);
+    expect(r.totals.salesUsd).toBe(1_500);
+  });
+
+  it('is open to anyone who sells or views reports', async () => {
+    const { ctx } = await shop();
+    saveRole(ctx, { key: 'printer', nameAr: 'طباعة', nameEn: 'Labels', permissions: ['catalog.edit'], maxDiscountBps: 0 });
+    const labelsRole = ctx.sqlite.prepare("SELECT id FROM roles WHERE key = 'printer'").get() as { id: string };
+    await saveUser(ctx, { username: 'cash1', displayName: 'C', roleId: roleIdForKey('cashier'), password: 'cashier1' });
+    await saveUser(ctx, { username: 'stock1', displayName: 'S', roleId: roleIdForKey('stock_keeper'), password: 'stock123' });
+    await saveUser(ctx, { username: 'lab1', displayName: 'L', roleId: labelsRole.id, password: 'labels12' });
+    for (const [username, secret] of [['cash1', 'cashier1'], ['stock1', 'stock123']] as const) {
+      logout(ctx);
+      await login(ctx, { username, secret, kind: 'password' });
+      expect(listDocuments(ctx, {}).totals.count).toBe(4);
+    }
+    logout(ctx);
+    await login(ctx, { username: 'lab1', secret: 'labels12', kind: 'password' });
+    expect(() => listDocuments(ctx, {})).toThrow(/permission/);
   });
 });
