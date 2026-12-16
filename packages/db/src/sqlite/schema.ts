@@ -141,6 +141,8 @@ export const categories = sqliteTable('categories', {
   parentId: text(),
   nameAr: text().notNull(),
   nameEn: text(),
+  /** Number in front of the codes of new items in this category ("3" -> 3-0001). Null until first needed (DECISIONS T69). */
+  code: text(),
   sort: integer().notNull().default(0),
 });
 

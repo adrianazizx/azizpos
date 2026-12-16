@@ -33,6 +33,12 @@ export function lineTracking(l: ItemLine) {
   };
 }
 
+/** A new line for an item, in its base unit unless `unitId` says otherwise (e.g. a carton's barcode). */
+export async function lineFor(itemId: string, unitId?: string): Promise<ItemLine> {
+  const d = await itemDetail(itemId, true);
+  return { itemId: d.item.id, code: d.item.code, name: d.item.nameAr, units: d.units, unitId: unitId ?? d.units.find((u) => u.isBase)?.id ?? '', qty: '1', value: '', trackBatches: d.item.trackBatches, trackSerials: d.item.trackSerials, batchNo: '', expiry: '', serials: '' };
+}
+
 /** Pieces on a line (absolute), or null when the quantity is not a whole number of pieces. */
 function piecesOf(l: ItemLine): number | null {
   const q = parseQty(l.qty.trim().replace(/^-/, ''));
@@ -47,8 +53,9 @@ function piecesOf(l: ItemLine): number | null {
  * Items that track batches or serial numbers get a second row for them. `direction` says whether
  * the document brings goods in ('in': a batch number is required), takes them out ('out': the
  * batch can be left empty for the first to expire), or either ('signed': adjustments).
+ * With `onCreate`, an item that is not in the catalog yet can be added from here (purchases, T69).
  */
-export function ItemLines({ lines, onChange, valueLabel, showUnit = true, showValue = true, emptyText, direction = 'in', warehouseId = null, hint }: { lines: ItemLine[]; onChange: (l: ItemLine[]) => void; valueLabel: string; showUnit?: boolean; showValue?: boolean; emptyText?: string; direction?: 'in' | 'out' | 'signed'; warehouseId?: string | null; /** Shown under a line's value input (e.g. the last purchase cost). */ hint?: (line: ItemLine, index: number) => ReactNode }) {
+export function ItemLines({ lines, onChange, valueLabel, showUnit = true, showValue = true, emptyText, direction = 'in', warehouseId = null, hint, onCreate }: { lines: ItemLine[]; onChange: (l: ItemLine[]) => void; valueLabel: string; showUnit?: boolean; showValue?: boolean; emptyText?: string; direction?: 'in' | 'out' | 'signed'; warehouseId?: string | null; /** Shown under a line's value input (e.g. the last purchase cost). */ hint?: (line: ItemLine, index: number) => ReactNode; /** Open the new-item window, with the text that found nothing (or ''). */ onCreate?: (text: string) => void }) {
   const { t } = useTranslation();
   const { fmt } = useApp();
   const [err, setErr] = useState<string | null>(null);
@@ -68,9 +75,7 @@ export function ItemLines({ lines, onChange, valueLabel, showUnit = true, showVa
 
   const add = async (hit: { itemId: string; unitId?: string }) => {
     try {
-      const d = await itemDetail(hit.itemId, true);
-      const unitId = hit.unitId ?? d.units.find((u) => u.isBase)?.id ?? '';
-      onChange([...lines, { itemId: d.item.id, code: d.item.code, name: d.item.nameAr, units: d.units, unitId, qty: '1', value: '', trackBatches: d.item.trackBatches, trackSerials: d.item.trackSerials, batchNo: '', expiry: '', serials: '' }]);
+      onChange([...lines, await lineFor(hit.itemId, hit.unitId)]);
     } catch (e) {
       setErr(String(e));
     }
@@ -80,7 +85,10 @@ export function ItemLines({ lines, onChange, valueLabel, showUnit = true, showVa
   return (
     <div>
       <div className="border-b border-ink-100 p-3">
-        <ItemSearch placeholder={t('sale.scan')} onPick={(h) => void add(h)} />
+        <div className="flex gap-2">
+          <div className="min-w-0 flex-1"><ItemSearch placeholder={t('sale.scan')} onPick={(h) => void add(h)} onCreate={onCreate} /></div>
+          {onCreate && <button type="button" className="btn shrink-0" onClick={() => onCreate('')}><Icon name="plus" />{t('purchases.newItem')}</button>}
+        </div>
         {err && <div className="mt-2"><Callout tone="red">{err}</Callout></div>}
       </div>
       {lines.length === 0 ? (

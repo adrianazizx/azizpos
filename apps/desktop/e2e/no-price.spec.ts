@@ -19,6 +19,15 @@ test.afterAll(async () => {
 
 async function newItem(code: string, nameAr: string, barcode: string, price: string | null) {
   await page.getByRole('button', { name: 'مادة جديدة' }).first().click();
+  // A new item chooses its category first (T69): the first one is added from the item window.
+  const category = page.getByRole('dialog').locator('select[aria-label="التصنيف"]');
+  if ((await category.locator('option').count()) > 1) await category.selectOption({ index: 1 });
+  else {
+    await page.getByRole('button', { name: 'تصنيف جديد' }).click();
+    await page.getByLabel('تصنيف جديد').fill('عام');
+    await page.keyboard.press('Enter');
+  }
+  await expect(page.getByLabel('الرمز').first()).not.toHaveValue('');
   await page.getByLabel('الرمز').first().fill(code);
   await page.getByLabel('الاسم العربي').fill(nameAr);
   await page.getByLabel('الباركود').first().fill(barcode);
