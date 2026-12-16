@@ -30,6 +30,7 @@ import type { AppContext, Approval } from './context';
 import { AppError, assert } from './errors';
 import { findPrice, stockOnHand } from './catalog';
 import { customerDebtUsd } from './parties';
+import { checkLinePrices } from './costs';
 import { persistPosted, getCostState } from './posting';
 import { currentRate, requireRate } from './rates';
 import { getShopSetting } from './settings';
@@ -52,6 +53,8 @@ export interface PricedLine {
   baseQtyE3: number;
   priceCurrency: 'USD' | 'SYP';
   originalPriceE4: number;
+  /** The listed price in the document currency (also when overridden); null when the item has no price at this level. */
+  listedPriceE4: number | null;
   unitPriceE4: number;
   overridden: boolean;
   taxBps: number;
@@ -115,12 +118,14 @@ export function priceCart(ctx: AppContext, raw: unknown): PricedCart {
     const overridden = l.priceOverrideE4 !== null && l.priceOverrideE4 !== undefined;
     if (!price && !overridden) throw new AppError('errors.no_price', { code: item.code });
     const original: UnitAmount = price ? { currency: price.currency, e4: price.priceE4 } : { currency: cart.currency, e4: 0 };
-    const unitPrice: UnitAmount = overridden ? { currency: cart.currency, e4: l.priceOverrideE4 as number } : sellingUnitPrice(original, cart.currency, rate, priceRounding);
+    const listed: UnitAmount | null = price ? sellingUnitPrice(original, cart.currency, rate, priceRounding) : null;
+    const unitPrice: UnitAmount = overridden ? { currency: cart.currency, e4: l.priceOverrideE4 as number } : (listed as UnitAmount);
     return {
       item,
       unit,
       input: l,
       original,
+      listed,
       unitPrice,
       overridden,
       baseQtyE3: Number((BigInt(l.qtyE3) * BigInt(unit.factorE3)) / 1000n),
@@ -160,6 +165,7 @@ export function priceCart(ctx: AppContext, raw: unknown): PricedCart {
         baseQtyE3: x.baseQtyE3,
         priceCurrency: x.original.currency,
         originalPriceE4: x.original.e4,
+        listedPriceE4: x.listed?.e4 ?? null,
         unitPriceE4: x.unitPrice.e4,
         overridden: x.overridden,
         taxBps: x.item.taxBps,
@@ -247,6 +253,11 @@ export function postSaleDocument(ctx: AppContext, rawCart: unknown, rawPayment: 
 
   const boxes = tillBoxes(ctx);
   const cashBoxes = { USD: boxes.USD.id, SYP: boxes.SYP.id };
+  // Overridden lines sold below cost are named in the audit (DECISIONS T62); no lookup without overrides.
+  const overriddenLines = priced.lines.filter((l) => l.overridden);
+  const belowCost = overriddenLines.length
+    ? checkLinePrices(ctx, { currency: priced.currency, lines: overriddenLines.map((l) => ({ itemId: l.itemId, unitId: l.unitId, qtyE3: l.qtyE3, unitPriceE4: l.unitPriceE4, discount: l.discount })) }).map((c) => c.below)
+    : [];
 
   return ctx.repo.tx(() => {
     const stock = issueForSale(
@@ -314,8 +325,8 @@ export function postSaleDocument(ctx: AppContext, rawCart: unknown, rawPayment: 
       journal,
     });
     if (priced.discountBps > 0) ctx.audit('sale.discount', { entity: 'documents', entityId: posted.id, approval: approvals.discount ?? null, details: { discountBps: priced.discountBps } });
-    if (priced.lines.some((l) => l.overridden)) {
-      ctx.audit('sale.price_override', { entity: 'documents', entityId: posted.id, approval: approvals.priceOverride ?? null, details: { lines: priced.lines.filter((l) => l.overridden).map((l) => ({ itemId: l.itemId, from: l.originalPriceE4, to: l.unitPriceE4 })) } });
+    if (overriddenLines.length) {
+      ctx.audit('sale.price_override', { entity: 'documents', entityId: posted.id, approval: approvals.priceOverride ?? null, details: { lines: overriddenLines.map((l, i) => ({ itemId: l.itemId, from: l.originalPriceE4, to: l.unitPriceE4, belowCost: belowCost[i] ?? null })) } });
     }
     if (cart.draftId) ctx.db.delete(drafts).where(eq(drafts.id, cart.draftId)).run();
     clearCurrent(ctx, 'sale');

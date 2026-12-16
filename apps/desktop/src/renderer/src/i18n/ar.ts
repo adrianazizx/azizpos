@@ -55,7 +55,12 @@ const ar = {
     priceOverride: 'تعديل السعر', percent: 'نسبة %', fixed: 'مبلغ', noCustomer: 'بدون زبون', recent: 'آخر الفواتير', reprint: 'إعادة طباعة', shortcuts: 'اختصارات', newCustomer: 'زبون جديد',
     noShiftTitle: 'لا توجد وردية مفتوحة', noShiftHint: 'افتح وردية بعدّ النقد الموجود في الدرج لتبدأ البيع.', noShiftAsk: 'اطلب من المدير فتح وردية لتبدأ البيع.',
     emptyTitle: 'الفاتورة فارغة', emptyHint: 'امسح باركود مادة أو ابحث عنها بالاسم لإضافتها إلى الفاتورة.', linesCount: '{{n}} سطر', defaultLevel: 'سعر المفرق', select: 'تنقل',
-    lineDiscount: 'حسم على السطر', priceOverrideHint: 'اتركه فارغاً للعودة إلى السعر المسجل.', discountHint: 'اتركه فارغاً لإلغاء الحسم.',
+    lineDiscount: 'حسم على السطر', discountHint: 'اتركه فارغاً لإلغاء الحسم.', belowCostChip: 'تحت الكلفة',
+    priceDlg: {
+      listed: 'السعر المسجل', noListed: 'لا يوجد سعر مسجل', newPrice: 'السعر الجديد لكل {{unit}}', lineTotal: 'قيمة السطر', afterDiscount: 'بعد حسم السطر ({{discount}})',
+      backToListed: 'العودة للسعر المسجل', costsPer: 'الكلفة لكل {{unit}}', belowCost: 'هذا السعر أقل من الكلفة.', belowLast: 'أقل من آخر كلفة بـ {{amount}}', belowAverage: 'أقل من متوسط الكلفة بـ {{amount}}',
+      needsApproval: 'يحتاج موافقة المدير عند الدفع.', invalid: 'أدخل السعر',
+    },
   },
   pay: {
     title: 'الدفع', due: 'المطلوب', dueUsd: 'المطلوب بالدولار', dueSyp: 'المطلوب بالليرة', paidUsd: 'مدفوع دولار', paidSyp: 'مدفوع ليرة',
@@ -204,7 +209,7 @@ const ar = {
     not_set_up: 'الجهاز غير مُعدّ', already_set_up: 'الجهاز مُعدّ مسبقاً', no_rate: 'لا يوجد سعر صرف', invalid_rate: 'سعر غير صالح', no_open_shift: 'لا توجد وردية مفتوحة', shift_already_open: 'الوردية مفتوحة مسبقاً',
     empty_cart: 'الفاتورة فارغة', not_paid: 'المبلغ المدفوع غير كافٍ', credit_needs_customer: 'البيع بالدين يحتاج زبوناً', not_a_customer: 'الطرف ليس زبوناً', no_price: 'لا يوجد سعر للمادة {{code}}',
     item_inactive: 'المادة {{code}} غير فعالة', item_code_taken: 'الرمز {{code}} مستخدم', barcode_taken: 'الباركود {{barcode}} مستخدم', party_code_taken: 'الرمز {{code}} مستخدم', username_taken: 'اسم المستخدم مستخدم',
-    not_found: 'غير موجود', return_exceeds_sold: 'كمية الإرجاع أكبر من المباع', refund_incomplete: 'المبلغ المسترد غير مكتمل', refund_exceeds_paid: 'المبلغ المسترد نقداً أكبر مما دفعه الزبون على هذه الفاتورة', period_locked: 'الفترة مقفلة', clock_check: 'تاريخ الجهاز غير صحيح. يحتاج تأكيد المدير.',
+    not_found: 'غير موجود', discount_exceeds_line: 'الحسم أكبر من قيمة السطر', return_exceeds_sold: 'كمية الإرجاع أكبر من المباع', refund_incomplete: 'المبلغ المسترد غير مكتمل', refund_exceeds_paid: 'المبلغ المسترد نقداً أكبر مما دفعه الزبون على هذه الفاتورة', period_locked: 'الفترة مقفلة', clock_check: 'تاريخ الجهاز غير صحيح. يحتاج تأكيد المدير.',
     unbalanced: 'القيد غير متوازن', account_missing: 'الحساب غير موجود', cash_box_missing: 'الصندوق غير موجود', one_base_unit: 'يجب وجود وحدة أساسية واحدة', base_unit_factor: 'عدد قطع الوحدة الأساسية يجب أن يكون ١',
     invalid_unit: 'وحدة غير صالحة', category_cycle: 'تصنيف دائري', category_in_use: 'التصنيف مستخدم', backup_missing: 'ملف النسخة غير موجود', backup_checksum: 'النسخة تالفة (المجموع الاختباري غير مطابق)',
     backup_corrupt: 'النسخة تالفة', backup_newer_schema: 'النسخة من إصدار أحدث', sync_not_configured: 'المزامنة غير مُعدّة', sync_failed: 'فشلت المزامنة: {{reason}}', invalid_input: 'بيانات غير صالحة: {{detail}}',

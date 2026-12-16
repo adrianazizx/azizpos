@@ -65,6 +65,17 @@ _A new session resumes from this file. Keep it current._
   at that point (two branches both picked T44 once).
 
 ## Done since the last status
+- **Change a line's price on the sale screen, with cost and a below-cost warning (2026-12-16)**, DECISIONS T62,
+  branch `sale-price-edit`. F11 (or the tag button / double-click on the price) opens a price window: listed price,
+  new price per unit, line total after the line discount; with `cost.view` the last and average cost of that unit with
+  profit and margin on each (same colours as the item form); a red warning when the price is below either cost (warn
+  only), and a "below cost" mark on the cart line. Cashiers get the warning without any cost and still need a manager
+  at payment. Fixed on the way: switching the invoice currency kept a hand-set price's number ($10 → 10 pounds); it is
+  now converted at the rate, as are amount discounts. New IPC `sales.checkPrices`; `PricedLine.listedPriceE4`; the
+  override audit records `belowCost`. Tests: core `margin.test.ts` (`priceVsCost`, `netUnitPrice`), desktop
+  `costs.test.ts` (owner vs cashier, line discount, SYP, carton, audit), Playwright `e2e/price-edit.spec.ts`
+  (screenshots in `test-results/price-edit/`). Verified on the developer Mac: `pnpm check` green (148 package tests,
+  101 desktop tests + 3 env-gated skips), `PERF=1` gates pass, all 6 Playwright specs green.
 - **Receive / pay from the customer list (2026-12-15)**, DECISIONS T61, branch `receive-pay` (round C item 1). Each
   customer row has **قبض / Receive** (each supplier **دفع / Pay**), shown in green when there is a balance, and the
   statement has the same buttons. The dialog shows what is owed in USD and SYP, fills the full balance (or its SYP

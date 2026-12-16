@@ -36,6 +36,7 @@ import { setupNewShop } from '../services/setup';
 import { enrol, finishJoin } from '../services/sync';
 import * as repricing from '../services/repricing';
 import * as costs from '../services/costs';
+import { priceCheckSchema } from '../../shared/sales';
 import * as tracking from '../services/tracking';
 
 const id = z.object({ id: z.string().min(1) });
@@ -171,6 +172,7 @@ export const METHODS: Record<string, Method> = {
 
   /* ---------------- Sales ---------------- */
   'sales.price': m(any, (rt, a) => sales.priceCart(rt.ctx, a)),
+  'sales.checkPrices': m(priceCheckSchema, (rt, a) => costs.checkLinePrices(rt.ctx, a)),
   'sales.preview': m(z.object({ cart: z.unknown(), payment: z.unknown() }), (rt, a) => sales.previewPayment(rt.ctx, a.cart, a.payment)),
   'sales.post': m(
     z.object({
