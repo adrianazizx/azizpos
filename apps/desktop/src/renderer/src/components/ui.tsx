@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError, call, isPermissionError } from '../api';
 import i18n from '../i18n';
@@ -17,10 +17,12 @@ export const isDialogOpen = () => openDialogs.length > 0;
 export function Dialog({ title, subtitle, icon, onClose, children, wide, size, footer }: { title: string; subtitle?: ReactNode; icon?: IconName; onClose: () => void; children: ReactNode; wide?: boolean | 'xl'; size?: keyof typeof SIZES; footer?: ReactNode }) {
   const { t } = useTranslation();
   const close = useRef(onClose);
-  useEffect(() => {
+  // Layout effects run inside the commit, before the browser can deliver another key; plain effects run only
+  // after paint, and a key pressed in between would still count a dialog that is gone, or miss one now open (T65).
+  useLayoutEffect(() => {
     close.current = onClose;
   });
-  useEffect(() => {
+  useLayoutEffect(() => {
     const me = Symbol('dialog');
     openDialogs.push(me);
     const k = (e: KeyboardEvent) => {

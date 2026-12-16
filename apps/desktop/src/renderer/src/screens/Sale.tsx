@@ -4,7 +4,7 @@
  *   F9 quantity · F10 currency · F12 pay · ↑/↓ select line · + / − quantity · Del remove line
  * Prices and totals always come from the main process (sales.price), never from here.
  */
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Money } from '@azizpos/core';
 import type { Cart, CartLine } from '../../../shared/sales';
@@ -257,8 +257,9 @@ export function Sale() {
     focusSearch();
   };
 
-  // Keyboard shortcuts.
-  useEffect(() => {
+  // Keyboard shortcuts. A layout effect swaps the listener inside the commit, so a key pressed the moment a
+  // dialog closes reaches a handler that knows it closed; a plain effect swaps it only after paint (T65).
+  useLayoutEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (dialog || isDialogOpen()) return;
       const inInput = (e.target as HTMLElement)?.tagName === 'INPUT' && e.target !== searchRef.current;
