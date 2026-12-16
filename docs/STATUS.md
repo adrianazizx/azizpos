@@ -69,9 +69,23 @@ _A new session resumes from this file. Keep it current._
   Reports screen is now a white panel: the search at the top, recently used reports as chips (never the open one, so it
   no longer shows twice), and groups with an icon tile and a count. The reports sit under a guide line, and the open one
   is tinted with a bar like the main sidebar. The list scrolls inside the panel, so Accounts and Records are reachable,
-  and Enter in the search opens the first match. Verified on the developer Mac: `pnpm check` green (113 desktop tests +
-  3 env-gated skips); tour, customer-invoices and costs Playwright specs green; screenshots checked in Arabic and
-  English (chips, scrolled to the bottom, search, no match).
+  and Enter in the search opens the first match. Verified on the developer Mac after merging T69: `pnpm check` green
+  (151 package tests, 118 desktop tests + 3 env-gated skips), all 11 Playwright specs green; screenshots checked in
+  Arabic and English (chips, scrolled to the bottom, search, no match).
+- **New item from the purchase invoice; codes from the category; duplicate barcodes (2026-12-16)**, DECISIONS T69,
+  branch `purchase-new-item`. On المشتريات, an item the supplier sent that is not in the catalog is added without leaving
+  the invoice: the search ends in «إضافة … كمادة جديدة» (Enter again on an unknown scan opens it too) and a مادة جديدة
+  button sits beside it. The full item window opens with the scanned barcode (or typed name) filled in; the saved item goes
+  on the invoice. Every new item now **chooses its category first** (a تصنيف جديد button adds one in place) and its
+  **code fills in from the category**: categories are numbered 1, 2, 3… (editable in التصنيفات), items `3-0001`,
+  `3-0002`…; the code can be typed over; existing items keep theirs. A barcode another item already has (inactive ones
+  too) is shown under the units with that item, its code and unit, Save is disabled, and «استخدام هذه المادة» puts that
+  item on the invoice (on the Items page «فتح هذه المادة» opens it). Schema: nullable `categories.code` (desktop
+  migration 0003, cloud 0002). Tests: new `test/item-codes.test.ts` (5 cases), new Playwright
+  `e2e/purchase-new-item.spec.ts` (screenshots in `test-results/purchase-new-item/`); `app`, `no-price` and
+  `sharp-edges` specs now choose a category. Verified on the developer Mac: `pnpm check` green (151 package tests incl.
+  SQLite/Postgres parity, 118 desktop tests + 3 env-gated skips), all 11 Playwright specs green. Not run locally: the
+  Postgres sync simulation and the cloud migration (CI runs both).
 - **Open an invoice from an item's cost tabs (2026-12-16)**, DECISIONS T68, branch `invoice-from-history`. In the item
   window, a row of الكلفة والمشتريات (purchase history) opens that purchase invoice over the window: supplier with code and
   phone, the supplier's own invoice number, every line with its price, and (with `cost.view`) two new columns, الكلفة /

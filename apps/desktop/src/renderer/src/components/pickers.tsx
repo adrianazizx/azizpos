@@ -36,8 +36,12 @@ export const forgetItem = (id: string) => unitCache.delete(id);
 /** The item as last loaded, if it was: a cart line shows its name from here when pricing fails. */
 export const cachedItem = (id: string): ItemDetail['item'] | null => unitCache.get(id)?.item ?? null;
 
-/** Search box with keyboard-navigable results. Enter on an exact barcode picks immediately. */
-export function ItemSearch({ onPick, onNotFound, placeholder, autoFocus, priceLevelId, inputRef, size = 'md', shortcut }: { onPick: (hit: { itemId: string; unitId?: string }) => void; onNotFound?: (text: string) => void; placeholder: string; autoFocus?: boolean; priceLevelId?: string | null; inputRef?: React.RefObject<HTMLInputElement | null>; size?: 'md' | 'lg'; shortcut?: string }) {
+/**
+ * Search box with keyboard-navigable results. Enter on an exact barcode picks immediately.
+ * With `onCreate`, the results end in "Add … as a new item", and Enter again on a scan that found
+ * nothing (text unchanged) adds it too: scanning an unknown barcode twice opens the new item (T69).
+ */
+export function ItemSearch({ onPick, onNotFound, onCreate, placeholder, autoFocus, priceLevelId, inputRef, size = 'md', shortcut }: { onPick: (hit: { itemId: string; unitId?: string }) => void; onNotFound?: (text: string) => void; onCreate?: (text: string) => void; placeholder: string; autoFocus?: boolean; priceLevelId?: string | null; inputRef?: React.RefObject<HTMLInputElement | null>; size?: 'md' | 'lg'; shortcut?: string }) {
   const { t } = useTranslation();
   const { fmt } = useApp();
   const [q, setQ] = useState('');
@@ -71,12 +75,21 @@ export function ItemSearch({ onPick, onNotFound, placeholder, autoFocus, priceLe
     setOpen(false);
   };
 
+  const create = (text: string) => {
+    setQ('');
+    setHits([]);
+    setOpen(false);
+    setMissing(null);
+    onCreate?.(text);
+  };
+
   // Scanners type very fast: take the text and clear the box at once, then process scans
   // strictly in order so no scan is lost or reordered while a lookup is still running.
   const queue = useRef<Promise<void>>(Promise.resolve());
   const enter = () => {
     const text = q.trim();
     if (!text) return;
+    if (onCreate && missing === q && hits.length === 0) return create(text);
     const highlighted = hits[sel];
     setQ('');
     setHits([]);
@@ -140,6 +153,13 @@ export function ItemSearch({ onPick, onNotFound, placeholder, autoFocus, priceLe
               {i === sel && <Kbd>↵</Kbd>}
             </button>
           ))}
+          {onCreate && (
+            <button onMouseDown={() => create(q.trim())} className={`mt-1 flex w-full items-center gap-3 rounded-lg border border-dashed px-3 py-2.5 text-start ${notFound ? 'border-brand-300 bg-brand-50' : 'border-ink-200 hover:bg-ink-50'}`}>
+              <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-brand-600 text-white"><Icon name="plus" /></span>
+              <span className="min-w-0 flex-1 truncate text-[14px] font-semibold text-brand-800">{t('purchases.addAsNew', { text: q.trim() })}</span>
+              {notFound && <Kbd>↵</Kbd>}
+            </button>
+          )}
         </div>
       )}
     </div>
@@ -229,7 +249,9 @@ export function PhoneMatch({ party, onUse, enterKey }: { party: PartyRow; onUse:
   );
 }
 
-const latinDigits = (s: string) => s.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 1632));
+export const latinDigits = (s: string) => s.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 1632));
+/** Text typed or scanned into an item search that is a barcode rather than a name: no spaces, 4+ digits. */
+export const looksLikeBarcode = (s: string) => /^[0-9A-Za-z-]+$/.test(latinDigits(s.trim())) && (latinDigits(s).match(/\d/g)?.length ?? 0) >= 4;
 const looksLikePhone = (s: string) => /^[\d\s+()-]+$/.test(latinDigits(s.trim())) && /\d{3}/.test(latinDigits(s).replace(/\D/g, ''));
 
 /**

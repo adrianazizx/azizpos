@@ -22,6 +22,13 @@
       "when": 1796110637417,
       "tag": "0002_clock_index",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1797417857260,
+      "tag": "0003_category_code",
+      "breakpoints": true
     }
   ]
 }

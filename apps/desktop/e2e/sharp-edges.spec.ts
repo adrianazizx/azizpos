@@ -46,6 +46,11 @@ test('the open cart is kept, the change stays on screen, destructive actions ask
   // An item and a shift.
   await page.getByRole('button', { name: 'المواد', exact: true }).click();
   await page.getByRole('button', { name: 'مادة جديدة' }).first().click();
+  // A new item chooses its category first (T69): a new shop has none, so add one from here.
+  await page.getByRole('button', { name: 'تصنيف جديد' }).click();
+  await page.getByLabel('تصنيف جديد').fill('منظفات');
+  await page.keyboard.press('Enter');
+  await expect(page.getByLabel('الرمز').first()).toHaveValue('1-0001');
   await page.getByLabel('الرمز').first().fill('S1');
   await page.getByLabel('الاسم العربي').fill('صابون غار');
   await page.getByLabel('الباركود').first().fill('6211000000017');
