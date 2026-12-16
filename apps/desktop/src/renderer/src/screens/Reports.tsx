@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { divRound, normalizeArabic, parseRate } from '@azizpos/core';
 import { call } from '../api';
@@ -170,14 +170,23 @@ export function Reports() {
       if (file) toast(t('reports.exported', { file }));
     });
 
-  // The report list: a search over the names, and the reports opened lately on top.
+  // The report list: a search over the names; the reports opened lately are chips above the groups,
+  // without the open one (it is already marked in its group, so it never shows twice).
+  const searching = find.trim() !== '';
   const navGroups = useMemo(() => {
     const needle = normalizeArabic(find.trim().toLowerCase());
+    if (!needle) return GROUPS;
+    return GROUPS.map((g) => ({ ...g, ids: g.ids.filter((r) => normalizeArabic(t(`reports.${r}`).toLowerCase()).includes(needle)) })).filter((g) => g.ids.length > 0);
+  }, [find, t]);
+  const recentChips = useMemo(() => {
     const all = new Set(GROUPS.flatMap((g) => g.ids));
-    if (needle) return GROUPS.map((g) => ({ ...g, ids: g.ids.filter((r) => normalizeArabic(t(`reports.${r}`).toLowerCase()).includes(needle)) })).filter((g) => g.ids.length > 0);
-    const rec = recent.filter((r) => all.has(r));
-    return rec.length ? [{ key: 'groupRecent', icon: 'clock' as IconName, ids: rec }, ...GROUPS] : GROUPS;
-  }, [find, recent, t]);
+    return recent.filter((r) => r !== id && all.has(r)).slice(0, 4);
+  }, [recent, id]);
+  // The open report stays in view in the list's own scroll (it may be far down when opened from Today).
+  const listRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    listRef.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: 'nearest' });
+  }, [id]);
 
   // Summary tiles from the totals the report returns; margin where profit and sales are both there.
   const tiles = useMemo(() => {
@@ -201,22 +210,60 @@ export function Reports() {
   const hasTotals = !!res?.totals && Object.keys(res.totals).length > 0;
 
   return (
-    <div className="mx-auto grid max-w-[1400px] grid-cols-[248px_minmax(0,1fr)] items-start gap-6">
-      <nav className="sticky top-0 space-y-4">
-        <SearchInput className="w-full" value={find} onChange={setFind} placeholder={t('reports.find')} />
-        {navGroups.length === 0 && <div className="px-2.5 text-[13px] text-ink-500">{t('common.none')}</div>}
-        {navGroups.map((g) => (
-          <div key={g.key}>
-            <div className="mb-1 flex items-center gap-2 px-2.5 text-[11px] font-semibold tracking-wide text-ink-400"><Icon name={g.icon} className="size-3.5" />{t(`reports.${g.key}`)}</div>
-            <div className="flex flex-col gap-px">
-              {g.ids.map((r) => (
-                <button key={r} onClick={() => setId(r)} className={`rounded-lg px-2.5 py-[7px] text-start text-[13.5px] transition ${id === r ? 'bg-white font-semibold text-brand-700 shadow-card ring-1 ring-ink-150' : 'text-ink-600 hover:bg-white/70 hover:text-ink-900'}`}>
-                  {t(`reports.${r}`)}
-                </button>
-              ))}
+    <div className="mx-auto grid max-w-[1400px] grid-cols-[264px_minmax(0,1fr)] items-start gap-6">
+      <nav aria-label={t('reports.title')} className="sticky top-0 flex max-h-[calc(100vh-104px)] flex-col overflow-hidden rounded-xl border border-ink-150 bg-white shadow-card">
+        <div className="border-b border-ink-100 p-3">
+          <SearchInput
+            className="w-full"
+            value={find}
+            onChange={setFind}
+            placeholder={t('reports.find')}
+            onKeyDown={(e) => {
+              const first = navGroups[0]?.ids[0];
+              if (e.key === 'Enter' && searching && first) setId(first);
+            }}
+          />
+          {!searching && recentChips.length > 0 && (
+            <div className="mt-3">
+              <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold tracking-wide text-ink-400"><Icon name="clock" className="size-3.5" />{t('reports.groupRecent')}</div>
+              <div className="flex flex-wrap gap-1.5">
+                {recentChips.map((r) => (
+                  <button key={r} onClick={() => setId(r)} className="h-7 max-w-full truncate rounded-full border border-ink-150 bg-ink-25 px-2.5 text-[12px] text-ink-700 transition hover:border-brand-200 hover:bg-brand-50 hover:text-brand-700">
+                    {t(`reports.${r}`)}
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
-        ))}
+          )}
+        </div>
+        <div ref={listRef} className="min-h-0 flex-1 space-y-3 overflow-y-auto p-2">
+          {navGroups.length === 0 && (
+            <div className="flex flex-col items-center gap-2 px-3 py-8 text-center text-[13px] text-ink-500"><Icon name="search" className="size-5 text-ink-300" />{t('reports.noMatch')}</div>
+          )}
+          {navGroups.map((g) => (
+            <div key={g.key}>
+              <div className="flex items-center gap-2.5 px-2 py-1.5">
+                <span className={`grid size-7 place-items-center rounded-lg ${g.ids.includes(id) ? 'bg-brand-50 text-brand-600' : 'bg-ink-100 text-ink-500'}`}><Icon name={g.icon} className="size-4" /></span>
+                <span className="text-[13px] font-bold text-ink-800">{t(`reports.${g.key}`)}</span>
+                <span className="ms-auto min-w-5 rounded-full bg-ink-100 px-1.5 text-center text-[11px] font-semibold leading-5 tabular-nums text-ink-500">{g.ids.length}</span>
+              </div>
+              {/* A guide line under the group's icon; the open report's bar sits on it. */}
+              <div className="ms-[22px] flex flex-col gap-px border-s border-ink-150 ps-2">
+                {g.ids.map((r) => (
+                  <button
+                    key={r}
+                    onClick={() => setId(r)}
+                    aria-current={id === r ? 'page' : undefined}
+                    className={`relative flex min-h-8 items-center rounded-md px-2.5 py-1 text-start text-[13px] leading-snug transition ${id === r ? 'bg-brand-50 font-semibold text-brand-700' : 'text-ink-600 hover:bg-ink-50 hover:text-ink-900'}`}
+                  >
+                    {id === r && <span className="absolute inset-y-1.5 -start-[10px] w-[3px] rounded-full bg-brand-500" />}
+                    {t(`reports.${r}`)}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
       </nav>
 
       <div className="min-w-0 space-y-4">

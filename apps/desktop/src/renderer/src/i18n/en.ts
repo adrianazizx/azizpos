@@ -130,7 +130,7 @@ const en: Strings = {
   rates: { title: 'Exchange rate', current: 'Current rate', newRate: 'New rate (new SYP per USD)', set: 'Change rate', confirmTitle: 'Confirm rate change', old: 'Old', new: 'New', change: 'Change', impact: 'Impact', flagged: 'Items with margin below the threshold', unrealised: 'SYP revaluation', history: 'Rate history', note: 'Note', setBy: 'By' ,
     reprice: 'Reprice SYP-priced items', byPercent: 'By a percentage', toMargin: 'To restore a margin over cost', value: 'Percent %', preview: 'Preview', apply: 'Apply', repriced: '{{n}} prices updated', noChanges: 'No prices would change', oldPrice: 'Current price', newPrice: 'New price', level: 'Price level', hint: 'SYP prices and USD equivalents are worked out from this rate. Every change is logged with who made it.', repriceHint: 'After a rate change, update SYP-priced items in one go, with a preview before applying.' },
   reports: {
-    find: 'Find a report', groupRecent: 'Recently used',
+    find: 'Find a report', groupRecent: 'Recently used', noMatch: 'No report by that name',
     title: 'Reports', run: 'Run', view: 'View', viewUsd: 'In USD', viewSypDoc: "In SYP at documents' rates", viewSypAt: 'In SYP at a chosen rate', rateFor: 'Rate', xlsx: 'Excel', pdf: 'PDF',
     item: 'Item', party: 'Party', opening_balance: 'Opening balance', current_earnings: 'Current period earnings', totals: 'Totals', exported: 'Exported to {{file}}',
     sales_by_day: 'Sales by day', sales_by_cashier: 'Sales by cashier', sales_by_item: 'Sales by item', sales_by_category: 'Sales by category', sales_by_customer: 'Sales by customer',

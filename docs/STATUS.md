@@ -65,6 +65,13 @@ _A new session resumes from this file. Keep it current._
   at that point (two branches both picked T44 once).
 
 ## Done since the last status
+- **Reports list redesign (2026-12-16)**, DECISIONS T70, branch `reports-list-redesign`. The report list on the
+  Reports screen is now a white panel: the search at the top, recently used reports as chips (never the open one, so it
+  no longer shows twice), and groups with an icon tile and a count. The reports sit under a guide line, and the open one
+  is tinted with a bar like the main sidebar. The list scrolls inside the panel, so Accounts and Records are reachable,
+  and Enter in the search opens the first match. Verified on the developer Mac after merging T69: `pnpm check` green
+  (151 package tests, 118 desktop tests + 3 env-gated skips), all 11 Playwright specs green; screenshots checked in
+  Arabic and English (chips, scrolled to the bottom, search, no match).
 - **New item from the purchase invoice; codes from the category; duplicate barcodes (2026-12-16)**, DECISIONS T69,
   branch `purchase-new-item`. On المشتريات, an item the supplier sent that is not in the catalog is added without leaving
   the invoice: the search ends in «إضافة … كمادة جديدة» (Enter again on an unknown scan opens it too) and a مادة جديدة

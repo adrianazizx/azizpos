@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError, call, isPermissionError } from '../api';
 import i18n from '../i18n';
@@ -161,11 +161,11 @@ export function MoneyInput({ currency, value, onChange, className, size = 'md', 
 
 export const currencyMark = (c: 'USD' | 'SYP') => (c === 'USD' ? '$' : i18n.language === 'en' ? 'SYP' : 'ل.س');
 
-export function SearchInput({ value, onChange, placeholder, autoFocus, className }: { value: string; onChange: (v: string) => void; placeholder: string; autoFocus?: boolean; className?: string }) {
+export function SearchInput({ value, onChange, placeholder, autoFocus, className, onKeyDown }: { value: string; onChange: (v: string) => void; placeholder: string; autoFocus?: boolean; className?: string; onKeyDown?: (e: ReactKeyboardEvent<HTMLInputElement>) => void }) {
   return (
     <div className={`relative ${className ?? 'w-80'}`}>
       <Icon name="search" className="pointer-events-none absolute inset-y-0 start-3 my-auto size-4 text-ink-400" />
-      <input className="input ps-9" placeholder={placeholder} value={value} autoFocus={autoFocus} onChange={(e) => onChange(e.target.value)} />
+      <input className="input ps-9" placeholder={placeholder} value={value} autoFocus={autoFocus} onChange={(e) => onChange(e.target.value)} onKeyDown={onKeyDown} />
       {value && <button className="absolute inset-y-0 end-2 my-auto grid size-6 place-items-center rounded text-ink-400 hover:bg-ink-100 hover:text-ink-700" onClick={() => onChange('')} aria-label="clear"><Icon name="x" className="size-3.5" /></button>}
     </div>
   );
