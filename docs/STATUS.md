@@ -65,6 +65,16 @@ _A new session resumes from this file. Keep it current._
   at that point (two branches both picked T44 once).
 
 ## Done since the last status
+- **Till shortcuts right after a dialog closes (2026-12-16)**, DECISIONS T65, branch `dialog-key-race`: a shortcut
+  pressed the moment a dialog closed after a save (F3 right after F4 → Enter) could be ignored, which made
+  `e2e/app.spec.ts` fail once on CI (and probably the tour's F7 right after the payment window closed, noted under T64).
+  The Sale key listener, the payment window's F3 listener and the dialog registry now update inside React's commit.
+  New `e2e/dialog-keys.spec.ts` presses the key in that gap: it failed every run before the fix (and with either half
+  alone) and has passed ~110 runs since. Verified after merging PRs #10–#12: `pnpm check` green (151 package
+  tests, 105 desktop tests + 3 env-gated skips), all 8 Playwright specs green. Stress runs of `app.spec.ts` (~170 with `--repeat-each`, some under
+  full CPU load): one failure, at the payment step not the customer one (the payment window closed by itself before
+  "تأكيد الدفع" was enabled), during a period when the Mac was slow; not reproduced in 140 later runs with logging of
+  every way that window can close. Cause unknown; possibly real keys/clicks reaching the test window on this desktop.
 - **Change a line's price on the sale screen, with cost and a below-cost warning (2026-12-16)**, DECISIONS T62,
   branch `sale-price-edit`. F11 (or the tag button / double-click on the price) opens a price window: listed price,
   new price per unit, line total after the line discount; with `cost.view` the last and average cost of that unit with
