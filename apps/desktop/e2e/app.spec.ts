@@ -94,5 +94,43 @@ test('first run, login, sell, and stay offline', async () => {
   await page.keyboard.press('Enter');
   await expect(page.getByRole('button', { name: /أم علي/ })).toBeVisible();
 
+  // In the payment window: a registered number, typed another way, finds its customer (DECISIONS T64).
+  await scan.fill('6211000000017');
+  await scan.press('Enter');
+  await expect(page.getByTestId('sale-total')).toContainText('2.50');
+  await page.keyboard.press('F12');
+  await expect(page.getByTestId('pay-customer')).toContainText('أم علي');
+  await page.getByRole('button', { name: 'إزالة الزبون (زبون عابر)' }).click();
+  await page.getByLabel('هاتف الزبون').fill('+963 944 555 666');
+  await expect(page.getByTestId('phone-match')).toContainText('أبو محمد');
+  await page.getByLabel('هاتف الزبون').press('Enter');
+  await expect(page.getByTestId('pay-customer')).toContainText('أبو محمد');
+  await expect(page.getByText('على الحساب (دين بالدولار)')).toBeVisible();
+  await page.getByRole('button', { name: 'تأكيد الدفع' }).click();
+  await expect(page.getByTestId('last-sale')).toBeVisible();
+
+  // A number nobody has: its name is asked for, and the new customer is attached.
+  await scan.fill('6211000000017');
+  await scan.press('Enter');
+  await expect(page.getByTestId('sale-total')).toContainText('2.50');
+  await page.keyboard.press('F12');
+  await expect(page.getByRole('heading', { name: 'الدفع' })).toBeVisible();
+  await page.keyboard.press('F3');
+  await page.keyboard.type('0933 777 888');
+  await page.keyboard.press('Enter');
+  await page.getByLabel('اسم الزبون الجديد').fill('أبو سمير');
+  await page.getByLabel('اسم الزبون الجديد').press('Enter');
+  await expect(page.getByTestId('pay-customer')).toContainText('أبو سمير');
+  await page.getByRole('button', { name: 'تأكيد الدفع' }).click();
+  await expect(page.getByTestId('last-sale')).toBeVisible();
+
+  // One customer per number: F4 with a taken number offers the customer and does not save another.
+  await page.keyboard.press('F4');
+  await page.getByLabel('الاسم', { exact: true }).fill('شخص آخر');
+  await page.getByLabel('الهاتف').fill('0933777888');
+  await expect(page.getByTestId('phone-match')).toContainText('أبو سمير');
+  await expect(page.getByRole('button', { name: /حفظ واختيار/ })).toBeDisabled();
+  await page.keyboard.press('Escape');
+
   expect(external).toEqual([]);
 });

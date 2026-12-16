@@ -5,7 +5,7 @@
 import { z } from 'zod';
 import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { accounts, documents, journalLines, parties } from '@azizpos/db/sqlite';
-import { normalizeArabic } from '@azizpos/core';
+import { normalizeArabic, phoneKey } from '@azizpos/core';
 import type { AppContext } from './context';
 import { AppError } from './errors';
 
@@ -70,10 +70,51 @@ export function savePartyRow(ctx: AppContext, raw: unknown): string {
   return ctx.repo.insert('parties', values).id;
 }
 
+const isCustomerKind = (kind: string) => kind === 'customer' || kind === 'both';
+
+/**
+ * Customers (and parties that are both) whose phone is the same number, in any format (phoneKey).
+ * Inactive customers count: their number is still taken. Numbers too short to compare match nobody.
+ */
+export function findCustomersByPhone(ctx: AppContext, phone: string | null | undefined, exceptId?: string | null) {
+  const key = phoneKey(phone);
+  if (!key) return [];
+  const rows = ctx.db
+    .select()
+    .from(parties)
+    .where(and(isNull(parties.deletedAt), inArray(parties.kind, ['customer', 'both'])))
+    .orderBy(asc(parties.nameAr))
+    .all()
+    .filter((p) => p.id !== exceptId && phoneKey(p.phone) === key)
+    .sort((a, b) => Number(b.active) - Number(a.active));
+  const balances = balancesFor(ctx, rows.map((r) => r.id));
+  return rows.map((p) => ({ ...p, balances: balances.get(p.id) ?? [] }));
+}
+
+/**
+ * One customer per phone number (DECISIONS T64): refuses a customer whose number already belongs to
+ * another customer. Suppliers are not checked. Keeping a record's own number unchanged is always
+ * allowed, so duplicates that came from an import or from two offline tills do not block other edits.
+ * The spreadsheet importer does not call this.
+ */
+export function assertPhoneFree(ctx: AppContext, input: { id?: string | null; kind: string; phone?: string | null }): void {
+  if (!isCustomerKind(input.kind)) return;
+  const key = phoneKey(input.phone);
+  if (!key) return;
+  if (input.id) {
+    const before = ctx.db.select({ phone: parties.phone, kind: parties.kind }).from(parties).where(eq(parties.id, input.id)).get();
+    if (before && isCustomerKind(before.kind) && phoneKey(before.phone) === key) return;
+  }
+  const other = findCustomersByPhone(ctx, input.phone, input.id)[0];
+  if (other) throw new AppError('errors.party_phone_taken', { name: other.nameAr, code: other.code });
+}
+
 export function saveParty(ctx: AppContext, raw: unknown): string {
   ctx.require('party.edit');
+  const input = partyInput.parse(raw);
   return ctx.repo.tx(() => {
-    const id = savePartyRow(ctx, raw);
+    assertPhoneFree(ctx, input);
+    const id = savePartyRow(ctx, input);
     ctx.audit('party.save', { entity: 'parties', entityId: id });
     return id;
   });
@@ -95,6 +136,7 @@ export function quickAddCustomer(ctx: AppContext, raw: unknown) {
   const full = ctx.can('party.edit');
   if (!full) ctx.require('party.create');
   const id = ctx.repo.tx(() => {
+    assertPhoneFree(ctx, { kind: 'customer', phone: input.phone });
     const id = savePartyRow(ctx, { nameAr: input.nameAr, kind: 'customer', phone: input.phone || null, creditLimitUsd: full ? (input.creditLimitUsd ?? null) : null });
     ctx.audit('party.create', { entity: 'parties', entityId: id });
     return id;

@@ -68,6 +68,15 @@ function discountAmount(base: bigint, d: Discount | null | undefined): bigint {
   return amt;
 }
 
+/** One line before the invoice discount: qty x price, the line's own discount, and what is left (the price's currency). */
+export function lineAfterDiscount(line: InvoiceLineInput): { gross: Money; lineDiscount: Money; net: Money } {
+  if (line.qtyE3 <= 0) throw new RangeError('Line quantity must be positive');
+  const c = line.unitPrice.currency;
+  const gross = big(lineTotal(line.qtyE3, line.unitPrice).minor);
+  const lineDiscount = discountAmount(gross, line.discount);
+  return { gross: { currency: c, minor: num(gross) }, lineDiscount: { currency: c, minor: num(lineDiscount) }, net: { currency: c, minor: num(gross - lineDiscount) } };
+}
+
 /** Compute all invoice totals. Pure and deterministic; the same input always gives the same totals. */
 export function computeInvoice(input: InvoiceInput): InvoiceTotals {
   const c = input.currency;
@@ -75,10 +84,8 @@ export function computeInvoice(input: InvoiceInput): InvoiceTotals {
 
   const pre = input.lines.map((line) => {
     if (line.unitPrice.currency !== c) throw new TypeError('Line price must be in the document currency');
-    if (line.qtyE3 <= 0) throw new RangeError('Line quantity must be positive');
-    const gross = big(lineTotal(line.qtyE3, line.unitPrice).minor);
-    const lineDiscount = discountAmount(gross, line.discount);
-    return { gross, lineDiscount, afterLine: gross - lineDiscount, taxBps: big(line.taxBps ?? 0) };
+    const l = lineAfterDiscount(line);
+    return { gross: big(l.gross.minor), lineDiscount: big(l.lineDiscount.minor), afterLine: big(l.net.minor), taxBps: big(line.taxBps ?? 0) };
   });
 
   const subtotal = pre.reduce((a, l) => a + l.afterLine, 0n);

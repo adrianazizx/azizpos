@@ -68,8 +68,10 @@ test('a line with no price keeps the cart readable and blocks payment until pric
 
   // Type a price for it: the cart is payable.
   await cart.getByRole('button', { name: 'بلا سعر' }).click();
-  await page.getByLabel('سعر الوحدة').fill('90');
-  await page.getByRole('button', { name: 'موافق' }).click();
+  const priceDlg = page.getByRole('dialog', { name: 'تعديل السعر' });
+  await expect(priceDlg.getByText('لا يوجد سعر مسجل')).toBeVisible();
+  await priceDlg.getByLabel('السعر الجديد لكل قطعة').fill('90');
+  await priceDlg.getByRole('button', { name: 'تطبيق' }).click();
   await expect(cart.getByRole('button', { name: 'بلا سعر' })).toHaveCount(0);
   await expect(page.getByTestId('sale-total')).toContainText('136.50');
   await expect(pay).toBeEnabled();

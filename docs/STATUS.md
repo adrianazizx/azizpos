@@ -65,6 +65,31 @@ _A new session resumes from this file. Keep it current._
   at that point (two branches both picked T44 once).
 
 ## Done since the last status
+- **Change a line's price on the sale screen, with cost and a below-cost warning (2026-12-16)**, DECISIONS T62,
+  branch `sale-price-edit`. F11 (or the tag button / double-click on the price) opens a price window: listed price,
+  new price per unit, line total after the line discount; with `cost.view` the last and average cost of that unit with
+  profit and margin on each (same colours as the item form); a red warning when the price is below either cost (warn
+  only), and a "below cost" mark on the cart line. Cashiers get the warning without any cost and still need a manager
+  at payment. Fixed on the way: switching the invoice currency kept a hand-set price's number ($10 → 10 pounds); it is
+  now converted at the rate, as are amount discounts. New IPC `sales.checkPrices`; `PricedLine.listedPriceE4`; the
+  override audit records `belowCost`. Tests: core `margin.test.ts` (`priceVsCost`, `netUnitPrice`), desktop
+  `costs.test.ts` (owner vs cashier, line discount, SYP, carton, audit), Playwright `e2e/price-edit.spec.ts`
+  (screenshots in `test-results/price-edit/`); `no-price.spec.ts` now types its price in this window. Verified on the
+  developer Mac after merging T63 and T64: `pnpm check` green (151 package tests, 105 desktop tests + 3 env-gated skips),
+  `PERF=1` gates pass, all 7 Playwright specs green.
+- **Customer by phone in the payment window (2026-12-16)**, DECISIONS T64, branch `invoice-customer-lookup`. The
+  payment window (F12) has a **هاتف الزبون / Customer phone** box (F3): a registered number, typed in any format,
+  shows that customer and Enter attaches them; a new number asks for a name and adds the customer; **Search by name**
+  opens the picker; an attached customer can be changed or removed. One customer per phone number, enforced in the
+  main process (`errors.party_phone_taken`) and in F4 / F3 "new customer", which now show the existing customer and
+  block saving. Numbers compare by their last 9 digits (`phoneKey` in `packages/core`). The importer is exempt.
+  If the customer has their own price level the total changes at once, the untouched amount follows it and a note says
+  so. Tests: `packages/core/src/text/phone.test.ts`, three new cases in `test/parties.test.ts`, `app.spec.ts` (attach by
+  `+963…`, add a new number, F4 refuses a taken number) and `tour.spec.ts` (`07d2-pay-customer-found`,
+  `07d3-pay-customer-repriced`: a wholesale customer C4 with rice at $8.00). Verified on the developer Mac: `pnpm check`
+  green (144 package tests, 99 desktop tests + 3 env-gated skips after merging PR #10), all 6 Playwright specs green. Once, the tour's return
+  step (F7 right after closing the payment window) did not search; the tour now waits for the window to close, and five
+  runs passed.
 - **Sale screen: an item with no price (2026-12-16)**, DECISIONS T63, branch `stock-zero-line`: scanning an item with no
   price no longer blanks the names of the lines after it; the line shows "No price" (click to type one), a red note names
   it and Pay stays disabled; posting still refuses it. Verified: `pnpm check` green (141 package tests, 96 desktop tests

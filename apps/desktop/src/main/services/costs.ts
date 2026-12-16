@@ -9,13 +9,18 @@
  *  - Average cost: stock value / quantity, as the sales are costed.
  *  - Sale margin: the line's net in USD minus the cost booked when it was sold.
  */
-import { averageUnitCost, big, costChangeBps, costPerBaseUnit, divRound, num } from '@azizpos/core';
+import { inArray } from 'drizzle-orm';
+import { itemUnits } from '@azizpos/db/sqlite';
+import { averageUnitCost, big, costChangeBps, costPerBaseUnit, divRound, lineAfterDiscount, lineTotal, netUnitPrice, num, priceVsCost } from '@azizpos/core';
 import type { AppContext } from './context';
+import { AppError } from './errors';
+import { requireRate } from './rates';
 import { getShopSetting } from './settings';
 import { LINE_USD, SIGN } from './sqlparts';
-import type { CostPoint, CostSummary, ItemCostDetail, PurchaseHistoryRow, SaleMarginRow } from '../../shared/costs';
+import { priceCheckSchema } from '../../shared/sales';
+import type { CostPoint, CostSummary, ItemCostDetail, LinePriceCheck, PurchaseHistoryRow, SaleMarginRow } from '../../shared/costs';
 
-export type { CostPoint, CostSummary, ItemCostDetail, PurchaseHistoryRow, SaleMarginRow, SalesTotals } from '../../shared/costs';
+export type { CostPoint, CostSummary, ItemCostDetail, LinePriceCheck, PurchaseHistoryRow, SaleMarginRow, SalesTotals } from '../../shared/costs';
 
 /** Documents whose lines set an item's cost. */
 const COST_SOURCES = `('purchase_invoice','opening_stock')`;
@@ -147,6 +152,44 @@ export function costSummaries(ctx: AppContext, itemIds: readonly string[]): Cost
   ctx.require('cost.view');
   const ids = [...new Set(itemIds)];
   return summarise(ids, latestSources(ctx, ids), stockStates(ctx, ids), itemInfo(ctx, ids));
+}
+
+/**
+ * Sale prices against the item's last and average cost (DECISIONS T62): the price window on the
+ * sale screen and the cart's changed lines. The price counted is one unit after the line's own
+ * discount, tax included, before any invoice discount. Anyone who sells learns whether a price is
+ * below cost; the costs themselves are returned only with `cost.view`.
+ */
+export function checkLinePrices(ctx: AppContext, raw: unknown): LinePriceCheck[] {
+  ctx.require('sale.create');
+  const input = priceCheckSchema.parse(raw);
+  if (input.lines.length === 0) return [];
+  const rateE4 = requireRate(ctx).rateE4;
+  const ids = [...new Set(input.lines.map((l) => l.itemId))];
+  // No item names or prices needed here: an empty info map skips that query.
+  const summaries = new Map(summarise(ids, latestSources(ctx, ids), stockStates(ctx, ids), new Map()).map((s) => [s.itemId, s]));
+  const units = ctx.db.select().from(itemUnits).where(inArray(itemUnits.id, [...new Set(input.lines.map((l) => l.unitId))])).all();
+  const seeCost = ctx.can('cost.view');
+  return input.lines.map((l) => {
+    const unit = units.find((u) => u.id === l.unitId && u.itemId === l.itemId);
+    if (!unit) throw new AppError('errors.not_found');
+    const line = { qtyE3: l.qtyE3, unitPrice: { currency: input.currency, e4: l.unitPriceE4 }, discount: l.discount ?? null };
+    if (line.discount?.kind === 'amount' && line.discount.minor > lineTotal(line.qtyE3, line.unitPrice).minor) throw new AppError('errors.discount_exceeds_line');
+    const net = netUnitPrice(line);
+    const s = summaries.get(l.itemId);
+    const cmp = priceVsCost({ price: net, rateE4, factorE3: unit.factorE3, lastBaseE4: s?.last?.costE4 ?? null, avgBaseE4: s?.avgCostE4 ?? null });
+    return {
+      netUnitE4: net.e4,
+      lineNet: lineAfterDiscount(line).net,
+      below: cmp.below,
+      costs: seeCost
+        ? {
+            last: cmp.last && s?.last ? { ...cmp.last, date: s.last.date, number: s.last.number, type: s.last.type, partyName: s.last.partyName } : null,
+            average: cmp.average ? { ...cmp.average, stockQtyE3: s?.stockQtyE3 ?? 0 } : null,
+          }
+        : null,
+    };
+  });
 }
 
 /** Items whose last cost differs from the previous one, last cost dated within [from, to]. */

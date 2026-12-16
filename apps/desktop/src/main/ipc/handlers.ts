@@ -36,6 +36,7 @@ import { setupNewShop } from '../services/setup';
 import { enrol, finishJoin } from '../services/sync';
 import * as repricing from '../services/repricing';
 import * as costs from '../services/costs';
+import { priceCheckSchema } from '../../shared/sales';
 import * as tracking from '../services/tracking';
 import { partyOverview } from '../services/partyOverview';
 
@@ -167,6 +168,7 @@ export const METHODS: Record<string, Method> = {
   'parties.get': m(id, (rt, a) => parties.getParty(rt.ctx, a.id)),
   'parties.save': m(any, (rt, a) => parties.saveParty(rt.ctx, a)),
   'parties.quickAdd': m(parties.quickCustomerInput, (rt, a) => parties.quickAddCustomer(rt.ctx, a)),
+  'parties.byPhone': m(z.object({ phone: z.string().max(40) }), (rt, a) => parties.findCustomersByPhone(rt.ctx, a.phone)),
   'parties.statement': m(z.object({ partyId: z.string(), currency: z.enum(['USD', 'SYP']), from: z.number().nullable().optional(), to: z.number().nullable().optional() }), (rt, a) => parties.partyStatement(rt.ctx, a)),
   'documents.get': m(id, (rt, a) => documents.documentDetail(rt.ctx, a.id)),
   'documents.list': m(documents.listInput, (rt, a) => documents.listDocuments(rt.ctx, a)),
@@ -174,6 +176,7 @@ export const METHODS: Record<string, Method> = {
 
   /* ---------------- Sales ---------------- */
   'sales.price': m(any, (rt, a) => sales.priceCart(rt.ctx, a)),
+  'sales.checkPrices': m(priceCheckSchema, (rt, a) => costs.checkLinePrices(rt.ctx, a)),
   'sales.preview': m(z.object({ cart: z.unknown(), payment: z.unknown() }), (rt, a) => sales.previewPayment(rt.ctx, a.cart, a.payment)),
   'sales.post': m(
     z.object({
