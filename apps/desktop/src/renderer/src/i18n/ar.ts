@@ -47,7 +47,7 @@ const ar = {
     lastSale: 'الفاتورة {{number}}', openInvoice: 'عرض', clearTitle: 'مسح الفاتورة الحالية؟', clearBody: 'ستُحذف الأسطر ({{n}}) من هذه الفاتورة. لحفظها لوقت لاحق استخدم «تعليق» (F5).',
     rateChangedSince: 'تغير سعر الصرف منذ آخر مرة فُتحت فيها هذه الفاتورة ({{old}} ← {{new}}). تمت إعادة التسعير.',
     scan: 'امسح الباركود أو ابحث باسم المادة أو رمزها', customer: 'الزبون', walkIn: 'زبون نقدي', currency: 'عملة الفاتورة', priceLevel: 'شريحة السعر',
-    item: 'المادة', unitPrice: 'سعر الوحدة', discount: 'حسم', lineTotal: 'المجموع', subtotal: 'المجموع', discounts: 'الحسومات', tax: 'الضريبة',
+    item: 'المادة', noPrice: 'بلا سعر', noPriceHint: 'المادة «{{name}}» بلا سعر. حدّد سعرها بزر تعديل السعر أو احذفها من الفاتورة.', unitPrice: 'سعر الوحدة', discount: 'حسم', lineTotal: 'المجموع', subtotal: 'المجموع', discounts: 'الحسومات', tax: 'الضريبة',
     total: 'الإجمالي', equivalent: 'المعادل', pay: 'الدفع', park: 'تعليق', parked: 'المعلقة', clear: 'مسح', returns: 'مرتجع',
     invoiceDiscount: 'حسم الفاتورة', qty: 'تعديل الكمية', removeLine: 'حذف السطر', empty: 'لا توجد مواد. امسح باركود للبدء.',
     notFound: 'لم يتم العثور على مادة بهذا الرمز', codeNotFound: 'لا توجد مادة بالرمز «{{code}}»', choose: 'اختر المادة', stock: 'المخزون', rateChanged: 'تغير سعر الصرف منذ تعليق الفاتورة ({{old}} ← {{new}}). تمت إعادة التسعير.',

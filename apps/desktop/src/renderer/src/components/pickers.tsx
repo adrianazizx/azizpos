@@ -32,6 +32,8 @@ export async function itemDetail(id: string, fresh = false): Promise<ItemDetail>
   return d;
 }
 export const forgetItem = (id: string) => unitCache.delete(id);
+/** The item as last loaded, if it was: a cart line shows its name from here when pricing fails. */
+export const cachedItem = (id: string): ItemDetail['item'] | null => unitCache.get(id)?.item ?? null;
 
 /** Search box with keyboard-navigable results. Enter on an exact barcode picks immediately. */
 export function ItemSearch({ onPick, onNotFound, placeholder, autoFocus, priceLevelId, inputRef, size = 'md', shortcut }: { onPick: (hit: { itemId: string; unitId?: string }) => void; onNotFound?: (text: string) => void; placeholder: string; autoFocus?: boolean; priceLevelId?: string | null; inputRef?: React.RefObject<HTMLInputElement | null>; size?: 'md' | 'lg'; shortcut?: string }) {
