@@ -65,6 +65,18 @@ _A new session resumes from this file. Keep it current._
   at that point (two branches both picked T44 once).
 
 ## Done since the last status
+- **Open an invoice from an item's cost tabs (2026-12-16)**, DECISIONS T68, branch `invoice-from-history`. In the item
+  window, a row of الكلفة والمشتريات (purchase history) opens that purchase invoice over the window: supplier with code and
+  phone, the supplier's own invoice number, every line with its price, and (with `cost.view`) two new columns, الكلفة /
+  الوحدة and الكلفة بالدولار — the dollar cost after the invoice discount, at the invoice's rate. Free pieces carry a
+  مجاني badge; the item's own lines are tinted. The opening-stock row opens with quantities and cost only (no price or
+  payment columns). A row of المبيعات والأرباح opens its sales invoice. Escape closes only the invoice; unsaved edits in
+  the item window stay. Also: the invoice window no longer draws a divider above a Total that has nothing above it.
+  `documents.get` returns `supplierInvoiceNo`, each line's `itemId`, and `cost` (null without `cost.view` or for non-stock-in
+  documents). Tests: a new case in `test/documents.test.ts` (SYP purchase with a free line and a 10% discount, opening
+  stock, a sale, a cashier), new Playwright `e2e/invoice-from-history.spec.ts` (screenshots in
+  `test-results/invoice-from-history/`). Verified on the developer Mac: `pnpm check` green (151 package tests, 113 desktop
+  tests + 3 env-gated skips), all 10 Playwright specs green.
 - **Customer page and Invoices screen (2026-12-16)**, DECISIONS T66, branch `customer-page`. A customer's name in
   أعمار ديون الزبائن / الموردين, المبيعات حسب الزبون and المستندات, a row of Customers & suppliers, a name on the new
   Invoices screen or in an invoice opens **the customer's page** over the current screen: details (phone, address, notes,

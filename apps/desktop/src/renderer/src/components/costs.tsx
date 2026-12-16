@@ -3,7 +3,7 @@
  * history, the margin booked on each sale, and live margin hints while pricing.
  * Everything here is shown only with the `cost.view` permission.
  */
-import type { ReactNode } from 'react';
+import type { KeyboardEvent, ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { convertUnit, unitCost, unitMargin, type UnitAmount } from '@azizpos/core';
 import type { CostSummary, ItemCostDetail } from '../../../shared/costs';
@@ -129,9 +129,26 @@ export function CostStrip({ s, onDetails }: { s: CostSummary; onDetails?: () => 
   );
 }
 
-/** "Cost & purchases" tab: the summary and every purchase of the item with its cost per base unit. */
-export function CostTab({ d, baseUnit }: { d: ItemCostDetail; baseUnit: string }) {
+/** A table row that opens its document (T68), as rows do on the Invoices screen: click, Enter or Space. */
+function useRowLink(onOpen: (documentId: string) => void) {
   const { t } = useTranslation();
+  return (documentId: string) => ({
+    tabIndex: 0,
+    title: t('documents.view.open'),
+    onClick: () => onOpen(documentId),
+    onKeyDown: (e: KeyboardEvent<HTMLTableRowElement>) => {
+      if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+        e.preventDefault();
+        onOpen(documentId);
+      }
+    },
+  });
+}
+
+/** "Cost & purchases" tab: the summary and every purchase of the item with its cost per base unit; a row opens its invoice. */
+export function CostTab({ d, baseUnit, onOpen }: { d: ItemCostDetail; baseUnit: string; onOpen: (documentId: string) => void }) {
+  const { t } = useTranslation();
+  const link = useRowLink(onOpen);
   const { fmt } = useApp();
   const s = d.summary;
   const usd = (e4: number) => unitPrice('USD', e4, fmt);
@@ -164,10 +181,10 @@ export function CostTab({ d, baseUnit }: { d: ItemCostDetail; baseUnit: string }
               </thead>
               <tbody>
                 {d.purchases.map((p, i) => (
-                  <tr key={p.documentId} className={i === 0 ? 'bg-brand-50/40' : undefined}>
+                  <tr key={p.documentId} className={`row-link ${i === 0 ? 'bg-brand-50/40' : ''}`} {...link(p.documentId)}>
                     <td className="text-ink-600">{fmtDate(p.date, fmt.lang)}</td>
                     <td>
-                      <span className="num font-semibold text-ink-800">{p.number}</span>
+                      <span className="num font-semibold text-brand-700">{p.number}</span>
                       {p.type === 'opening_stock' && <span className="ms-2"><Badge>{t('costs.opening')}</Badge></span>}
                       {p.supplierInvoiceNo && <div className="text-xs text-ink-400">{t('costs.supplierNo')} <span className="num">{p.supplierInvoiceNo}</span></div>}
                     </td>
@@ -187,9 +204,10 @@ export function CostTab({ d, baseUnit }: { d: ItemCostDetail; baseUnit: string }
   );
 }
 
-/** "Sales & margins" tab: every sale with the cost booked that day, so earlier cheaper stock shows its higher margin. */
-export function SalesTab({ d, baseUnit }: { d: ItemCostDetail; baseUnit: string }) {
+/** "Sales & margins" tab: every sale with the cost booked that day, so earlier cheaper stock shows its higher margin; a row opens its invoice. */
+export function SalesTab({ d, baseUnit, onOpen }: { d: ItemCostDetail; baseUnit: string; onOpen: (documentId: string) => void }) {
   const { t } = useTranslation();
+  const link = useRowLink(onOpen);
   const { fmt } = useApp();
   const tot = d.salesTotals;
   const usdMoney = (minor: number) => money({ currency: 'USD', minor }, fmt);
@@ -225,10 +243,10 @@ export function SalesTab({ d, baseUnit }: { d: ItemCostDetail; baseUnit: string 
               </thead>
               <tbody>
                 {d.sales.map((r, i) => (
-                  <tr key={`${r.documentId}-${i}`}>
+                  <tr key={`${r.documentId}-${i}`} className="row-link" {...link(r.documentId)}>
                     <td className="text-ink-600">{fmtDate(r.date, fmt.lang)}</td>
                     <td>
-                      <span className="num font-semibold text-ink-800">{r.number}</span>
+                      <span className="num font-semibold text-brand-700">{r.number}</span>
                       {r.type === 'sales_return' && <span className="ms-2"><Badge tone="amber">{t('costs.return')}</Badge></span>}
                     </td>
                     <td className="text-ink-700">{r.partyName ?? '—'}</td>
