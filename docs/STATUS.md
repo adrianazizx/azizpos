@@ -67,7 +67,8 @@ _A new session resumes from this file. Keep it current._
 ## Done since the last status
 - **Till shortcuts right after a dialog closes (2026-12-16)**, DECISIONS T65, branch `dialog-key-race`: a shortcut
   pressed the moment a dialog closed after a save (F3 right after F4 → Enter) could be ignored, which made
-  `e2e/app.spec.ts` fail once on CI. The Sale key listener and the dialog registry now update inside React's commit.
+  `e2e/app.spec.ts` fail once on CI (and probably the tour's F7 right after the payment window closed, noted under T64).
+  The Sale key listener, the payment window's F3 listener and the dialog registry now update inside React's commit.
   New `e2e/dialog-keys.spec.ts` presses the key in that gap: it failed every run before the fix (and with either half
   alone) and has passed ~110 runs since. Verified: `pnpm check` green (141 package tests, 96 desktop tests + 3
   env-gated skips), all 7 Playwright specs green. Stress runs of `app.spec.ts` (~170 with `--repeat-each`, some under
