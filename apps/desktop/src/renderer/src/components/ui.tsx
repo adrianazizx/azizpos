@@ -216,14 +216,21 @@ export interface SortState<K extends string> {
   readonly desc: boolean;
 }
 
-/** A table header that sorts by its column; clicking it again reverses the order. */
+/**
+ * A table header that sorts by its column; clicking it again reverses the order. In an end-aligned
+ * (number) column the arrow goes before the label, so the label lines up with the numbers under it.
+ * The label sets the baseline (`items-baseline`; the arrow is centred on its own), or the reversed
+ * row would take it from the arrow and lift this header above its neighbours. A label that wraps
+ * follows the column's alignment instead of the button's centring.
+ */
 export function SortTh<K extends string>({ k, sort, onSort, children, className }: { k: K; sort: SortState<K> | null; onSort: (s: SortState<K>) => void; children: ReactNode; className?: string }) {
   const on = sort?.key === k;
+  const end = className?.split(' ').includes('text-end') ?? false;
   return (
     <th className={className} aria-sort={on ? (sort.desc ? 'descending' : 'ascending') : undefined}>
-      <button type="button" className={`inline-flex items-center gap-1 rounded hover:text-ink-800 ${on ? 'text-ink-800' : ''}`} onClick={() => onSort({ key: k, desc: on ? !sort.desc : false })}>
+      <button type="button" className={`inline-flex items-baseline gap-1 rounded [text-align:inherit] hover:text-ink-800 ${end ? 'flex-row-reverse' : ''} ${on ? 'text-ink-800' : ''}`} onClick={() => onSort({ key: k, desc: on ? !sort.desc : false })}>
         {children}
-        <Icon name="chevronDown" className={`size-3 transition ${on ? '' : 'opacity-0'} ${on && !sort.desc ? 'rotate-180' : ''}`} />
+        <Icon name="chevronDown" className={`size-3 self-center transition ${on ? '' : 'opacity-0'} ${on && !sort.desc ? 'rotate-180' : ''}`} />
       </button>
     </th>
   );

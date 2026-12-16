@@ -65,6 +65,13 @@ _A new session resumes from this file. Keep it current._
   at that point (two branches both picked T44 once).
 
 ## Done since the last status
+- **Numbers line up under their headers in every table (2026-12-16)**, DECISIONS T67, branch `table-alignment`. In
+  Arabic every number column (`num text-end` cells: reports, cart, catalog, shift, statement, documents, stock, costs…)
+  sat on the opposite side of the column from its header, because `.num` made the whole cell left to right. Fixed once in
+  `styles.css` (right-to-left pages only; English unchanged), plus `SortTh` putting its arrow before the label in number
+  columns. Audited by measuring every reachable table before and after (80 misaligned columns → none); `tour.spec.ts`
+  now asserts the cart and the sales report. Verified on the developer Mac: `pnpm check` green (151 package tests,
+  105 desktop tests + 3 env-gated skips), all 8 Playwright specs green after merging T65.
 - **Till shortcuts right after a dialog closes (2026-12-16)**, DECISIONS T65, branch `dialog-key-race`: a shortcut
   pressed the moment a dialog closed after a save (F3 right after F4 → Enter) could be ignored, which made
   `e2e/app.spec.ts` fail once on CI (and probably the tour's F7 right after the payment window closed, noted under T64).

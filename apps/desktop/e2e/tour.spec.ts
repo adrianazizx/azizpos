@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
+import { _electron as electron, expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test';
 
 let app: ElectronApplication;
 let page: Page;
@@ -29,6 +29,42 @@ async function inv<T>(method: string, args?: unknown): Promise<T> {
 async function shot(name: string) {
   await page.waitForTimeout(250);
   await page.screenshot({ path: path.join(outDir, `${name}.png`) });
+}
+
+/**
+ * Numbers sit under their headers (DECISIONS T67): in every end-aligned column the header's label and
+ * each cell's text end at the same edge. A `.num` cell is itself left to right, which once flipped this.
+ */
+async function expectNumbersUnderHeaders(table: Locator) {
+  const off = await table.evaluate((t: HTMLTableElement) => {
+    const rtl = getComputedStyle(t).direction === 'rtl';
+    const edge = (el: Element) => {
+      const xs: number[] = [];
+      const walk = (n: Node) => {
+        if (n.nodeType !== Node.TEXT_NODE) return n.childNodes.forEach(walk);
+        if (!n.textContent?.trim()) return;
+        const r = document.createRange();
+        r.selectNodeContents(n);
+        const b = r.getBoundingClientRect();
+        xs.push(rtl ? b.left : b.right);
+      };
+      walk(el);
+      return xs.length ? (rtl ? Math.min(...xs) : Math.max(...xs)) : null;
+    };
+    const out: string[] = [];
+    Array.from(t.tHead?.rows[0]?.cells ?? []).forEach((th, i) => {
+      const h = th.classList.contains('text-end') ? edge(th) : null;
+      if (h === null) return;
+      for (const tr of Array.from(t.querySelectorAll<HTMLTableRowElement>('tbody tr, tfoot tr'))) {
+        if (Array.from(tr.cells).some((c) => c.colSpan > 1)) continue;
+        const td = tr.cells[i];
+        const e = td ? edge(td) : null;
+        if (e !== null && Math.abs(e - h) > 1) out.push(`${th.textContent?.trim()} / ${td?.textContent?.trim()}: ${Math.trunc(e - h)}px`);
+      }
+    });
+    return out;
+  });
+  expect(off).toEqual([]);
 }
 
 test.beforeAll(async () => {
@@ -197,6 +233,7 @@ test('tour every screen', async () => {
   }
   await page.waitForTimeout(800); // the scanned line's flash fades
   await shot('05c-sale-long-cart');
+  await expectNumbersUnderHeaders(page.locator('table').first());
   const fullyVisible = await page.locator('table tbody tr').evaluateAll((rows) => {
     const box = rows[0]?.closest('.overflow-auto')?.getBoundingClientRect();
     return box ? rows.filter((r) => { const b = r.getBoundingClientRect(); return b.top >= box.top - 1 && b.bottom <= box.bottom + 1; }).length : 0;
@@ -292,6 +329,7 @@ test('tour every screen', async () => {
   await nav('التقارير', '16-reports');
   await page.getByRole('button', { name: 'عرض', exact: true }).first().click();
   await shot('17-report-result');
+  await expectNumbersUnderHeaders(page.locator('table').first());
   await page.getByRole('button', { name: 'الدفعات وتواريخ الانتهاء', exact: true }).click();
   await expect(page.getByText('L-SOON').first()).toBeVisible();
   await shot('17b-batch-report');
