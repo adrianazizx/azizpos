@@ -6,7 +6,7 @@ import { findInvoice, listParked, parkCart, postReturnDocument, postSaleDocument
 import { setRate } from '../src/main/services/rates';
 import { postAdjustmentDocument } from '../src/main/services/inventory';
 import { customerDebtUsd } from '../src/main/services/parties';
-import { lookupBarcode, searchItems } from '../src/main/services/catalog';
+import { lookupBarcode, saveItem, searchItems } from '../src/main/services/catalog';
 import { logout, login, saveUser } from '../src/main/services/auth';
 import { roleIdForKey } from '../src/main/services/setup';
 
@@ -161,5 +161,30 @@ describe('returns against an invoice sold partly on credit', () => {
     expect(r.settlement.debt?.usd.minor).toBe(1_700);
     expect(customerDebtUsd(ctx, cust)).toBe(0);
     expect(unbalancedEntries(ctx)).toBe(0);
+  });
+});
+
+describe('an item with no price in the cart', () => {
+  it('prices the other lines, flags the unpriced one, and refuses to post until it has a price', async () => {
+    const { ctx } = await newShop();
+    const iron = makeItem(ctx, { code: 'A001', nameAr: 'مكواة بخار', priceUsdE4: 175_000 });
+    const microwave = saveItem(ctx, { code: 'A00063', nameAr: 'مكروويف', units: [{ nameAr: 'قطعة', nameEn: 'Piece', factorE3: 1000, isBase: true, barcodes: [] }], prices: [] });
+    openShift(ctx, { counts: { USD: 0, SYP: 0 } });
+    const cart = { currency: 'USD' as const, lines: [{ itemId: iron, unitId: baseUnitOf(ctx, iron), qtyE3: 2000 }, { itemId: microwave, unitId: baseUnitOf(ctx, microwave), qtyE3: 1000 }] };
+
+    // The till still sees every line (names, stock) and the total of what it can price.
+    const priced = priceCart(ctx, cart);
+    expect(priced.lines.map((l) => [l.code, l.nameAr, l.noPrice])).toEqual([['A001', 'مكواة بخار', false], ['A00063', 'مكروويف', true]]);
+    expect(priced.lines[1]!.unitPriceE4).toBe(0);
+    expect(priced.totals.total).toEqual({ currency: 'USD', minor: 3_500 });
+
+    // Never sold at zero by accident.
+    expect(() => postSaleDocument(ctx, cart, { tenders: [{ currency: 'USD', minor: 3_500 }], changeCurrency: 'USD' })).toThrow(/no_price/);
+    expect(() => previewPayment(ctx, cart, { tenders: [{ currency: 'USD', minor: 3_500 }], changeCurrency: 'USD' })).toThrow(/no_price/);
+
+    // A price typed at the till (price override) makes it sellable.
+    const withPrice = { ...cart, lines: [cart.lines[0]!, { ...cart.lines[1]!, priceOverrideE4: 900_000 }] };
+    expect(priceCart(ctx, withPrice).lines[1]!.noPrice).toBe(false);
+    expect(postSaleDocument(ctx, withPrice, { tenders: [{ currency: 'USD', minor: 12_500 }], changeCurrency: 'USD' }).priced.totals.total).toEqual({ currency: 'USD', minor: 12_500 });
   });
 });

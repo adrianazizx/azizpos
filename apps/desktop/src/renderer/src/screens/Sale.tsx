@@ -13,7 +13,7 @@ import { useApp } from '../state';
 import { bps as fmtBps, money, qty as fmtQty, unitPrice, parseQty, parseUnitPrice, parseAmount, rate as fmtRate, dateTime, expiryText } from '../lib/format';
 import { Badge, Callout, Dialog, Empty, Field, Kbd, Segmented, currencyMark, initials, isDialogOpen, useAction, useConfirm, useErrorText, useToast, useWithApproval } from '../components/ui';
 import { Icon, type IconName } from '../components/icons';
-import { ItemSearch, PartyPicker, itemDetail, useBalanceText, type ItemDetail, type PartyRow } from '../components/pickers';
+import { ItemSearch, PartyPicker, cachedItem, itemDetail, useBalanceText, type ItemDetail, type PartyRow } from '../components/pickers';
 import { scanFeedback } from '../lib/sound';
 import { ExpiryBadge, SerialDialog, trackingStock, type BatchStock } from '../components/tracking';
 import { PaymentDialog } from './PaymentDialog';
@@ -42,6 +42,8 @@ interface PricedLine {
   expiryDate: number | null;
   batches: BatchStock[];
   serials: string[];
+  /** No price at this level and none typed: priced at zero, cannot be paid. */
+  noPrice: boolean;
 }
 export interface PricedCart {
   currency: 'USD' | 'SYP';
@@ -164,7 +166,7 @@ export function Sale() {
     let live = true;
     call<PricedCart>('sales.price', cart)
       .then((p) => live && (setPriced(p), setPricingError(null)))
-      .catch((e: unknown) => live && setPricingError(errText(e)));
+      .catch((e: unknown) => live && (setPriced(null), setPricingError(errText(e))));
     return () => {
       live = false;
     };
@@ -248,7 +250,8 @@ export function Sale() {
   };
   // A serial-tracked line needs one serial number per piece before it can be paid.
   const missingSerials = priced?.lines.find((p) => p.trackSerials && p.serials.length * 1000 !== p.baseQtyE3) ?? null;
-  const canPay = cart.lines.length > 0 && !!priced && !pricingError && !missingSerials;
+  const unpriced = priced?.lines.find((p) => p.noPrice) ?? null;
+  const canPay = cart.lines.length > 0 && !!priced && !pricingError && !missingSerials && !unpriced;
   const canAddCustomer = can('party.create') || can('party.edit');
   const setCustomer = (p: PartyRow | null) => {
     setParty(p);
@@ -360,7 +363,9 @@ export function Sale() {
                 </thead>
                 <tbody>
                   {cart.lines.map((cl, i) => {
-                    const p = L[i];
+                    // Pricing answers for the cart as it was a moment ago: use a line only if it is still this item.
+                    const p = L[i]?.itemId === cl.itemId && L[i]?.unitId === cl.unitId ? L[i] : undefined;
+                    const known = p ?? cachedItem(cl.itemId);
                     const us = units[cl.itemId] ?? [];
                     const active = i === sel;
                     return (
@@ -372,7 +377,7 @@ export function Sale() {
                         <td className="max-w-0">
                           {/* One line per item so a long basket fits; the selected line shows its details. */}
                           <div className="flex min-w-0 items-center gap-2">
-                            <bdi className="truncate text-[14px] font-semibold text-ink-900">{p ? name(p) : '…'}</bdi>
+                            <bdi className="truncate text-[14px] font-semibold text-ink-900">{known ? name(known) : '…'}</bdi>
                             {!active && us.length > 1 && <span className="shrink-0 text-xs text-ink-500">{unitName(us.find((u) => u.id === cl.unitId) ?? us[0]!)}</span>}
                             {!active && p && p.stockQtyE3 < 0 && <span className="num shrink-0 rounded bg-red-50 px-1 text-[11px] font-semibold text-red-600">{fmtQty(p.stockQtyE3, fmt)}</span>}
                             {!active && p?.trackBatches && <span className="shrink-0"><ExpiryBadge expiryDate={p.expiryDate} compact /></span>}
@@ -380,7 +385,7 @@ export function Sale() {
                           </div>
                           {active && (
                             <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-500" onClick={(e) => e.stopPropagation()}>
-                              <span className="num">{p?.code}</span>
+                              <span className="num">{known?.code}</span>
                               {us.length > 1 ? (
                                 <select className="h-6 rounded border border-ink-200 bg-white px-1 text-xs text-ink-700" value={cl.unitId} onChange={(e) => updateLine(i, { unitId: e.target.value, priceOverrideE4: null })}>
                                   {us.map((u) => <option key={u.id} value={u.id}>{unitName(u)}</option>)}
@@ -421,9 +426,9 @@ export function Sale() {
                             <button className="grid h-7 w-8 place-items-center text-ink-500 hover:text-ink-900" onClick={() => stepQty(i, 1000)} aria-label="+"><Icon name="plus" /></button>
                           </div>
                         </td>
-                        <td className={`num text-end ${p?.overridden ? 'font-semibold text-amber-700' : 'text-ink-700'}`} onDoubleClick={() => { setSel(i); setDialog('price'); }}>{p ? unitPrice(cart.currency, p.unitPriceE4, fmt) : ''}</td>
+                        <td className={`num text-end ${p?.overridden ? 'font-semibold text-amber-700' : 'text-ink-700'}`} onDoubleClick={() => { setSel(i); setDialog('price'); }}>{p?.noPrice ? <button className="text-xs font-semibold text-red-600 hover:underline" onClick={() => { setSel(i); setDialog('price'); }}>{t('sale.noPrice')}</button> : p ? unitPrice(cart.currency, p.unitPriceE4, fmt) : ''}</td>
                         <td className="text-end">
-                          <div className="num text-[14.5px] font-bold text-ink-900">{p ? money(p.totals.net, fmt) : ''}</div>
+                          <div className="num text-[14.5px] font-bold text-ink-900">{p && !p.noPrice ? money(p.totals.net, fmt) : ''}</div>
                           {p && p.totals.lineDiscount.minor > 0 && <div className="num text-xs font-medium text-emerald-700">−{money(p.totals.lineDiscount, fmt)}</div>}
                         </td>
                         <td>
@@ -457,6 +462,7 @@ export function Sale() {
           </div>
         </div>
         {pricingError && <Callout tone="red">{pricingError}</Callout>}
+        {!pricingError && unpriced && <Callout tone="red" icon="tag">{t('sale.noPriceHint', { name: name(unpriced) })}</Callout>}
         {!pricingError && missingSerials && <Callout tone="amber" icon="hash">{t('track.missing', { name: name(missingSerials) })}</Callout>}
       </section>
 

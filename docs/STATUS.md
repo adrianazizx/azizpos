@@ -2,7 +2,7 @@
 
 _A new session resumes from this file. Keep it current._
 
-**Mode:** one-shot build (DECISIONS D13). Last updated 2026-12-15.
+**Mode:** one-shot build (DECISIONS D13). Last updated 2026-12-16.
 
 ## Built and verified on the developer Mac
 - Money and currency core: E1–E8 (with owner adjustments), 100% coverage of `money/**`, property
@@ -75,9 +75,13 @@ _A new session resumes from this file. Keep it current._
   so. Tests: `packages/core/src/text/phone.test.ts`, three new cases in `test/parties.test.ts`, `app.spec.ts` (attach by
   `+963…`, add a new number, F4 refuses a taken number) and `tour.spec.ts` (`07d2-pay-customer-found`,
   `07d3-pay-customer-repriced`: a wholesale customer C4 with rice at $8.00). Verified on the developer Mac: `pnpm check`
-  green (144 package tests, 98 desktop tests + 3 env-gated skips), all 5 Playwright specs green. Once, the tour's return
+  green (144 package tests, 99 desktop tests + 3 env-gated skips after merging PR #10), all 6 Playwright specs green. Once, the tour's return
   step (F7 right after closing the payment window) did not search; the tour now waits for the window to close, and five
   runs passed.
+- **Sale screen: an item with no price (2026-12-16)**, DECISIONS T63, branch `stock-zero-line`: scanning an item with no
+  price no longer blanks the names of the lines after it; the line shows "No price" (click to type one), a red note names
+  it and Pay stays disabled; posting still refuses it. Verified: `pnpm check` green (141 package tests, 96 desktop tests
+  + 3 env-gated skips), Playwright e2e green (6 specs, new `e2e/no-price.spec.ts`).
 - **Receive / pay from the customer list (2026-12-15)**, DECISIONS T61, branch `receive-pay` (round C item 1). Each
   customer row has **قبض / Receive** (each supplier **دفع / Pay**), shown in green when there is a balance, and the
   statement has the same buttons. The dialog shows what is owed in USD and SYP, fills the full balance (or its SYP

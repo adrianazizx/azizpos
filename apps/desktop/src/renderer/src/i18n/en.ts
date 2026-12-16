@@ -46,7 +46,7 @@ const en: Strings = {
     lastSale: 'Invoice {{number}}', openInvoice: 'View', clearTitle: 'Clear this invoice?', clearBody: 'All {{n}} lines will be removed from this invoice. To keep it for later, use Park (F5).',
     rateChangedSince: 'The exchange rate changed since this invoice was last open ({{old}} → {{new}}). It has been re-priced.',
     scan: 'Scan a barcode or search by item name or code', customer: 'Customer', walkIn: 'Walk-in customer', currency: 'Invoice currency', priceLevel: 'Price level',
-    item: 'Item', unitPrice: 'Unit price', discount: 'Discount', lineTotal: 'Total', subtotal: 'Subtotal', discounts: 'Discounts', tax: 'Tax',
+    item: 'Item', noPrice: 'No price', noPriceHint: '“{{name}}” has no price. Set one with the price button, or remove it from the invoice.', unitPrice: 'Unit price', discount: 'Discount', lineTotal: 'Total', subtotal: 'Subtotal', discounts: 'Discounts', tax: 'Tax',
     total: 'Total', equivalent: 'Equivalent', pay: 'Pay', park: 'Park', parked: 'Parked', clear: 'Clear', returns: 'Return',
     invoiceDiscount: 'Invoice discount', qty: 'Change quantity', removeLine: 'Remove line', empty: 'No items. Scan a barcode to start.',
     notFound: 'No item with this code', codeNotFound: 'No item has the code “{{code}}”', choose: 'Choose item', stock: 'Stock', rateChanged: 'The exchange rate changed since this invoice was parked ({{old}} → {{new}}). It was re-priced.',
