@@ -65,6 +65,19 @@ _A new session resumes from this file. Keep it current._
   at that point (two branches both picked T44 once).
 
 ## Done since the last status
+- **Customer page and Invoices screen (2026-12-16)**, DECISIONS T66, branch `customer-page`. A customer's name in
+  أعمار ديون الزبائن / الموردين, المبيعات حسب الزبون and المستندات, a row of Customers & suppliers, a name on the new
+  Invoices screen or in an invoice opens **the customer's page** over the current screen: details (phone, address, notes,
+  credit limit), balances, bought, paid (with invoices + receipts), last purchase, and tabs Invoices / Items bought /
+  Receipts & payments / Statement. Back (or Esc) returns to the same report or search. **الفواتير / Invoices** (Sell group,
+  for `sale.create` or `reports.view`) lists sales invoices and returns with paid, on account and status, searchable by
+  number, name or phone, with dates, kind and "on account" filters; a row opens the invoice. New IPC `documents.list`,
+  `parties.overview`. Fixed: the party editor cleared price level, currency, notes and address (and reactivated) on save;
+  scrambled Arabic ageing headers; scrambled date in the invoice window. Tests: `test/documents.test.ts` (list, filters,
+  totals past the cut, permissions), new `test/party-overview.test.ts` (customer, supplier, cashier without costs, report
+  party ids), Playwright `e2e/customer-invoices.spec.ts` (screenshots in `test-results/customer-page/`). Verified on the
+  developer Mac after merging T62–T64: `pnpm check` green (151 package tests, 112 desktop tests + 3 env-gated skips), all
+  8 Playwright specs green (labels and tour each failed once with stray keystrokes in the window, then passed twice).
 - **Change a line's price on the sale screen, with cost and a below-cost warning (2026-12-16)**, DECISIONS T62,
   branch `sale-price-edit`. F11 (or the tag button / double-click on the price) opens a price window: listed price,
   new price per unit, line total after the line discount; with `cost.view` the last and average cost of that unit with
