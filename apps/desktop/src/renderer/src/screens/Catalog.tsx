@@ -9,6 +9,7 @@ import { Icon } from '../components/icons';
 import { forgetItem, itemDetail, type ItemDetail, type ItemHit } from '../components/pickers';
 import { LabelsDialog } from '../components/labels';
 import { ChangeBadge, CostStrip, CostTab, MarginCell, MarginHint, SalesTab, pricingCostE4 } from '../components/costs';
+import { DocumentDialog } from './DocumentDialog';
 import type { CostSummary, ItemCostDetail } from '../../../shared/costs';
 
 interface Category {
@@ -177,6 +178,8 @@ export function ItemEditor({ id, onClose, onSaved }: { id: string | null; onClos
   const [stock, setStock] = useState<number | null>(null);
   const [cost, setCost] = useState<ItemCostDetail | null>(null);
   const [tab, setTab] = useState<'item' | 'cost' | 'sales'>('item');
+  // A purchase or sale opened from the cost tabs, over this window (T68).
+  const [openDoc, setOpenDoc] = useState<string | null>(null);
   const showBatch = !!settings?.shop['catalog.showBatchFields'];
   const showSerial = !!settings?.shop['catalog.showSerialFields'];
 
@@ -281,8 +284,10 @@ export function ItemEditor({ id, onClose, onSaved }: { id: string | null; onClos
           ]}
         />
       )}
-      {cost && tab === 'cost' && <CostTab d={cost} baseUnit={baseUnit} />}
-      {cost && tab === 'sales' && <SalesTab d={cost} baseUnit={baseUnit} />}
+      {cost && tab === 'cost' && <CostTab d={cost} baseUnit={baseUnit} onOpen={setOpenDoc} />}
+      {cost && tab === 'sales' && <SalesTab d={cost} baseUnit={baseUnit} onOpen={setOpenDoc} />}
+      {/* No supplier link from here: the party page would hide this window, still open, under Escape (T68). */}
+      {openDoc && <DocumentDialog documentId={openDoc} highlightItemId={id} onClose={() => setOpenDoc(null)} />}
       <div className={`space-y-6 ${cost && tab !== 'item' ? 'hidden' : ''}`}>
         <section>
           <h3 className="mb-3 text-[13px] font-bold text-ink-700">{t('catalog.basics')}</h3>

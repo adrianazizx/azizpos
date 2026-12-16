@@ -14,8 +14,21 @@ export interface DocumentRef {
   readonly total: number;
 }
 
+/**
+ * What a stock-in line cost in dollars (DECISIONS T68): purchases, purchase returns and opening stock,
+ * only for users with `cost.view`. A purchase line is its net at the invoice's own rate, after its
+ * share of the invoice discount; a return line is the average cost it took out of stock.
+ */
+export interface DocumentLineCost {
+  /** USD cents for the whole line. */
+  readonly usd: number;
+  /** USD e4 per unit of the line (the unit it was entered in). */
+  readonly unitE4: number;
+}
+
 export interface DocumentItemLine {
   readonly id: string;
+  readonly itemId: string;
   readonly code: string;
   readonly nameAr: string;
   readonly nameEn: string | null;
@@ -31,6 +44,8 @@ export interface DocumentItemLine {
   readonly serials: string[];
   /** For invoices: how much of this line later documents returned (same units as qtyE3). */
   readonly returnedQtyE3: number;
+  /** Stock-in documents, with `cost.view` only; otherwise null. */
+  readonly cost: DocumentLineCost | null;
 }
 
 export interface DocumentAccountLine {
@@ -79,6 +94,8 @@ export interface DocumentDetail {
   /** Amount left on the party's account by this document (sign as stored). */
   readonly debt: Money | null;
   readonly notes: string | null;
+  /** A purchase: the number on the supplier's own invoice, as typed when it was entered. */
+  readonly supplierInvoiceNo: string | null;
   /** For a return: the invoice it returns. */
   readonly original: DocumentRef | null;
   /** For an invoice: the returns posted against it. */

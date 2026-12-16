@@ -191,7 +191,8 @@ const en: Strings = {
       currency_exchange: 'Currency exchange', journal_voucher: 'Manual journal', opening_balances: 'Opening balances', revaluation: 'Revaluation', year_end_closing: 'Year-end closing', shift_variance: 'Shift variance',
     },
     view: { title: '{{type}} {{number}}', open: 'View details', hint: 'Click a line to see its details', account: 'Account', memo: 'Description', rate: 'Exchange rate',
-      payments: 'Payments', paid: 'Paid', paidOut: 'Paid out', change: 'Change', onAccount: 'On account', returnOf: 'Return of', returns: 'Returns', returnedQty: '{{qty}} returned', user: 'By' },
+      payments: 'Payments', paid: 'Paid', paidOut: 'Paid out', change: 'Change', onAccount: 'On account', returnOf: 'Return of', returns: 'Returns', returnedQty: '{{qty}} returned', user: 'By',
+      unitCost: 'Cost / unit', costUsd: 'Cost in USD', free: 'Free' },
   },
   invoices: {
     searchPlaceholder: 'Search by invoice number, customer name or phone', kindSales: 'Sales invoices', kindReturns: 'Returns', allDates: 'All dates', payFilter: 'Payment',

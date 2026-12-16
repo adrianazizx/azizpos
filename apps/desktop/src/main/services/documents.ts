@@ -16,12 +16,15 @@ import {
   parties,
   users,
 } from '@azizpos/db/sqlite';
-import { cashRound, convert, normalizeArabic, type Currency, type Money } from '@azizpos/core';
+import { cashRound, convert, costPerBaseUnit, normalizeArabic, type Currency, type Money } from '@azizpos/core';
 import type { DocumentDetail, DocumentListResult, DocumentListRow, DocumentPayStatus, DocumentRef } from '../../shared/documents';
 import type { AppContext } from './context';
 import { AppError } from './errors';
 import { getShopSettings } from './settings';
 import { splitSerials } from './tracking';
+
+/** Documents whose lines bring stock in at a cost (or, for a purchase return, take it back out). */
+const STOCK_IN_TYPES = new Set(['purchase_invoice', 'purchase_return', 'opening_stock']);
 
 const ref = (d: typeof documents.$inferSelect): DocumentRef => ({
   id: d.id,
@@ -73,6 +76,9 @@ export function documentDetail(ctx: AppContext, id: string): DocumentDetail {
     : [];
   const user = ctx.db.select().from(users).where(eq(users.id, doc.userId)).get();
   const party = doc.partyId ? partyRows.find((p) => p.id === doc.partyId) : undefined;
+  // What each line cost in dollars: the cost-view permission only (T51, T68).
+  const showCost = STOCK_IN_TYPES.has(doc.type) && ctx.can('cost.view');
+  const supplierNo = doc.data?.['supplierInvoiceNo'];
 
   const returnDocs = ctx.db
     .select()
@@ -124,6 +130,7 @@ export function documentDetail(ctx: AppContext, id: string): DocumentDetail {
         const it = itemRows.find((i) => i.id === l.itemId);
         return {
           id: l.id,
+          itemId: l.itemId as string,
           code: it?.code ?? '',
           nameAr: it?.nameAr ?? '',
           nameEn: it?.nameEn ?? null,
@@ -137,6 +144,7 @@ export function documentDetail(ctx: AppContext, id: string): DocumentDetail {
           expiryDate: l.expiryDate,
           serials: splitSerials(l.serialNo),
           returnedQtyE3: returnedByLine.get(l.id) ?? 0,
+          cost: showCost ? { usd: l.costUsd, unitE4: costPerBaseUnit(l.costUsd, l.qtyE3)?.e4 ?? 0 } : null,
         };
       }),
     accountLines: lines
@@ -174,6 +182,7 @@ export function documentDetail(ctx: AppContext, id: string): DocumentDetail {
         ? { currency: doc.debtCurrency, minor: doc.debtAmount }
         : null,
     notes: doc.notes,
+    supplierInvoiceNo: supplierNo === undefined || supplierNo === null || supplierNo === '' ? null : String(supplierNo),
     original: original ? ref(original) : null,
     returns: returnDocs.map(ref),
   };

@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { newShop, OWNER } from './helpers';
-import { baseUnitOf, makeCustomer, makeItem } from './fixtures';
+import { baseUnitOf, makeCustomer, makeItem, makeSupplier, unitByName } from './fixtures';
 import { openShift } from '../src/main/services/shifts';
 import { postReturnDocument, postSaleDocument } from '../src/main/services/sales';
-import { postAdjustmentDocument } from '../src/main/services/inventory';
+import { postAdjustmentDocument, postPurchaseDocument } from '../src/main/services/inventory';
+import { itemCostDetail } from '../src/main/services/costs';
 import { partyStatement, saveParty } from '../src/main/services/parties';
 import { documentDetail, listDocuments } from '../src/main/services/documents';
 import { login, logout, saveRole, saveUser } from '../src/main/services/auth';
@@ -109,6 +110,56 @@ describe('opening a document from a statement', () => {
     expect(() => documentDetail(ctx, opening.id)).toThrow();
     await login(ctx, { username: OWNER.username, secret: OWNER.pin, kind: 'pin' });
     expect(documentDetail(ctx, opening.id).itemLines).toHaveLength(1);
+  });
+});
+
+describe('opening a purchase from an item\'s cost history (DECISIONS T68)', () => {
+  it('shows the supplier\'s invoice number and what each line cost in dollars, only with cost.view', async () => {
+    const { ctx } = await newShop();
+    const soap = makeItem(ctx, { code: 'S1', nameAr: 'صابون غار', priceUsdE4: 60_000 });
+    const tea = makeItem(ctx, { code: 'T1', nameAr: 'شاي أحمد', priceUsdE4: 15_000, cartonFactor: 12, cartonPriceE4: 150_000 });
+    const sup = makeSupplier(ctx, 'S1');
+    // In pounds at 100: 10 soap at 500.00 + 2 free, 1 carton of tea at 1,200.00, less 10% on the invoice.
+    const inv = postPurchaseDocument(ctx, {
+      kind: 'purchase',
+      partyId: sup,
+      currency: 'SYP',
+      rateE4: 1_000_000,
+      supplierInvoiceNo: 'A0222-1',
+      lines: [
+        { itemId: soap, unitId: baseUnitOf(ctx, soap), qtyE3: 10_000, unitCostE4: 5_000_000 },
+        { itemId: soap, unitId: baseUnitOf(ctx, soap), qtyE3: 2_000, unitCostE4: 0 },
+        { itemId: tea, unitId: unitByName(ctx, tea, 'كرتونة'), qtyE3: 1_000, unitCostE4: 12_000_000 },
+      ],
+      discount: { kind: 'percent', bps: 1_000 },
+      payment: { tenders: [], changeCurrency: 'SYP', credit: true },
+    });
+
+    const d = documentDetail(ctx, inv.id);
+    expect(d).toMatchObject({ type: 'purchase_invoice', currency: 'SYP', supplierInvoiceNo: 'A0222-1', party: { code: 'S1' }, discounts: 62_000 });
+    expect(d.itemLines.map((l) => [l.itemId, l.qtyE3, l.unitPriceE4, l.cost])).toEqual([
+      [soap, 10_000, 5_000_000, { usd: 4_500, unitE4: 45_000 }], // 4,500.00 SYP after 10% = $45.00, $4.50 a piece
+      [soap, 2_000, 0, { usd: 0, unitE4: 0 }],
+      [tea, 1_000, 12_000_000, { usd: 1_080, unitE4: 108_000 }], // a carton: $10.80
+    ]);
+    // The item's history row opens this document; its cost per piece counts the free ones: $45 / 12.
+    expect(itemCostDetail(ctx, soap).purchases[0]).toMatchObject({ documentId: inv.id, supplierInvoiceNo: 'A0222-1', costE4: 37_500 });
+
+    // Opening stock shows its cost per line; a sale shows none.
+    const opening = postAdjustmentDocument(ctx, { kind: 'opening', lines: [{ itemId: tea, deltaQtyE3: 5_000, costUsd: 1_500 }] });
+    expect(documentDetail(ctx, opening.id)).toMatchObject({ type: 'opening_stock', supplierInvoiceNo: null, itemLines: [{ itemId: tea, qtyE3: 5_000, cost: { usd: 1_500, unitE4: 30_000 } }] });
+    openShift(ctx, { counts: { USD: 0, SYP: 0 } });
+    const sale = postSaleDocument(ctx, { currency: 'USD', lines: [{ itemId: soap, unitId: baseUnitOf(ctx, soap), qtyE3: 1_000 }] }, { tenders: [{ currency: 'USD', minor: 600 }], changeCurrency: 'USD' });
+    expect(documentDetail(ctx, sale.id).itemLines.map((l) => l.cost)).toEqual([null]);
+
+    // Without cost.view the invoice still opens, without the dollar costs.
+    await saveUser(ctx, { username: 'cash1', displayName: 'C', roleId: roleIdForKey('cashier'), password: 'cashier1' });
+    logout(ctx);
+    await login(ctx, { username: 'cash1', secret: 'cashier1', kind: 'password' });
+    const seen = documentDetail(ctx, inv.id);
+    expect(seen.supplierInvoiceNo).toBe('A0222-1');
+    expect(seen.itemLines.map((l) => l.cost)).toEqual([null, null, null]);
+    expect(documentDetail(ctx, opening.id).itemLines[0]!.cost).toBeNull();
   });
 });
 

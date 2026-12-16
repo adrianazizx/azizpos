@@ -192,7 +192,8 @@ const ar = {
       currency_exchange: 'صرافة', journal_voucher: 'قيد يدوي', opening_balances: 'أرصدة افتتاحية', revaluation: 'إعادة تقييم', year_end_closing: 'إقفال سنوي', shift_variance: 'فرق وردية',
     },
     view: { title: '{{type}} {{number}}', open: 'عرض التفاصيل', hint: 'اضغط على أي حركة لعرض تفاصيلها', account: 'الحساب', memo: 'البيان', rate: 'سعر الصرف',
-      payments: 'الدفعات', paid: 'مدفوع', paidOut: 'مدفوع للطرف', change: 'الباقي', onAccount: 'على الحساب', returnOf: 'مرتجع من', returns: 'المرتجعات', returnedQty: 'أُرجع {{qty}}', user: 'بواسطة' },
+      payments: 'الدفعات', paid: 'مدفوع', paidOut: 'مدفوع للطرف', change: 'الباقي', onAccount: 'على الحساب', returnOf: 'مرتجع من', returns: 'المرتجعات', returnedQty: 'أُرجع {{qty}}', user: 'بواسطة',
+      unitCost: 'الكلفة / الوحدة', costUsd: 'الكلفة بالدولار', free: 'مجاني' },
   },
   invoices: {
     searchPlaceholder: 'ابحث برقم الفاتورة أو اسم الزبون أو هاتفه', kindSales: 'فواتير المبيع', kindReturns: 'المرتجعات', allDates: 'كل الفترات', payFilter: 'الدفع',
