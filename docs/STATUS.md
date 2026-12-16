@@ -2,7 +2,7 @@
 
 _A new session resumes from this file. Keep it current._
 
-**Mode:** one-shot build (DECISIONS D13). Last updated 2026-12-15.
+**Mode:** one-shot build (DECISIONS D13). Last updated 2026-12-16.
 
 ## Built and verified on the developer Mac
 - Money and currency core: E1–E8 (with owner adjustments), 100% coverage of `money/**`, property
@@ -65,6 +65,10 @@ _A new session resumes from this file. Keep it current._
   at that point (two branches both picked T44 once).
 
 ## Done since the last status
+- **Sale screen: an item with no price (2026-12-16)**, DECISIONS T63, branch `stock-zero-line`: scanning an item with no
+  price no longer blanks the names of the lines after it; the line shows "No price" (click to type one), a red note names
+  it and Pay stays disabled; posting still refuses it. Verified: `pnpm check` green (141 package tests, 96 desktop tests
+  + 3 env-gated skips), Playwright e2e green (6 specs, new `e2e/no-price.spec.ts`).
 - **Receive / pay from the customer list (2026-12-15)**, DECISIONS T61, branch `receive-pay` (round C item 1). Each
   customer row has **قبض / Receive** (each supplier **دفع / Pay**), shown in green when there is a balance, and the
   statement has the same buttons. The dialog shows what is owed in USD and SYP, fills the full balance (or its SYP
