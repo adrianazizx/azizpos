@@ -50,6 +50,8 @@ jobs:
         run: pnpm --filter @azizpos/cloud build
         env:
           NEXT_TELEMETRY_DISABLED: '1'
+      - name: Owner dashboard in Chrome (Playwright, on the shop the desktop test synced)
+        run: pnpm --filter @azizpos/cloud e2e
       - name: Build desktop
         run: pnpm --filter @azizpos/desktop build
       - name: End-to-end (Electron + Playwright)

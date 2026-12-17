@@ -527,6 +527,8 @@ export const authUser = pgTable('auth_user', {
   /** Login name (Better Auth username plugin), stored lower-case; null for e-mail-only logins (DECISIONS T74). */
   username: text().unique(),
   displayUsername: text(),
+  /** Dashboard areas a manager may open (`stock`, `sales`, `costs`, `debts`); owners have all (DECISIONS T76). */
+  permissions: jsonb().$type<string[]>().notNull().default([]),
   createdAt: timestamp().notNull().defaultNow(),
   updatedAt: timestamp().notNull().defaultNow(),
 });

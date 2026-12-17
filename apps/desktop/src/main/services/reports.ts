@@ -6,7 +6,7 @@
  * 'syp_at' (SYP at one chosen rate). All arithmetic is integer SQL.
  */
 import { z } from 'zod';
-import { convertUnit, priceImpact, unitMargin } from '@azizpos/core';
+import { ageBalance, convertUnit, priceImpact, unitMargin } from '@azizpos/core';
 import type { AppContext } from './context';
 import { AppError } from './errors';
 import { partyStatement } from './parties';
@@ -494,7 +494,7 @@ export function runReport(ctx: AppContext, raw: unknown): ReportResult {
 /** Ageing of USD receivables / payables: the balance is matched to the newest charges first (FIFO payments). */
 function ageing(ctx: AppContext, p: ReportParams): ReportResult {
   const role = p.id === 'receivables_ageing' ? 'receivable' : 'payable';
-  const sign = role === 'receivable' ? 1 : -1;
+  const sign: 1 | -1 = role === 'receivable' ? 1 : -1;
   const asOf = p.to ?? ctx.now();
   const lines = ctx.sqlite
     .prepare(
@@ -508,26 +508,11 @@ function ageing(ctx: AppContext, p: ReportParams): ReportResult {
     const k = `${l.partyId}|${l.currency}`;
     groups.set(k, [...(groups.get(k) ?? []), l]);
   }
-  const DAY = 86_400_000;
   const rows: Record<string, unknown>[] = [];
   for (const [, ls] of groups) {
-    const balance = ls.reduce((a, l) => a + l.amount * sign, 0);
-    if (balance <= 0) continue;
-    const buckets = { b0: 0, b30: 0, b60: 0, b90: 0 };
-    let left = balance;
-    for (const l of [...ls].reverse()) {
-      const charge = l.amount * sign;
-      if (charge <= 0 || left <= 0) continue;
-      const take = Math.min(charge, left);
-      left -= take;
-      const age = (asOf - l.date) / DAY;
-      if (age <= 30) buckets.b0 += take;
-      else if (age <= 60) buckets.b30 += take;
-      else if (age <= 90) buckets.b60 += take;
-      else buckets.b90 += take;
-    }
-    buckets.b90 += left;
-    rows.push({ partyId: ls[0]!.partyId, label: ls[0]!.name, currency: ls[0]!.currency, balance, ...buckets });
+    // Shared with the owner dashboard (packages/core/src/debts/ageing.ts).
+    const aged = ageBalance(ls, sign, asOf);
+    if (aged) rows.push({ partyId: ls[0]!.partyId, label: ls[0]!.name, currency: ls[0]!.currency, ...aged });
   }
   const money = (key: string, label: string): Column => ({ key, label, kind: 'money', currency: { field: 'currency' }, total: true });
   return result(p.id, [{ key: 'label', label: 'reports.col.party', kind: 'text', partyIdField: 'partyId' }, { key: 'currency', label: 'reports.col.currency', kind: 'text' }, money('balance', 'reports.col.balance'), money('b0', 'reports.col.age_0_30'), money('b30', 'reports.col.age_31_60'), money('b60', 'reports.col.age_61_90'), money('b90', 'reports.col.age_90_plus')], rows);

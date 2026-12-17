@@ -85,6 +85,8 @@ connected to one Vercel project. Set up 2026-12-17:
    Log in at `https://azizpos.vercel.app/login` with the username. Running it again for the same
    username resets the password. It then lists any other dashboard logins and asks whether to
    remove them. An e-mail instead of a username still works (older accounts).
+   Managers are not made with the script: the owner adds them on the dashboard's **Users** page
+   and ticks what each may see (DECISIONS T76).
 8. Test from the shop: open `https://azizpos.vercel.app/api/health` on the shop's own
    connection. `{"ok":true,…}` means the till will be able to sync from there.
 

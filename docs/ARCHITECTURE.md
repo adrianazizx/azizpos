@@ -28,8 +28,9 @@
   (push/pull/snapshot/enrol/rate limit) used by the Vercel routes and the simulation tests.
 * `apps/desktop` — Electron. `src/main/services/*` hold the business operations; `src/main/repo/`
   is the only writer of synced tables; `src/main/ipc/handlers.ts` is the only API the screens see.
-* `apps/cloud` — Next.js App Router: thin route handlers over `@azizpos/sync/server`, dashboard pages
-  reading Postgres directly (read-only except device management).
+* `apps/cloud` — Next.js App Router: thin route handlers over `@azizpos/sync/server`, and the owner
+  dashboard (mobile first, owner and manager logins, camera scanning; DECISIONS T76–T77) reading Postgres
+  directly: read-only for shop data, writes only device credentials and dashboard logins.
 
 ## Writing data on the till
 

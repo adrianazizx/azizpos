@@ -1,0 +1,1 @@
+ALTER TABLE "auth_user" ADD COLUMN "permissions" jsonb DEFAULT '[]'::jsonb NOT NULL;

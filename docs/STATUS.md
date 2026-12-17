@@ -65,6 +65,20 @@ _A new session resumes from this file. Keep it current._
   at that point (two branches both picked T44 once).
 
 ## Done since the last status
+- **Owner dashboard redesign: POS look, owner and manager logins, scan stock on the phone (2026-12-17)**, DECISIONS
+  T76–T77, branch `dashboard-redesign` (on top of `ui-package`, T75). Mobile first (bottom tabs on the phone, the
+  till's dark sidebar on wide screens), built from the shared `@azizpos/ui` look. New pages: Today (the till's Home),
+  Scan (camera, self-hosted ZXing decoder), Stock, Item, Debts, party statements, Sales, Users, More; Rate, Devices
+  and Conflicts restyled. Managers are added on the Users page with any of four areas (stock, sales, costs, debts);
+  cloud migration 0004. Debt ageing moved to `@azizpos/core` and the till's report uses it. Tests: new
+  `apps/desktop/test/cloud-dashboard.test.ts` (a real till syncs to Postgres; every dashboard number equals the till's
+  Home, cost summary, ageing reports and statements; the SQL Arabic folding equals `normalizeArabic`; manager login
+  rules), `apps/cloud/test/perms.test.ts`, `apps/cloud/test/scanner.test.ts` (the decoder reads an EAN-13 drawn with
+  the till's encoder), and a Playwright run in Chrome (`apps/cloud/e2e`, phone size in Arabic and wide in English:
+  owner adds a stock-only manager, who scans a carton by typing its code and sees stock and prices but no costs;
+  pages outside their areas send them back). Found and fixed on the way: the SQL folding first stripped Arabic-Indic
+  digits (they sit inside the range of marks removed); it now converts digits first, like the till. Not verified:
+  the camera on a real phone (needs the owner's iPhone/Android after the deploy).
 - **One design system for the till and the dashboard (2026-12-17)**, DECISIONS T75, branch `ui-package`. New package
   `@azizpos/ui` (`tokens.css`, `icons.tsx`) used by the desktop and the cloud dashboard; the desktop's look is
   unchanged (its built CSS has the same size and rules). First step of the dashboard redesign (POS look, owner and
