@@ -2,7 +2,7 @@
 
 ## Before the first day
 - [ ] Vercel on **Pro**; Neon plan with a point-in-time restore window you are happy with.
-- [ ] `https://azizpos-sync.vercel.app/api/health` shows `"ok":true` **from the shop's internet connection**.
+- [ ] `https://azizpos.vercel.app/api/health` shows `"ok":true` **from the shop's internet connection**.
       This decides whether the shop can reach Vercel at all; if it does not load, stop and choose another host.
 - [ ] Dashboard owner created (`create-owner`, docs/DEPLOYMENT.md §3) and able to log in on the phone.
 - [ ] Installer runs on the shop PC (Windows 10, 4 GB, hard disk). Note SmartScreen ("More info → Run anyway").

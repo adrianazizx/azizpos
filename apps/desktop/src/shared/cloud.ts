@@ -4,4 +4,4 @@
  * production domain: the team URL (`sync-<team>.vercel.app`) is behind Vercel's login and a till
  * cannot reach it.
  */
-export const DEFAULT_API_URL = 'https://azizpos-sync.vercel.app';
+export const DEFAULT_API_URL = 'https://azizpos.vercel.app';
