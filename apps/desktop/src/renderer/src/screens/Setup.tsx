@@ -6,6 +6,7 @@ import { useApp } from '../state';
 import { Field, Segmented, useAction } from '../components/ui';
 import { Icon } from '../components/icons';
 import { applyLanguage } from '../i18n';
+import { DEFAULT_API_URL } from '../../../shared/cloud';
 
 /** The dark panel beside the login and setup forms: shop name, tagline, today's date. */
 export function BrandPanel() {
@@ -49,7 +50,7 @@ export function Setup() {
   const [mode, setMode] = useState<'new' | 'join'>('new');
   const [busy, setBusy] = useState(false);
   const [f, setF] = useState({ shopNameAr: '', shopNameEn: '', ownerUsername: 'owner', ownerDisplayName: '', ownerPassword: '', ownerPin: '', deviceCode: 'T1', deviceName: 'الصندوق ١', rate: '' });
-  const [j, setJ] = useState({ apiUrl: 'https://', code: '' });
+  const [j, setJ] = useState({ apiUrl: DEFAULT_API_URL, code: '' });
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.value });
 
   const create = () =>

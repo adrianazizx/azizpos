@@ -12,7 +12,9 @@ export async function GET() {
     await getPool().query('SELECT 1');
     db = { ok: true, latencyMs: Date.now() - started, error: null };
   } catch (err) {
-    db = { ok: false, latencyMs: null, error: err instanceof Error ? err.message : String(err) };
+    // This route is public: the real error (it can name hosts or settings) goes to the logs only.
+    console.error('health: database check failed', err);
+    db = { ok: false, latencyMs: null, error: 'Database unavailable' };
   }
   const body: HealthResponse = { ok: db.ok, db, serverTime: Date.now(), version: process.env.VERCEL_GIT_COMMIT_SHA?.slice(0, 7) ?? 'dev', region: process.env.VERCEL_REGION ?? null };
   return NextResponse.json(body, { status: db.ok ? 200 : 503, headers: { 'Cache-Control': 'no-store' } });

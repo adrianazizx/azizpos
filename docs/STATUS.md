@@ -2,7 +2,7 @@
 
 _A new session resumes from this file. Keep it current._
 
-**Mode:** one-shot build (DECISIONS D13). Last updated 2026-12-16.
+**Mode:** one-shot build (DECISIONS D13). Last updated 2026-12-17.
 
 ## Built and verified on the developer Mac
 - Money and currency core: E1–E8 (with owner adjustments), 100% coverage of `money/**`, property
@@ -65,6 +65,27 @@ _A new session resumes from this file. Keep it current._
   at that point (two branches both picked T44 once).
 
 ## Done since the last status
+- **Cloud go-live, part 1: enrolment and deployment hardening (2026-12-17)**, DECISIONS T71–T73, branch
+  `cloud-go-live`. Found on 2026-12-17: the Vercel project `sync` had **no database** (build log "No database URL:
+  skipping migrations", `/api/health` 503), and the address recorded as the till's server, the team URL
+  `sync-adrian-azizs-projects.vercel.app`, is behind Vercel's login (302), so a till could never have reached it.
+  Fixed in code: enrolment codes use the fixed main-branch id (an empty cloud used to bind them to `'main'`); a
+  fresh till cannot join an empty cloud (it would have no users) and the code stays usable; enrolment failures are
+  translated (wrong/used code, no shop yet, already enrolled, device code taken, too many attempts, not our server,
+  no connection); the join screen and Settings → Sync are prefilled with `https://azizpos.vercel.app`; preview
+  builds never migrate; `/api/health` hides database errors; `create-owner` asks for the connection string and
+  password with hidden input. Docs: DEPLOYMENT §2–4 rewritten (Neon in the owner's account linked with Neon's own
+  integration, Node 24.x, the address), PILOT_CHECKLIST, MANUAL_AR §1/§16. Tests: new `test/cloud-enrol.test.ts` (branch id,
+  every enrolment error in both languages, a refused till keeps no token and its identity); `sync-sim.test.ts` now
+  starts with a fresh till refused by the empty cloud, which later joins with the same code. Verified on the
+  developer Mac: sync simulation on local Postgres green.
+  **Done in the owner's accounts the same day (part 2):** domain `azizpos.vercel.app` added to the Vercel project
+  (public; the team URL stays behind Vercel's login); Neon project `azizpos` (Frankfurt, Postgres 18) created in the
+  owner's Neon account and linked to Vercel `sync` with Neon's own integration (Production → branch `production`,
+  Development → `vercel-dev`, previews → throwaway `preview/<branch>` copies, obsolete branches auto-deleted);
+  `BETTER_AUTH_URL=https://azizpos.vercel.app` (Production); Node.js 24.x. Still to do: `BETTER_AUTH_SECRET` (owner
+  pastes it), merge and redeploy (migrations, health), `http-sync` and the simulation against `vercel-dev`, the
+  dashboard owner account.
 - **Reports list redesign (2026-12-16)**, DECISIONS T70, branch `reports-list-redesign`. The report list on the
   Reports screen is now a white panel: the search at the top, recently used reports as chips (never the open one, so it
   no longer shows twice), and groups with an icon tile and a count. The reports sit under a guide line, and the open one
@@ -262,11 +283,8 @@ _A new session resumes from this file. Keep it current._
   Playwright e2e, cloud and desktop builds.
 
 ## Blocked on the owner
-- Neon project (Frankfurt) and the production secrets (docs/DEPLOYMENT.md §2–3). A Vercel project
-  (`sync`, root `apps/cloud`) now exists and is connected to the GitHub repository: it built a ready
-  preview for PR #2 on 2026-12-14. Whether its environment variables and the Neon database are set
-  up has not been checked. The GitHub repository exists and the project is out of iCloud (both done
-  2026-12-01).
+- `BETTER_AUTH_SECRET` in Vercel (Production) and the dashboard owner account (docs/DEPLOYMENT.md §3). Neon is
+  linked (2026-12-17). The Vercel project `sync` (root `apps/cloud`) builds every push to `main` and a preview per PR.
 - Confirm: supplier balances stay in the purchase document's currency (D10 assumption).
 - Code signing decision (docs/DEPLOYMENT.md §5).
 
