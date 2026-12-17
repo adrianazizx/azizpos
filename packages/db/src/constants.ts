@@ -35,3 +35,10 @@ export const INSERT_ONLY_ENTITIES = [
   'audit_log',
   'cash_counts',
 ] as const;
+
+/**
+ * Id of the shop's main branch: `seedId('branch:main')` on the till (uuid v5 in the seed
+ * namespace, apps/desktop/src/main/services/ids.ts; a desktop test checks they agree).
+ * Kept as a literal so the cloud can bind enrolment codes to it without the uuid package.
+ */
+export const MAIN_BRANCH_ID = 'e49e6d69-f80e-5863-ade0-1258869e2f66';

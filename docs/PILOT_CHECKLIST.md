@@ -2,7 +2,9 @@
 
 ## Before the first day
 - [ ] Vercel on **Pro**; Neon plan with a point-in-time restore window you are happy with.
-- [ ] `/api/health` returns ok **from the shop's internet connection**.
+- [ ] `https://azizpos-sync.vercel.app/api/health` shows `"ok":true` **from the shop's internet connection**.
+      This decides whether the shop can reach Vercel at all; if it does not load, stop and choose another host.
+- [ ] Dashboard owner created (`create-owner`, docs/DEPLOYMENT.md §3) and able to log in on the phone.
 - [ ] Installer runs on the shop PC (Windows 10, 4 GB, hard disk). Note SmartScreen ("More info → Run anyway").
 - [ ] Shop set up: name, logo, receipt footer, exchange rate, users with PINs, roles checked.
 - [ ] Printer chosen; test receipt prints Arabic correctly; drawer opens on a cash sale.
@@ -12,7 +14,10 @@
 - [ ] Backup folder on a second disk / USB; "Back up now" works; restore tested once on a spare PC.
 - [ ] Items imported (dry run clean), a few items checked by barcode and Arabic name.
 - [ ] Customer and supplier opening balances imported and checked against the old system.
-- [ ] Till enrolled; dashboard shows it; pending count goes to 0.
+- [ ] First till set up as **New shop**, then enrolled: dashboard → Devices → new code; till → Settings → Sync →
+      the server address is filled in → enter the code → Enrol. The dashboard lists it; pending goes to 0.
+- [ ] First sale: the till's sync chip turns green and the sale shows under Today on the phone.
+- [ ] Any further till: **Join an existing shop** with a new code (only after the first till has synced).
 - [ ] A small UPS for the till PC (protects against data loss in a power cut — see ARCHITECTURE.md).
 
 ## Day one

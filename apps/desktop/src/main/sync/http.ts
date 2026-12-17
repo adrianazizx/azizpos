@@ -5,7 +5,8 @@
 import zlib from 'node:zlib';
 import { enrolResponse, pullResponse, pushResponse, snapshotResponse, type EnrolRequest, type EnrolResponse, type PullResponse, type PushRequest, type PushResponse, type SnapshotResponse } from '@azizpos/schema';
 import { UnauthorisedError, type Transport } from '@azizpos/sync';
-import type { z } from 'zod';
+import { ZodError, type z } from 'zod';
+import { AppError } from '../services/errors';
 
 export interface HttpOptions {
   readonly baseUrl: string;
@@ -18,9 +19,20 @@ export class HttpError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    /** The server's machine-readable reason (`{ code }` in the body), when it sent one. */
+    readonly code: string | null = null,
   ) {
     super(message);
     this.name = 'HttpError';
+  }
+}
+
+function bodyCode(text: string): string | null {
+  try {
+    const v = JSON.parse(text) as { code?: unknown };
+    return typeof v.code === 'string' ? v.code : null;
+  } catch {
+    return null;
   }
 }
 
@@ -47,9 +59,9 @@ async function request<S extends z.ZodType>(opts: HttpOptions, method: 'GET' | '
     body: payload,
     signal: AbortSignal.timeout(opts.timeoutMs ?? 60_000),
   });
-  if (res.status === 401 || res.status === 403) throw new UnauthorisedError(`Server refused this till (${res.status})`);
+  if (auth && (res.status === 401 || res.status === 403)) throw new UnauthorisedError(`Server refused this till (${res.status})`);
   const text = await res.text();
-  if (!res.ok) throw new HttpError(res.status, `HTTP ${res.status}: ${text.slice(0, 300)}`);
+  if (!res.ok) throw new HttpError(res.status, `HTTP ${res.status}: ${text.slice(0, 300)}`, bodyCode(text));
   return schema.parse(JSON.parse(text));
 }
 
@@ -69,6 +81,34 @@ export class HttpTransport implements Transport {
   }
 }
 
-export function enrolDevice(opts: Omit<HttpOptions, 'token'>, req: EnrolRequest): Promise<EnrolResponse> {
-  return request({ ...opts, token: () => null }, 'POST', '/api/devices/enrol', enrolResponse, req, false);
+/** Enrolment is the one sync call a person waits for, so its failures become translated messages. */
+export async function enrolDevice(opts: Omit<HttpOptions, 'token'>, req: EnrolRequest): Promise<EnrolResponse> {
+  try {
+    return await request({ ...opts, token: () => null }, 'POST', '/api/devices/enrol', enrolResponse, req, false);
+  } catch (err) {
+    throw enrolError(err, req);
+  }
+}
+
+export function enrolError(err: unknown, req: Pick<EnrolRequest, 'device'>): AppError {
+  if (err instanceof HttpError) {
+    switch (err.code) {
+      case 'enrol_code_invalid':
+        return new AppError('errors.enrol_code_invalid', {}, err.message);
+      case 'enrol_no_shop':
+        return new AppError('errors.enrol_no_shop', {}, err.message);
+      case 'enrol_device_enrolled':
+        return new AppError('errors.enrol_device_enrolled', {}, err.message);
+      case 'enrol_device_code_taken':
+        return new AppError('errors.enrol_device_code_taken', { code: req.device?.deviceCode ?? '' }, err.message);
+      case 'rate_limited':
+        return new AppError('errors.enrol_rate_limited', { minutes: 15 }, err.message);
+      default:
+        // A web page or another service at this address answers 404/405 without our error body.
+        return err.code === null && err.status < 500 ? new AppError('errors.enrol_not_server', {}, err.message) : new AppError('errors.enrol_server_error', { status: err.status }, err.message);
+    }
+  }
+  // A 200 that is not our JSON: a login wall, a captive portal or some other site.
+  if (err instanceof SyntaxError || err instanceof ZodError || (err instanceof Error && err.name === 'ZodError')) return new AppError('errors.enrol_not_server', {}, err.message);
+  return new AppError('errors.server_unreachable', {}, err instanceof Error ? err.message : String(err));
 }

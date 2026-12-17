@@ -13,7 +13,7 @@ import path from 'node:path';
 import pg from 'pg';
 import { describe, expect, it } from 'vitest';
 import { SYNCED_TABLES } from '@azizpos/db/sqlite';
-import { applySqlMigrations, createEnrolmentCode, dumpEntity, enrol as serverEnrol, handlePull, handlePush, handleSnapshot, type DeviceAuth } from '@azizpos/sync/server';
+import { applySqlMigrations, createEnrolmentCode, dumpEntity, enrol as serverEnrol, handlePull, handlePush, handleSnapshot, SyncHttpError, type DeviceAuth } from '@azizpos/sync/server';
 import { SyncEngine, type Transport } from '@azizpos/sync';
 import type { PushRequest } from '@azizpos/schema';
 import { newShop, openTestApp, tempDir, TestClock, OWNER } from './helpers';
@@ -101,15 +101,21 @@ function memoryVault(): TokenVault & { token: string | null } {
   return { token: null, get() { return this.token; }, set(t) { this.token = t; }, clear() { this.token = null; } };
 }
 
-async function enrolInProcess(pool: pg.Pool, ctx: AppContext, vault: TokenVault): Promise<void> {
-  const code = await createEnrolmentCode(pool, { branchId: MAIN_BRANCH_ID, deviceName: 'Till', createdBy: 'test', now: Date.now() });
+const newCode = (pool: pg.Pool) => createEnrolmentCode(pool, { branchId: MAIN_BRANCH_ID, deviceName: 'Till', createdBy: 'test', now: Date.now() });
+
+/** Enrol through the real server function, answering the way the route handler does. */
+async function enrolInProcess(pool: pg.Pool, ctx: AppContext, vault: TokenVault, code?: string): Promise<void> {
   const fetchImpl = (async (_url: string, init: RequestInit) => {
     const zlib = await import('node:zlib');
     const body = JSON.parse(zlib.gunzipSync(init.body as Uint8Array).toString('utf8'));
-    const res = await serverEnrol(pool, body, Date.now());
-    return new Response(JSON.stringify(res), { status: 200 });
+    try {
+      return new Response(JSON.stringify(await serverEnrol(pool, body, Date.now())), { status: 200 });
+    } catch (e) {
+      if (!(e instanceof SyncHttpError)) throw e;
+      return new Response(JSON.stringify({ error: e.message, code: e.code }), { status: e.status });
+    }
   }) as unknown as typeof fetch;
-  await enrol(ctx, { apiUrl: 'http://test', code, appVersion: 'test', vault, fetchImpl });
+  await enrol(ctx, { apiUrl: 'http://test', code: code ?? (await newCode(pool)), appVersion: 'test', vault, fetchImpl });
 }
 
 async function dumpDevice(ctx: AppContext, entity: string): Promise<Record<string, unknown>[]> {
@@ -130,6 +136,13 @@ describe.skipIf(!DB_URL)('sync simulation against real Postgres', () => {
     const faults = { enabled: true };
     const tills: Till[] = [];
 
+    // An empty cloud refuses a fresh till (it would download no users) and leaves the code unused.
+    const earlyCode = await newCode(pool);
+    const tooEarly = openTestApp(tempDir(), { now: () => Date.now() } as never);
+    await expect(enrolInProcess(pool, tooEarly, memoryVault(), earlyCode)).rejects.toMatchObject({ code: 'errors.enrol_no_shop' });
+    expect(tooEarly.isSetUp()).toBe(false);
+    expect((await pool.query('SELECT used_at FROM enrolment_codes')).rows).toEqual([{ used_at: null }]);
+
     // Till A: set up offline as a new shop, then enrolled keeping its identity.
     const a = await newShop({ clock: new TestClock(Date.now()) as never });
     (a.ctx as unknown as { clock: { now: () => number } }).clock.now = () => Date.now();
@@ -149,8 +162,9 @@ describe.skipIf(!DB_URL)('sync simulation against real Postgres', () => {
 
     // Tills B and C: fresh, join the shop (enrol, download snapshot, create their own rows).
     for (const name of ['B', 'C']) {
-      const ctx = openTestApp(tempDir(), { now: () => Date.now() } as never);
-      await enrolInProcess(pool, ctx, memoryVault());
+      const ctx = name === 'B' ? tooEarly : openTestApp(tempDir(), { now: () => Date.now() } as never);
+      // B retries with the code the empty cloud refused; it works once A has uploaded the shop.
+      await enrolInProcess(pool, ctx, memoryVault(), name === 'B' ? earlyCode : undefined);
       addTill(name, ctx);
       faults.enabled = false;
       const s = await tills.at(-1)!.engine.syncNow();

@@ -61,7 +61,9 @@ are delivered again by the pull (idempotent).
 The owner creates a one-time enrolment code in the dashboard (valid 24 h, stored hashed). The till
 exchanges it for a 256-bit token (stored hashed on the server, in `safeStorage` on the till). A till
 that was set up offline keeps its device id and code; a fresh till receives them and bootstraps.
-Revoked tokens get 401 and the till shows "not enrolled".
+Revoked tokens get 401 and the till shows "not enrolled". A fresh till (no identity sent) is refused
+with 409 `enrol_no_shop` while the cloud has no users, and the code stays unused (DECISIONS T71).
+Every error body is `{ error, code }`; the till translates `code` (T72).
 
 ## Engine behaviour
 

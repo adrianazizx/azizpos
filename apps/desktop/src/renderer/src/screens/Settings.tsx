@@ -9,6 +9,7 @@ import { Icon, type IconName } from '../components/icons';
 import { LabelTemplatesSection } from '../components/labels';
 import { applyLanguage } from '../i18n';
 import { scanSound } from '../lib/sound';
+import { DEFAULT_API_URL } from '../../../shared/cloud';
 
 const TABS = ['shop', 'currency', 'printing', 'backup', 'sync', 'users', 'roles', 'import', 'updates'] as const;
 type Tab = (typeof TABS)[number];
@@ -300,7 +301,7 @@ function SyncTab() {
   const { t } = useTranslation();
   const { sync, settings, fmt, refresh } = useApp();
   const act = useAction();
-  const [apiUrl, setApiUrl] = useState(String(settings?.device.apiUrl ?? 'https://'));
+  const [apiUrl, setApiUrl] = useState(String(settings?.device.apiUrl ?? DEFAULT_API_URL));
   const [code, setCode] = useState('');
   const [conflicts, setConflicts] = useState<{ id: string; kind: string; entity: string; createdAt: number; resolvedAt: number | null; resolution: string | null; details: unknown }[]>([]);
   const [resolving, setResolving] = useState<string | null>(null);

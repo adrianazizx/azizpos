@@ -157,10 +157,26 @@ export async function authenticateDevice(pool: Pool, token: string | null, now: 
   return row ? { deviceId: row.device_id, branchId: row.branch_id, code: row.code } : null;
 }
 
+/**
+ * Machine-readable reasons a request was refused. The till turns these into translated
+ * messages (apps/desktop/src/main/sync/http.ts); the English message is for logs.
+ */
+export type SyncErrorCode =
+  | 'enrol_code_invalid'
+  | 'enrol_device_enrolled'
+  | 'enrol_device_code_taken'
+  | 'enrol_no_shop'
+  | 'device_unauthorised'
+  | 'rate_limited'
+  | 'too_large'
+  | 'bad_request'
+  | 'change_rejected';
+
 export class SyncHttpError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    readonly code: SyncErrorCode = 'bad_request',
   ) {
     super(message);
     this.name = 'SyncHttpError';
@@ -189,14 +205,20 @@ export async function enrol(pool: Pool, req: EnrolRequest, now: number): Promise
     const codeRow = (await client.query(`SELECT * FROM enrolment_codes WHERE code_hash = $1 FOR UPDATE`, [sha256(req.code)])).rows[0] as
       | { branch_id: string; device_name: string; used_at: string | null; expires_at: string }
       | undefined;
-    if (!codeRow || codeRow.used_at !== null || Number(codeRow.expires_at) < now) throw new SyncHttpError(401, 'Invalid or expired enrolment code');
+    if (!codeRow || codeRow.used_at !== null || Number(codeRow.expires_at) < now) throw new SyncHttpError(401, 'Invalid or expired enrolment code', 'enrol_code_invalid');
+    // A fresh till joins by downloading the shop. With nothing uploaded yet it would end up with
+    // no users and nobody could log in, so refuse and leave the code unused: the first till is
+    // set up offline as a new shop and enrolled from Settings -> Sync.
+    if (!req.device && !(await client.query(`SELECT 1 FROM users WHERE deleted_at IS NULL LIMIT 1`)).rowCount) {
+      throw new SyncHttpError(409, 'The cloud has no shop yet: enrol the first till from Settings -> Sync', 'enrol_no_shop');
+    }
     const taken = (await client.query(`SELECT device_id, code FROM device_credentials`)).rows as { device_id: string; code: string }[];
     let deviceId: string;
     let deviceCode: string;
     let deviceName: string;
     if (req.device) {
-      if (taken.some((t) => t.device_id === req.device?.deviceId)) throw new SyncHttpError(409, 'This till is already enrolled; revoke it first');
-      if (taken.some((t) => t.code === req.device?.deviceCode)) throw new SyncHttpError(409, `Device code ${req.device.deviceCode} is used by another till`);
+      if (taken.some((t) => t.device_id === req.device?.deviceId)) throw new SyncHttpError(409, 'This till is already enrolled; revoke it first', 'enrol_device_enrolled');
+      if (taken.some((t) => t.code === req.device?.deviceCode)) throw new SyncHttpError(409, `Device code ${req.device.deviceCode} is used by another till`, 'enrol_device_code_taken');
       deviceId = req.device.deviceId;
       deviceCode = req.device.deviceCode;
       deviceName = req.device.deviceName;
@@ -287,7 +309,7 @@ export async function handlePush(pool: Pool, device: DeviceAuth, req: PushReques
         const seq = await nextSeq(client);
         const existing = await getRow(client, c.entity, c.entityId);
         const d = decide({ change: c, existing, serverSeq: seq });
-        if (d.kind === 'reject') throw new SyncHttpError(422, d.reason);
+        if (d.kind === 'reject') throw new SyncHttpError(422, d.reason, 'change_rejected');
         if (d.kind === 'insert') await insertRow(client, c.entity, d.row);
         if (d.kind === 'update') await updateRow(client, c.entity, c.entityId, d.patch);
         await appendLog(client, seq, c, now);

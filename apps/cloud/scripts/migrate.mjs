@@ -7,6 +7,12 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import pg from 'pg';
 
+// Preview builds come from unmerged pull requests: they must never change a shared database,
+// even if a database variable reaches the Preview environment by mistake (DECISIONS T73).
+if (process.env.VERCEL_ENV === 'preview') {
+  console.log('Preview build: skipping migrations');
+  process.exit(0);
+}
 const url = process.env.DATABASE_URL_UNPOOLED ?? process.env.DATABASE_URL;
 if (!url) {
   console.log('No database URL: skipping migrations');
