@@ -13,12 +13,15 @@ import { Writable } from 'node:stream';
 import pg from 'pg';
 import { hashPassword } from 'better-auth/crypto';
 
-/** Ask on the terminal; with `hidden`, typed characters are not echoed. */
+/**
+ * Ask on the terminal; with `hidden`, typed characters are not echoed. A visible question goes
+ * through readline itself: printed beforehand, readline redraws the line from column 0 and wipes it.
+ */
 async function ask(prompt, hidden) {
-  process.stdout.write(prompt);
+  if (hidden) process.stdout.write(prompt);
   const muted = new Writable({ write: (_chunk, _enc, done) => done() });
   const rl = readline.createInterface({ input: process.stdin, output: hidden ? muted : process.stdout, terminal: true });
-  const answer = await new Promise((resolve) => rl.question('', resolve));
+  const answer = await new Promise((resolve) => rl.question(hidden ? '' : prompt, resolve));
   rl.close();
   if (hidden) process.stdout.write('\n');
   return answer.trim();
@@ -70,7 +73,8 @@ try {
   const others = (await pool.query('SELECT id, COALESCE(username, email) AS login FROM auth_user WHERE id <> $1 ORDER BY created_at', [userId])).rows;
   if (others.length && interactive) {
     const list = others.map((o) => o.login).join(', ');
-    const yes = (await ask(`Other dashboard logins: ${list}. Remove them, with their sessions? (y/N) `, false)).toLowerCase();
+    console.log(`Other dashboard logins: ${list}`);
+    const yes = (await ask('Remove them? (y/N) ', false)).toLowerCase();
     if (yes === 'y' || yes === 'yes') {
       await pool.query('DELETE FROM auth_user WHERE id = ANY($1)', [others.map((o) => o.id)]);
       console.log(`Removed: ${list}.`);
