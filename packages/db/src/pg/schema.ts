@@ -524,6 +524,9 @@ export const authUser = pgTable('auth_user', {
   emailVerified: boolean().notNull().default(false),
   image: text(),
   role: text().notNull().default('owner'),
+  /** Login name (Better Auth username plugin), stored lower-case; null for e-mail-only logins (DECISIONS T74). */
+  username: text().unique(),
+  displayUsername: text(),
   createdAt: timestamp().notNull().defaultNow(),
   updatedAt: timestamp().notNull().defaultNow(),
 });
