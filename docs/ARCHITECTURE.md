@@ -21,6 +21,8 @@
 * `packages/db` — Drizzle tables for SQLite and Postgres (synced tables identical, parity-tested),
   plus cloud-only tables (change log, device credentials, enrolment codes, rate limits, auth).
 * `packages/schema` — Zod: sync messages, and entity payload validators generated from the tables.
+* `packages/ui` — the look shared by both apps: Tailwind v4 design tokens, component classes and the
+  icon set (DECISIONS T75).
 * `packages/sync` — the **shared reducer** (pure decision function used by both sides), the
   device `SyncEngine` (backoff, bootstrap, never blocks the UI), and the **server** implementation
   (push/pull/snapshot/enrol/rate limit) used by the Vercel routes and the simulation tests.

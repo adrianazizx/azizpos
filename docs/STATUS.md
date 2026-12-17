@@ -65,6 +65,10 @@ _A new session resumes from this file. Keep it current._
   at that point (two branches both picked T44 once).
 
 ## Done since the last status
+- **One design system for the till and the dashboard (2026-12-17)**, DECISIONS T75, branch `ui-package`. New package
+  `@azizpos/ui` (`tokens.css`, `icons.tsx`) used by the desktop and the cloud dashboard; the desktop's look is
+  unchanged (its built CSS has the same size and rules). First step of the dashboard redesign (POS look, owner and
+  manager logins, scanning stock on the phone), which follows in its own PR.
 - **Cloud go-live, part 1: enrolment and deployment hardening (2026-12-17)**, DECISIONS T71–T73, branch
   `cloud-go-live`. Found on 2026-12-17: the Vercel project `sync` had **no database** (build log "No database URL:
   skipping migrations", `/api/health` 503), and the address recorded as the till's server, the team URL

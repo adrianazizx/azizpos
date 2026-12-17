@@ -32,6 +32,7 @@
     "@azizpos/db": "workspace:*",
     "@azizpos/schema": "workspace:*",
     "@azizpos/sync": "workspace:*",
+    "@azizpos/ui": "workspace:*",
     "@fontsource/noto-sans-arabic": "5.3.0",
     "@playwright/test": "1.65.1",
     "@tailwindcss/vite": "4.3.5",
