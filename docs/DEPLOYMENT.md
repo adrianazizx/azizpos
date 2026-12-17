@@ -75,13 +75,16 @@ connected to one Vercel project. Set up 2026-12-17:
    failure; the real error is in the function logs.
 6. Plan: the Hobby plan is meant for personal, non-commercial use. Move to **Pro** before the shop
    relies on sync or the dashboard (pilot checklist).
-7. Create the dashboard owner on your computer. The script asks for the **direct** connection
-   string (Neon → project `azizpos` → Connect → branch `production`, **pooling off**, show password →
-   copy) and the password, both hidden, so neither lands in shell history:
+7. Create the dashboard owner on your computer, with a **username** (DECISIONS T74). The script asks
+   for the **direct** connection string (Neon → project `azizpos` → Connect → branch `production`,
+   **pooling off**, show password → copy) and the password (10+ characters), both hidden, so
+   neither lands in shell history. Run it in the Terminal itself (it needs typed input):
    ```
-   pnpm --filter @azizpos/cloud create-owner you@example.com "Your name"
+   pnpm --filter @azizpos/cloud create-owner azizadmin "Your name"
    ```
-   Run it again with the same e-mail to reset the password.
+   Log in at `https://azizpos.vercel.app/login` with the username. Running it again for the same
+   username resets the password. It then lists any other dashboard logins and asks whether to
+   remove them. An e-mail instead of a username still works (older accounts).
 8. Test from the shop: open `https://azizpos.vercel.app/api/health` on the shop's own
    connection. `{"ok":true,…}` means the till will be able to sync from there.
 

@@ -6,7 +6,7 @@ export default async function Login() {
   return (
     <div className="mx-auto mt-16 max-w-sm p-4">
       <h1 className="mb-4 text-xl font-bold">{d.app}</h1>
-      <LoginForm labels={{ email: d.email, password: d.password, signIn: d.signIn, failed: d.loginFailed }} />
+      <LoginForm labels={{ login: d.login, password: d.password, signIn: d.signIn, failed: d.loginFailed }} />
     </div>
   );
 }

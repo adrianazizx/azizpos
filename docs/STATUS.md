@@ -83,9 +83,18 @@ _A new session resumes from this file. Keep it current._
   (public; the team URL stays behind Vercel's login); Neon project `azizpos` (Frankfurt, Postgres 18) created in the
   owner's Neon account and linked to Vercel `sync` with Neon's own integration (Production → branch `production`,
   Development → `vercel-dev`, previews → throwaway `preview/<branch>` copies, obsolete branches auto-deleted);
-  `BETTER_AUTH_URL=https://azizpos.vercel.app` (Production); Node.js 24.x. Still to do: `BETTER_AUTH_SECRET` (owner
-  pastes it), merge and redeploy (migrations, health), `http-sync` and the simulation against `vercel-dev`, the
-  dashboard owner account.
+  `BETTER_AUTH_URL=https://azizpos.vercel.app` (Production); Node.js 24.x; `BETTER_AUTH_SECRET` (pasted by the
+  owner). PR #19 merged; production build applied migrations 0000–0002 on Neon; `/api/health` → `ok`, database
+  ~70 ms, `fra1`; a made-up enrolment code is refused with `enrol_code_invalid`. A first owner was created as
+  `you@example.com` (the placeholder).
+- **Owner dashboard logs in with a username (2026-12-17)**, DECISIONS T74, branch `dashboard-username-login`. The
+  login box takes a username (`azizadmin`) or, for older accounts, an e-mail; `create-owner azizadmin` makes the
+  login and offers to remove others (after a typed yes). Cloud migration 0003 (`auth_user.username`,
+  `display_username`). Verified on the developer Mac against a scratch Postgres and `next start`: migrations
+  0000–0003 apply; username sign-in (any case) → session → dashboard; wrong password / unknown user → 401; the
+  e-mail login still works; no session → login page; the script refuses short passwords and bad usernames.
+  Still to do: the owner runs `create-owner azizadmin` on production after the merge; `http-sync` and the sync
+  simulation against Neon's `vercel-dev` branch (the owner saves its strings in `apps/cloud/.env.neon-dev.local`).
 - **Reports list redesign (2026-12-16)**, DECISIONS T70, branch `reports-list-redesign`. The report list on the
   Reports screen is now a white panel: the search at the top, recently used reports as chips (never the open one, so it
   no longer shows twice), and groups with an icon tile and a count. The reports sit under a guide line, and the open one
@@ -283,8 +292,9 @@ _A new session resumes from this file. Keep it current._
   Playwright e2e, cloud and desktop builds.
 
 ## Blocked on the owner
-- `BETTER_AUTH_SECRET` in Vercel (Production) and the dashboard owner account (docs/DEPLOYMENT.md §3). Neon is
-  linked (2026-12-17). The Vercel project `sync` (root `apps/cloud`) builds every push to `main` and a preview per PR.
+- The dashboard owner `azizadmin` (docs/DEPLOYMENT.md §3 step 7) once T74 is merged. Neon is linked and
+  production is live (2026-12-17). The Vercel project `sync` (root `apps/cloud`) builds every push to `main` and a
+  preview per PR.
 - Confirm: supplier balances stay in the purchase document's currency (D10 assumption).
 - Code signing decision (docs/DEPLOYMENT.md §5).
 
