@@ -3,11 +3,15 @@
 import { cookies, headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
+import { z } from 'zod';
 import { MAIN_BRANCH_ID } from '@azizpos/db/constants';
 import { createEnrolmentCode } from '@azizpos/sync/server';
 import { getAuth } from '@/lib/auth';
 import { getPool } from '@/lib/db';
-import { requireOwner } from '@/lib/session';
+import { requireOwner, requirePerm } from '@/lib/session';
+import { findCode } from '@/lib/queries';
+import { createManager, LoginError, removeManager, setManagerAreas, setManagerPassword } from '@/lib/owners';
+import { AREAS } from '@/lib/perms';
 
 export async function toggleLanguage() {
   const jar = await cookies();
@@ -19,18 +23,86 @@ export async function signOut() {
   redirect('/login');
 }
 
+/* ---------------- Tills ---------------- */
+
 export async function revokeDevice(formData: FormData) {
-  const s = await requireOwner();
+  const u = await requireOwner();
   const deviceId = String(formData.get('deviceId'));
   await getPool().query('UPDATE device_credentials SET revoked_at = $2 WHERE device_id = $1 AND revoked_at IS NULL', [deviceId, Date.now()]);
-  console.info(`device ${deviceId} revoked by ${s.user.email}`);
+  console.info(`device ${deviceId} revoked by ${u.login}`);
   revalidatePath('/devices');
 }
 
 export async function newEnrolmentCode(_prev: { code: string | null }, formData: FormData): Promise<{ code: string | null }> {
-  const s = await requireOwner();
+  const u = await requireOwner();
   const deviceName = String(formData.get('deviceName') ?? '').trim().slice(0, 60) || 'Till';
   // Every till seeds the same main-branch id, so a code made before any till has synced still matches it.
-  const code = await createEnrolmentCode(getPool(), { branchId: MAIN_BRANCH_ID, deviceName, createdBy: s.user.id, now: Date.now() });
+  const code = await createEnrolmentCode(getPool(), { branchId: MAIN_BRANCH_ID, deviceName, createdBy: u.id, now: Date.now() });
   return { code };
+}
+
+/* ---------------- Scan ---------------- */
+
+/** A scanned or typed code: where its item page is, or not found. */
+export async function lookupCode(code: string): Promise<{ href: string } | { notFound: true }> {
+  await requirePerm('stock');
+  const c = z.string().trim().min(1).max(64).safeParse(code);
+  if (!c.success) return { notFound: true };
+  const hit = await findCode(getPool(), c.data);
+  if (!hit) return { notFound: true };
+  return { href: `/items/${encodeURIComponent(hit.itemId)}${hit.unitId ? `?unit=${encodeURIComponent(hit.unitId)}` : ''}` };
+}
+
+/* ---------------- Logins (owner only) ---------------- */
+
+export type LoginResult = { ok: true; at: number } | { ok: false; error: 'username' | 'password' | 'taken' | 'generic'; at: number };
+
+const areasOf = (fd: FormData) => AREAS.filter((a) => fd.get(`area_${a}`) === 'on');
+
+async function guard(run: () => Promise<void>): Promise<LoginResult> {
+  try {
+    await run();
+    revalidatePath('/users');
+    return { ok: true, at: Date.now() };
+  } catch (e) {
+    if (e instanceof LoginError && (e.code === 'username' || e.code === 'password' || e.code === 'taken')) return { ok: false, error: e.code, at: Date.now() };
+    console.error(e);
+    return { ok: false, error: 'generic', at: Date.now() };
+  }
+}
+
+export async function addManagerAction(_prev: LoginResult | null, fd: FormData): Promise<LoginResult> {
+  const u = await requirePerm('admin');
+  const input = z.object({ username: z.string().max(64), name: z.string().max(80), password: z.string().max(200) }).parse({ username: fd.get('username') ?? '', name: fd.get('name') ?? '', password: fd.get('password') ?? '' });
+  return guard(async () => {
+    await createManager(getPool(), { ...input, areas: areasOf(fd) });
+    console.info(`manager ${input.username} added by ${u.login}`);
+  });
+}
+
+export async function saveAreasAction(_prev: LoginResult | null, fd: FormData): Promise<LoginResult> {
+  const u = await requirePerm('admin');
+  const id = z.string().min(1).max(64).parse(fd.get('id'));
+  return guard(async () => {
+    await setManagerAreas(getPool(), id, areasOf(fd));
+    console.info(`manager ${id} areas set by ${u.login}`);
+  });
+}
+
+export async function setPasswordAction(_prev: LoginResult | null, fd: FormData): Promise<LoginResult> {
+  const u = await requirePerm('admin');
+  const id = z.string().min(1).max(64).parse(fd.get('id'));
+  const password = z.string().max(200).parse(fd.get('password') ?? '');
+  return guard(async () => {
+    await setManagerPassword(getPool(), id, password);
+    console.info(`manager ${id} password set by ${u.login}`);
+  });
+}
+
+export async function removeManagerAction(fd: FormData): Promise<void> {
+  const u = await requirePerm('admin');
+  const id = z.string().min(1).max(64).parse(fd.get('id'));
+  await removeManager(getPool(), id);
+  console.info(`manager ${id} removed by ${u.login}`);
+  revalidatePath('/users');
 }

@@ -29,6 +29,13 @@
       "when": 1797503458500,
       "tag": "0003_auth_username",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797505645217,
+      "tag": "0004_dashboard_permissions",
+      "breakpoints": true
     }
   ]
 }

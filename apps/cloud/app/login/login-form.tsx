@@ -22,11 +22,17 @@ export function LoginForm({ labels }: { labels: { login: string; password: strin
     else setError(labels.failed);
   }
   return (
-    <form action={submit} className="card space-y-3">
-      <input name="login" type="text" required autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false} dir="ltr" placeholder={labels.login} className="w-full rounded-lg border px-3 py-2" />
-      <input name="password" type="password" required autoComplete="current-password" placeholder={labels.password} className="w-full rounded-lg border px-3 py-2" />
-      {error && <p className="text-sm text-red-700">{error}</p>}
-      <button disabled={busy} className="w-full rounded-lg bg-slate-900 py-2 text-white">{labels.signIn}</button>
+    <form action={submit} className="card flex flex-col gap-3 p-6 shadow-pop">
+      <label>
+        <span className="label">{labels.login}</span>
+        <input name="login" type="text" required autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false} dir="ltr" className="input input-lg" />
+      </label>
+      <label>
+        <span className="label">{labels.password}</span>
+        <input name="password" type="password" required autoComplete="current-password" dir="ltr" className="input input-lg" />
+      </label>
+      {error && <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[13px] font-semibold text-red-700" role="alert">{error}</p>}
+      <button disabled={busy} className="btn btn-primary btn-lg mt-1 w-full">{labels.signIn}</button>
     </form>
   );
 }

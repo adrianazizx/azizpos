@@ -22,3 +22,4 @@ apps/cloud/.next
 apps/cloud/next-env.d.ts
 apps/desktop/test-results/
 apps/desktop/playwright-report/
+apps/cloud/public/zxing/

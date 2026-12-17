@@ -1,89 +1,463 @@
-/** Read-only queries for the dashboard. Money stays integer minor units until formatting. */
-import { getPool } from './db';
+/**
+ * Read-only queries for the dashboard (Postgres, the shop's day in Damascus time). Money stays in
+ * integer minor units until formatting. The numbers follow the till's own reports
+ * (apps/desktop/src/main/services/{dashboard,reports,costs,parties}.ts) so both show the same;
+ * apps/desktop/test/cloud-dashboard.test.ts checks them against a till.
+ *
+ * Every function takes the database as its first argument (tests pass their own pool).
+ */
+import type { Pool } from 'pg';
+import { ageBalance, averageUnitCost, costPerBaseUnit, divRound, normalizeDigits, overdueOf, priceVsCost, searchTokens, type PriceVsCost } from '@azizpos/core';
+import { dayOf, foldSql, LINE_USD, SHOP_TZ, SIGN } from './sqlparts';
 
-const DAMASCUS_TZ = 'Asia/Damascus';
+export type Db = Pick<Pool, 'query'>;
+type Currency = 'USD' | 'SYP';
 
-export async function todaySales() {
-  const r = await getPool().query(
-    `SELECT type, currency, COUNT(*)::int AS n, COALESCE(SUM(total),0)::bigint AS total, COALESCE(SUM(total_usd),0)::bigint AS usd, COALESCE(SUM(debt_usd),0)::bigint AS debt
-       FROM documents
-      WHERE type IN ('sales_invoice','sales_return')
-        AND (to_timestamp(doc_date / 1000.0) AT TIME ZONE $1)::date = (now() AT TIME ZONE $1)::date
-      GROUP BY type, currency`,
-    [DAMASCUS_TZ],
-  );
-  return r.rows.map((x) => ({ type: x.type as string, currency: x.currency as 'USD' | 'SYP', n: Number(x.n), total: Number(x.total), usd: Number(x.usd), debt: Number(x.debt) }));
+const n = (v: unknown): number => (v === null || v === undefined ? 0 : Number(v));
+const SALES = `('sales_invoice','sales_return')`;
+
+/* ---------------- Sales by day ---------------- */
+
+export interface DaySales {
+  readonly day: string;
+  readonly salesUsd: number;
+  readonly creditUsd: number;
+  readonly invoices: number;
+  readonly returns: number;
 }
 
-export async function dailySales(days = 30) {
-  const r = await getPool().query(
-    `SELECT (to_timestamp(doc_date / 1000.0) AT TIME ZONE $1)::date::text AS day,
-            SUM(CASE type WHEN 'sales_return' THEN -total_usd ELSE total_usd END)::bigint AS usd, COUNT(*)::int AS n
-       FROM documents
-      WHERE type IN ('sales_invoice','sales_return') AND doc_date >= (extract(epoch from now()) * 1000 - $2::bigint * 86400000)
-      GROUP BY day ORDER BY day`,
-    [DAMASCUS_TZ, days],
+/** The last `days` days up to the day of `now`, oldest first, every day present. */
+export async function salesByDay(db: Db, now: number, days: number): Promise<DaySales[]> {
+  const r = await db.query(
+    `WITH t AS (SELECT ${dayOf('$2::bigint', '$1')} AS today),
+          d AS (SELECT ${dayOf('doc_date', '$1')} AS day, type, total_usd, debt_usd FROM documents
+                 WHERE type IN ${SALES} AND doc_date >= $2::bigint - ($3::bigint + 2) * 86400000 AND doc_date < $2::bigint + 2 * 86400000)
+     SELECT g.day::date::text AS day,
+            COALESCE(SUM(CASE d.type WHEN 'sales_return' THEN -d.total_usd ELSE d.total_usd END), 0)::bigint AS sales,
+            COALESCE(SUM(CASE d.type WHEN 'sales_invoice' THEN d.debt_usd ELSE 0 END), 0)::bigint AS credit,
+            COUNT(*) FILTER (WHERE d.type = 'sales_invoice')::int AS invoices,
+            COUNT(*) FILTER (WHERE d.type = 'sales_return')::int AS returns
+       FROM t CROSS JOIN generate_series(t.today - ($3::int - 1), t.today, interval '1 day') AS g(day)
+       LEFT JOIN d ON d.day = g.day::date
+      GROUP BY g.day ORDER BY g.day`,
+    [SHOP_TZ, now, days],
   );
-  return r.rows.map((x) => ({ day: x.day as string, usd: Number(x.usd), n: Number(x.n) }));
+  return r.rows.map((x) => ({ day: x.day as string, salesUsd: n(x.sales), creditUsd: n(x.credit), invoices: n(x.invoices), returns: n(x.returns) }));
 }
 
-export async function stockSummary() {
-  const pool = getPool();
-  const items = await pool.query(
-    `SELECT i.code, i.name_ar, i.min_qty_e3, COALESCE(SUM(m.qty_e3),0)::bigint AS qty, COALESCE(SUM(m.cost_usd),0)::bigint AS value
-       FROM items i LEFT JOIN stock_movements m ON m.item_id = i.id
-      WHERE i.deleted_at IS NULL AND i.active
-      GROUP BY i.id ORDER BY i.code`,
+/** Sales, cost and profit of one day from the document lines (the till's `profit_by_item` totals). */
+async function dayProfit(db: Db, now: number): Promise<{ sales: number; cost: number }> {
+  const r = await db.query(
+    `SELECT COALESCE(SUM(${SIGN} * ${LINE_USD}), 0)::bigint AS sales, COALESCE(SUM(${SIGN} * dl.cost_usd), 0)::bigint AS cost
+       FROM document_lines dl JOIN documents d ON d.id = dl.document_id
+      WHERE d.type IN ${SALES} AND ${dayOf('d.doc_date', '$1')} = ${dayOf('$2::bigint', '$1')}`,
+    [SHOP_TZ, now],
   );
-  const rows = items.rows.map((x) => ({ code: x.code as string, name: x.name_ar as string, min: x.min_qty_e3 === null ? null : Number(x.min_qty_e3), qty: Number(x.qty), value: Number(x.value) }));
+  return { sales: n(r.rows[0]?.sales), cost: n(r.rows[0]?.cost) };
+}
+
+/* ---------------- Stock ---------------- */
+
+export interface StockRow {
+  readonly id: string;
+  readonly code: string;
+  readonly nameAr: string;
+  readonly nameEn: string | null;
+  readonly baseUnitAr: string | null;
+  readonly baseUnitEn: string | null;
+  readonly qtyE3: number;
+  readonly minQtyE3: number | null;
+  /** USD cents; only filled for users who may see costs. */
+  readonly valueUsd: number | null;
+  readonly active: boolean;
+}
+
+export type StockFilter = 'all' | 'low' | 'negative';
+
+const STOCK_BASE = `SELECT i.id, i.code, i.name_ar, i.name_en, i.min_qty_e3, i.active,
+         COALESCE(s.qty, 0)::bigint AS qty, COALESCE(s.value, 0)::bigint AS value, bu.name_ar AS unit_ar, bu.name_en AS unit_en
+    FROM items i
+    LEFT JOIN (SELECT item_id, SUM(qty_e3) AS qty, SUM(cost_usd) AS value FROM stock_movements GROUP BY item_id) s ON s.item_id = i.id
+    LEFT JOIN LATERAL (SELECT u.name_ar, u.name_en FROM item_units u WHERE u.item_id = i.id AND u.is_base AND u.deleted_at IS NULL LIMIT 1) bu ON true
+   WHERE i.deleted_at IS NULL`;
+
+function stockRow(x: Record<string, unknown>, costs: boolean): StockRow {
   return {
-    value: rows.reduce((a, r) => a + r.value, 0),
-    low: rows.filter((r) => r.min !== null && r.qty < r.min).slice(0, 200),
-    negative: rows.filter((r) => r.qty < 0).slice(0, 200),
-    count: rows.length,
+    id: x.id as string,
+    code: x.code as string,
+    nameAr: x.name_ar as string,
+    nameEn: (x.name_en as string | null) ?? null,
+    baseUnitAr: (x.unit_ar as string | null) ?? null,
+    baseUnitEn: (x.unit_en as string | null) ?? null,
+    qtyE3: n(x.qty),
+    minQtyE3: x.min_qty_e3 === null ? null : n(x.min_qty_e3),
+    valueUsd: costs ? n(x.value) : null,
+    active: x.active as boolean,
   };
 }
 
-export async function partyBalances() {
-  const r = await getPool().query(
-    `SELECT p.name_ar AS name, a.role AS role, jl.currency AS currency, SUM(jl.amount)::bigint AS amount
-       FROM journal_lines jl JOIN accounts a ON a.id = jl.account_id JOIN parties p ON p.id = jl.party_id
-      WHERE a.role IN ('receivable','payable')
-      GROUP BY p.id, p.name_ar, a.role, jl.currency HAVING SUM(jl.amount) <> 0
-      ORDER BY a.role, ABS(SUM(jl.amount)) DESC LIMIT 500`,
-  );
-  return r.rows.map((x) => ({ name: x.name as string, role: x.role as 'receivable' | 'payable', currency: x.currency as 'USD' | 'SYP', amount: Number(x.amount) }));
+/**
+ * Items with their stock: everything, or only those under their minimum / below zero (active
+ * items, like the till's low-stock reports). `q` matches a barcode, the start of a code, or every
+ * word of the name (Arabic-normalised like the till's search).
+ */
+export async function stockList(db: Db, opts: { q?: string; filter?: StockFilter; costs: boolean; limit?: number }): Promise<{ rows: StockRow[]; valueUsd: number | null }> {
+  const args: unknown[] = [];
+  const where: string[] = [];
+  if (opts.filter === 'low') where.push('i.active AND i.min_qty_e3 IS NOT NULL AND COALESCE(s.qty, 0) < i.min_qty_e3');
+  if (opts.filter === 'negative') where.push('i.active AND COALESCE(s.qty, 0) < 0');
+  const q = opts.q?.trim() ?? '';
+  if (q) {
+    // Codes typed on an Arabic keyboard come as Arabic-Indic digits.
+    args.push(normalizeDigits(q));
+    const raw = `$${args.length}`;
+    const tokens = searchTokens(q);
+    const nameConds = tokens.map((t) => {
+      args.push(`%${t}%`);
+      return `${foldSql(`i.name_ar || ' ' || COALESCE(i.name_en, '')`)} LIKE $${args.length}`;
+    });
+    where.push(
+      `(EXISTS (SELECT 1 FROM barcodes b WHERE b.item_id = i.id AND b.barcode = ${raw} AND b.deleted_at IS NULL) OR lower(i.code) LIKE lower(${raw}) || '%'` +
+        (nameConds.length ? ` OR (${nameConds.join(' AND ')})` : '') +
+        ')',
+    );
+  }
+  args.push(opts.limit ?? 200);
+  const r = await db.query(`${STOCK_BASE} ${where.map((w) => `AND ${w}`).join(' ')} ORDER BY i.code LIMIT $${args.length}`, args);
+  const rows = r.rows.map((x) => stockRow(x, opts.costs));
+  let valueUsd: number | null = null;
+  if (opts.costs && !q && (opts.filter ?? 'all') === 'all') {
+    const v = await db.query(`SELECT COALESCE(SUM(m.cost_usd), 0)::bigint AS v FROM stock_movements m JOIN items i ON i.id = m.item_id WHERE i.deleted_at IS NULL`);
+    valueUsd = n(v.rows[0]?.v);
+  }
+  return { rows, valueUsd };
 }
 
-export async function rates(limit = 50) {
-  const r = await getPool().query(
+/** A scanned or typed code: the barcode's item and unit, else an item with exactly that code. */
+export async function findCode(db: Db, code: string): Promise<{ itemId: string; unitId: string | null } | null> {
+  const c = normalizeDigits(code.trim());
+  if (!c) return null;
+  const b = await db.query(
+    `SELECT b.item_id, b.unit_id FROM barcodes b JOIN items i ON i.id = b.item_id WHERE b.barcode = $1 AND b.deleted_at IS NULL AND i.deleted_at IS NULL ORDER BY i.active DESC LIMIT 1`,
+    [c],
+  );
+  if (b.rows[0]) return { itemId: b.rows[0].item_id as string, unitId: b.rows[0].unit_id as string };
+  const i = await db.query(`SELECT id FROM items WHERE lower(code) = lower($1) AND deleted_at IS NULL LIMIT 1`, [c]);
+  return i.rows[0] ? { itemId: i.rows[0].id as string, unitId: null } : null;
+}
+
+/* ---------------- One item ---------------- */
+
+export interface ItemUnit {
+  readonly id: string;
+  readonly nameAr: string;
+  readonly nameEn: string | null;
+  readonly factorE3: number;
+  readonly isBase: boolean;
+  readonly barcodes: string[];
+}
+
+export interface ItemPrice {
+  readonly unitId: string;
+  readonly levelId: string;
+  readonly levelAr: string;
+  readonly levelEn: string;
+  readonly currency: Currency;
+  readonly priceE4: number;
+  /** Against last and average cost, for users who may see costs. */
+  readonly vsCost: PriceVsCost | null;
+}
+
+export interface ItemDetail {
+  readonly id: string;
+  readonly code: string;
+  readonly nameAr: string;
+  readonly nameEn: string | null;
+  readonly categoryAr: string | null;
+  readonly active: boolean;
+  readonly minQtyE3: number | null;
+  readonly maxQtyE3: number | null;
+  readonly units: ItemUnit[];
+  readonly stock: { readonly warehouseId: string; readonly nameAr: string; readonly nameEn: string; readonly qtyE3: number }[];
+  readonly qtyE3: number;
+  readonly prices: ItemPrice[];
+  /** Null for users who may not see costs. USD e4 per base unit; value in USD cents. */
+  readonly costs: { readonly lastE4: number | null; readonly lastDate: number | null; readonly avgE4: number; readonly valueUsd: number } | null;
+  readonly movements: { readonly date: number; readonly qtyE3: number; readonly number: string | null; readonly type: string; readonly warehouseAr: string | null }[];
+}
+
+export async function itemDetail(db: Db, id: string, opts: { costs: boolean; rateE4: number | null }): Promise<ItemDetail | null> {
+  const ir = await db.query(
+    `SELECT i.*, c.name_ar AS category_ar FROM items i LEFT JOIN categories c ON c.id = i.category_id WHERE i.id = $1 AND i.deleted_at IS NULL`,
+    [id],
+  );
+  const it = ir.rows[0] as Record<string, unknown> | undefined;
+  if (!it) return null;
+  const [ur, br, sr, pr, mr] = await Promise.all([
+    db.query(`SELECT id, name_ar, name_en, factor_e3, is_base FROM item_units WHERE item_id = $1 AND deleted_at IS NULL ORDER BY is_base DESC, factor_e3, sort`, [id]),
+    db.query(`SELECT unit_id, barcode FROM barcodes WHERE item_id = $1 AND deleted_at IS NULL ORDER BY barcode`, [id]),
+    db.query(
+      `SELECT w.id, w.name_ar, w.name_en, w.active, COALESCE(SUM(m.qty_e3), 0)::bigint AS qty
+         FROM warehouses w LEFT JOIN stock_movements m ON m.warehouse_id = w.id AND m.item_id = $1
+        WHERE w.deleted_at IS NULL GROUP BY w.id ORDER BY w.code`,
+      [id],
+    ),
+    db.query(
+      `SELECT p.unit_id, p.price_level_id, p.currency, p.price_e4, pl.name_ar, pl.name_en
+         FROM prices p JOIN price_levels pl ON pl.id = p.price_level_id
+        WHERE p.item_id = $1 AND p.deleted_at IS NULL AND pl.deleted_at IS NULL ORDER BY pl.sort, p.currency`,
+      [id],
+    ),
+    db.query(
+      `SELECT m.doc_date, m.qty_e3, d.number, d.type, w.name_ar AS warehouse
+         FROM stock_movements m JOIN documents d ON d.id = m.document_id LEFT JOIN warehouses w ON w.id = m.warehouse_id
+        WHERE m.item_id = $1 ORDER BY m.doc_date DESC, m.id DESC LIMIT 10`,
+      [id],
+    ),
+  ]);
+  const units: ItemUnit[] = ur.rows.map((u) => ({
+    id: u.id as string,
+    nameAr: u.name_ar as string,
+    nameEn: (u.name_en as string | null) ?? null,
+    factorE3: n(u.factor_e3),
+    isBase: u.is_base as boolean,
+    barcodes: br.rows.filter((b) => b.unit_id === u.id).map((b) => b.barcode as string),
+  }));
+  const stock = sr.rows.filter((w) => w.active || n(w.qty) !== 0).map((w) => ({ warehouseId: w.id as string, nameAr: w.name_ar as string, nameEn: w.name_en as string, qtyE3: n(w.qty) }));
+  const qtyE3 = sr.rows.reduce((a, w) => a + n(w.qty), 0);
+
+  let costs: ItemDetail['costs'] = null;
+  if (opts.costs) {
+    // The newest cost document (purchase or opening stock), as in the till's costSummaries.
+    const lr = await db.query(
+      `SELECT d.doc_date, SUM(dl.cost_usd)::bigint AS cost, SUM(dl.base_qty_e3)::bigint AS qty
+         FROM document_lines dl JOIN documents d ON d.id = dl.document_id
+        WHERE d.type IN ('purchase_invoice','opening_stock') AND dl.base_qty_e3 > 0 AND dl.item_id = $1
+        GROUP BY d.id, d.doc_date ORDER BY d.doc_date DESC, d.id DESC LIMIT 1`,
+      [id],
+    );
+    const vr = await db.query(`SELECT COALESCE(SUM(qty_e3), 0)::bigint AS qty, COALESCE(SUM(cost_usd), 0)::bigint AS value FROM stock_movements WHERE item_id = $1`, [id]);
+    const last = lr.rows[0] ? costPerBaseUnit(n(lr.rows[0].cost), n(lr.rows[0].qty)) : null;
+    const value = n(vr.rows[0]?.value);
+    // With nothing on hand the till falls back to its last average; the cloud keeps no such cache, so the last cost.
+    const avg = averageUnitCost({ qtyE3: n(vr.rows[0]?.qty), valueMinor: value, lastUnitCostE4: last?.e4 ?? 0 });
+    costs = { lastE4: last?.e4 ?? null, lastDate: lr.rows[0] ? n(lr.rows[0].doc_date) : null, avgE4: avg.e4, valueUsd: value };
+  }
+  const factorOf = new Map(units.map((u) => [u.id, u.factorE3]));
+  const prices: ItemPrice[] = pr.rows.map((p) => {
+    const price = { currency: p.currency as Currency, e4: n(p.price_e4) };
+    const vsCost =
+      costs && (price.currency === 'USD' || opts.rateE4)
+        ? priceVsCost({ price, rateE4: opts.rateE4 ?? 0, factorE3: factorOf.get(p.unit_id as string) ?? 1000, lastBaseE4: costs.lastE4, avgBaseE4: costs.avgE4 || null })
+        : null;
+    return { unitId: p.unit_id as string, levelId: p.price_level_id as string, levelAr: p.name_ar as string, levelEn: p.name_en as string, currency: price.currency, priceE4: price.e4, vsCost };
+  });
+  return {
+    id,
+    code: it.code as string,
+    nameAr: it.name_ar as string,
+    nameEn: (it.name_en as string | null) ?? null,
+    categoryAr: (it.category_ar as string | null) ?? null,
+    active: it.active as boolean,
+    minQtyE3: it.min_qty_e3 === null ? null : n(it.min_qty_e3),
+    maxQtyE3: it.max_qty_e3 === null ? null : n(it.max_qty_e3),
+    units,
+    stock,
+    qtyE3,
+    prices,
+    costs,
+    movements: mr.rows.map((m) => ({ date: n(m.doc_date), qtyE3: n(m.qty_e3), number: (m.number as string | null) ?? null, type: m.type as string, warehouseAr: (m.warehouse as string | null) ?? null })),
+  };
+}
+
+/* ---------------- Debts ---------------- */
+
+export interface DebtRow {
+  readonly partyId: string;
+  readonly name: string;
+  readonly phone: string | null;
+  readonly role: 'receivable' | 'payable';
+  readonly currency: Currency;
+  readonly balance: number;
+  /** Older than 60 days. */
+  readonly overdue: number;
+}
+
+/** What customers owe and what is owed to suppliers, per party and currency (the till's ageing reports). */
+export async function debts(db: Db, now: number): Promise<DebtRow[]> {
+  const r = await db.query(
+    `SELECT jl.party_id, p.name_ar, p.phone, a.role, jl.currency, jl.amount, jl.entry_date
+       FROM journal_lines jl JOIN accounts a ON a.id = jl.account_id JOIN parties p ON p.id = jl.party_id
+      WHERE a.role IN ('receivable','payable') AND jl.entry_date <= $1
+      ORDER BY jl.entry_date, jl.server_seq NULLS LAST, jl.id`,
+    [now],
+  );
+  const groups = new Map<string, { partyId: string; name: string; phone: string | null; role: 'receivable' | 'payable'; currency: Currency; lines: { amount: number; date: number }[] }>();
+  for (const x of r.rows) {
+    const key = `${x.role}|${x.party_id}|${x.currency}`;
+    let g = groups.get(key);
+    if (!g) {
+      g = { partyId: x.party_id as string, name: x.name_ar as string, phone: (x.phone as string | null) ?? null, role: x.role, currency: x.currency, lines: [] };
+      groups.set(key, g);
+    }
+    g.lines.push({ amount: n(x.amount), date: n(x.entry_date) });
+  }
+  const out: DebtRow[] = [];
+  for (const g of groups.values()) {
+    const aged = ageBalance(g.lines, g.role === 'receivable' ? 1 : -1, now);
+    if (aged) out.push({ partyId: g.partyId, name: g.name, phone: g.phone, role: g.role, currency: g.currency, balance: aged.balance, overdue: overdueOf(aged) });
+  }
+  return out.sort((a, b) => (a.role === b.role ? b.balance - a.balance : a.role === 'receivable' ? -1 : 1));
+}
+
+export interface StatementLine {
+  readonly date: number;
+  readonly number: string | null;
+  readonly type: string | null;
+  readonly memo: string | null;
+  readonly debit: number;
+  readonly credit: number;
+  readonly balance: number;
+}
+
+export interface PartyDetail {
+  readonly id: string;
+  readonly code: string;
+  readonly nameAr: string;
+  readonly nameEn: string | null;
+  readonly kind: 'customer' | 'supplier' | 'both';
+  readonly phone: string | null;
+  readonly creditLimitUsd: number | null;
+  /** One statement per ledger and currency the party has lines in; the newest `limit` lines, balance over all. */
+  readonly statements: { readonly role: 'receivable' | 'payable'; readonly currency: Currency; readonly closing: number; readonly lines: StatementLine[]; readonly more: boolean }[];
+}
+
+/** A party's statements with a running balance (the till's `partyStatement`). */
+export async function partyDetail(db: Db, id: string, limit = 50): Promise<PartyDetail | null> {
+  const pr = await db.query(`SELECT * FROM parties WHERE id = $1 AND deleted_at IS NULL`, [id]);
+  const p = pr.rows[0] as Record<string, unknown> | undefined;
+  if (!p) return null;
+  const lr = await db.query(
+    `SELECT a.role, jl.currency, jl.entry_date, jl.amount, d.number, d.type, COALESCE(jl.memo, je.memo) AS memo
+       FROM journal_lines jl
+       JOIN journal_entries je ON je.id = jl.entry_id
+       JOIN accounts a ON a.id = jl.account_id
+       LEFT JOIN documents d ON d.id = je.document_id
+      WHERE jl.party_id = $1 AND a.role IN ('receivable','payable')
+      ORDER BY jl.entry_date, jl.server_seq NULLS LAST, jl.id`,
+    [id],
+  );
+  const by = new Map<string, { role: 'receivable' | 'payable'; currency: Currency; lines: StatementLine[]; balance: number }>();
+  for (const x of lr.rows) {
+    const key = `${x.role}|${x.currency}`;
+    let s = by.get(key);
+    if (!s) {
+      s = { role: x.role, currency: x.currency, lines: [], balance: 0 };
+      by.set(key, s);
+    }
+    const amount = n(x.amount);
+    s.balance += amount;
+    s.lines.push({ date: n(x.entry_date), number: (x.number as string | null) ?? null, type: (x.type as string | null) ?? null, memo: (x.memo as string | null) ?? null, debit: amount > 0 ? amount : 0, credit: amount < 0 ? -amount : 0, balance: s.balance });
+  }
+  return {
+    id,
+    code: p.code as string,
+    nameAr: p.name_ar as string,
+    nameEn: (p.name_en as string | null) ?? null,
+    kind: p.kind as PartyDetail['kind'],
+    phone: (p.phone as string | null) ?? null,
+    creditLimitUsd: p.credit_limit_usd === null ? null : n(p.credit_limit_usd),
+    statements: [...by.values()]
+      .sort((a, b) => (a.role === b.role ? (a.currency === 'USD' ? -1 : 1) : a.role === 'receivable' ? -1 : 1))
+      .map((s) => ({ role: s.role, currency: s.currency, closing: s.balance, lines: s.lines.slice(-limit).reverse(), more: s.lines.length > limit })),
+  };
+}
+
+/* ---------------- Today ---------------- */
+
+export interface Today {
+  readonly day: string;
+  /** Null without the `sales` area. */
+  readonly sales: { readonly salesUsd: number; readonly invoices: number; readonly returns: number; readonly averageUsd: number | null; readonly creditUsd: number; readonly days: DaySales[] } | null;
+  /** Null without `costs` (and `sales`). */
+  readonly profit: { readonly profitUsd: number; readonly marginBps: number | null } | null;
+  /** Null without `stock`. */
+  readonly stock: { readonly low: number; readonly negative: number; readonly lowItems: { readonly id: string; readonly code: string; readonly name: string; readonly qtyE3: number; readonly minQtyE3: number }[] } | null;
+  /** Null without `debts`. */
+  readonly debts: { readonly receivables: Record<Currency, number>; readonly overdue: Record<Currency, number>; readonly customersOwing: number } | null;
+}
+
+/** The owner's "Today" (the till's Home screen), cut to the areas the user may see. */
+export async function today(db: Db, now: number, may: { sales: boolean; costs: boolean; stock: boolean; debts: boolean }): Promise<Today> {
+  const days = may.sales ? await salesByDay(db, now, 14) : [];
+  const t = days.at(-1) ?? null;
+  let profit: Today['profit'] = null;
+  if (may.sales && may.costs) {
+    const p = await dayProfit(db, now);
+    const profitUsd = p.sales - p.cost;
+    profit = { profitUsd, marginBps: p.sales ? Number(divRound(BigInt(profitUsd) * 10_000n, BigInt(p.sales), 'down')) : null };
+  }
+  let stock: Today['stock'] = null;
+  if (may.stock) {
+    const [low, neg] = await Promise.all([stockList(db, { filter: 'low', costs: false, limit: 1000 }), stockList(db, { filter: 'negative', costs: false, limit: 1000 })]);
+    stock = {
+      low: low.rows.length,
+      negative: neg.rows.length,
+      lowItems: low.rows
+        .map((r) => ({ id: r.id, code: r.code, name: r.nameAr, qtyE3: r.qtyE3, minQtyE3: r.minQtyE3 ?? 0 }))
+        .sort((a, b) => b.minQtyE3 - b.qtyE3 - (a.minQtyE3 - a.qtyE3))
+        .slice(0, 5),
+    };
+  }
+  let debtsOut: Today['debts'] = null;
+  if (may.debts) {
+    const rows = (await debts(db, now)).filter((r) => r.role === 'receivable');
+    const sum = (pick: (r: DebtRow) => number) => ({ USD: rows.filter((r) => r.currency === 'USD').reduce((a, r) => a + pick(r), 0), SYP: rows.filter((r) => r.currency === 'SYP').reduce((a, r) => a + pick(r), 0) });
+    debtsOut = { receivables: sum((r) => r.balance), overdue: sum((r) => r.overdue), customersOwing: new Set(rows.map((r) => r.partyId)).size };
+  }
+  const dayR = await db.query(`SELECT ${dayOf('$2::bigint', '$1')}::text AS day`, [SHOP_TZ, now]);
+  return {
+    day: dayR.rows[0].day as string,
+    sales: t
+      ? { salesUsd: t.salesUsd, invoices: t.invoices, returns: t.returns, averageUsd: t.invoices > 0 ? Number(divRound(BigInt(t.salesUsd), BigInt(t.invoices))) : null, creditUsd: t.creditUsd, days }
+      : null,
+    profit,
+    stock,
+    debts: debtsOut,
+  };
+}
+
+/* ---------------- Rates, devices, conflicts, settings ---------------- */
+
+export async function rates(db: Db, limit = 50) {
+  const r = await db.query(
     `SELECT r.rate_e4, r.effective_at, r.note, u.display_name FROM exchange_rates r LEFT JOIN users u ON u.id = r.set_by WHERE r.kind = 'single' ORDER BY r.effective_at DESC LIMIT $1`,
     [limit],
   );
-  return r.rows.map((x) => ({ rateE4: Number(x.rate_e4), at: Number(x.effective_at), note: x.note as string | null, by: x.display_name as string | null }));
+  return r.rows.map((x) => ({ rateE4: n(x.rate_e4), at: n(x.effective_at), note: x.note as string | null, by: x.display_name as string | null }));
 }
 
-export async function devices() {
-  const r = await getPool().query(`SELECT * FROM device_credentials ORDER BY code`);
+export async function devices(db: Db) {
+  const r = await db.query(`SELECT * FROM device_credentials ORDER BY code`);
   return r.rows.map((x) => ({
     deviceId: x.device_id as string,
     name: x.name as string,
     code: x.code as string,
-    lastSeenAt: x.last_seen_at === null ? null : Number(x.last_seen_at),
-    lastPushAt: x.last_push_at === null ? null : Number(x.last_push_at),
-    pending: Number(x.pending_reported),
-    revokedAt: x.revoked_at === null ? null : Number(x.revoked_at),
+    lastSeenAt: x.last_seen_at === null ? null : n(x.last_seen_at),
+    lastPushAt: x.last_push_at === null ? null : n(x.last_push_at),
+    pending: n(x.pending_reported),
+    revokedAt: x.revoked_at === null ? null : n(x.revoked_at),
     appVersion: x.app_version as string | null,
   }));
 }
 
-export async function conflicts() {
-  const r = await getPool().query(`SELECT kind, entity, entity_id, details, created_at, resolved_at FROM sync_conflicts ORDER BY created_at DESC LIMIT 200`);
-  return r.rows.map((x) => ({ kind: x.kind as string, entity: x.entity as string, entityId: x.entity_id as string, details: x.details as Record<string, unknown> | null, at: Number(x.created_at), resolved: x.resolved_at !== null }));
+export async function conflicts(db: Db) {
+  const r = await db.query(`SELECT kind, entity, entity_id, details, created_at, resolved_at FROM sync_conflicts ORDER BY created_at DESC LIMIT 200`);
+  return r.rows.map((x) => ({ kind: x.kind as string, entity: x.entity as string, entityId: x.entity_id as string, details: x.details as Record<string, unknown> | null, at: n(x.created_at), resolved: x.resolved_at !== null }));
 }
 
-export async function shopSettings(): Promise<{ sypUnit: 'new' | 'old'; name: string }> {
-  const r = await getPool().query(`SELECT key, value FROM settings WHERE key IN ('currency.sypUnit','shop.nameAr') AND deleted_at IS NULL`);
+export async function shopSettings(db: Db): Promise<{ sypUnit: 'new' | 'old'; name: string }> {
+  const r = await db.query(`SELECT key, value FROM settings WHERE key IN ('currency.sypUnit','shop.nameAr') AND deleted_at IS NULL`);
   const get = (k: string) => {
     const v = r.rows.find((x) => x.key === k)?.value as { v?: unknown } | undefined;
     return v && typeof v === 'object' && 'v' in v ? v.v : v;
