@@ -32,6 +32,7 @@ import { ean13CheckDigit } from '../src/shared/barcode/ean13';
 import { debts, findCode, itemDetail, partyDetail, rates, stockList, today } from '../../cloud/lib/queries';
 import { foldSql } from '../../cloud/lib/sqlparts';
 import { createManager, listLogins, LoginError, removeManager, setManagerAreas, setManagerPassword } from '../../cloud/lib/owners';
+import { resetShopData, shopSummary } from '../../cloud/scripts/reset-shop-data.mjs';
 
 const DB_URL = process.env.TEST_DATABASE_URL;
 const SCHEMA = 'cloud_dashboard_test';
@@ -235,4 +236,45 @@ describe.skipIf(!DB_URL)('owner dashboard against a till', () => {
     expect((await pool.query(`SELECT COUNT(*)::int AS n FROM auth_account WHERE user_id = $1`, [id])).rows[0].n).toBe(0);
     await pool.end();
   });
+
+  it('fresh start: the wipe script empties the shop, keeps the logins, and the next till starts at 1 (T78)', async () => {
+    const pool = await freshCloud(`${SCHEMA}_aux`);
+    await pool.query(`INSERT INTO auth_user (id, name, email, email_verified, role, username) VALUES ('own1', 'Aziz', 'azizadmin@owner.azizpos.invalid', true, 'owner', 'azizadmin')`);
+    await createManager(pool, { username: 'tester', name: 'T', password: 'long-enough-pw', areas: ['stock'] });
+
+    const upload = async (ctx: Awaited<ReturnType<typeof newShop>>['ctx']) => {
+      const auth: DeviceAuth = { deviceId: ctx.identity().deviceId, branchId: ctx.identity().branchId, code: ctx.identity().deviceCode };
+      const transport: Transport = { push: (req) => handlePush(pool, auth, req, Date.now()), pull: (since, limit) => handlePull(pool, auth, since, limit, Date.now()), snapshot: (q) => handleSnapshot(pool, q, Date.now()) };
+      const st = await new SyncEngine({ transport, store: createSyncStore(ctx), appVersion: 'test', now: () => Date.now() }).syncNow();
+      expect(st.state, st.lastError ?? '').toBe('idle');
+    };
+    // A test shop is uploaded, and a till is registered.
+    const test = await newShop();
+    saveItem(test.ctx, { code: 'X', nameAr: 'تجربة', units: [{ nameAr: 'قطعة', nameEn: 'Piece', factorE3: 1000, isBase: true, barcodes: [] }], prices: [] });
+    await upload(test.ctx);
+    await pool.query(`INSERT INTO device_credentials (device_id, branch_id, name, code, token_hash, created_at) VALUES ('d1', 'b', 'Mac', 'T1', 'h', 0)`);
+    const before = await shopSummary(pool);
+    expect(before).toMatchObject({ items: 1, tills: 1, managers: 1, owners: 1 });
+    expect(before.name).not.toBe('');
+    expect(before.changes).toBeGreaterThan(0);
+
+    const emptied = await resetShopData(pool, { removeManagers: false });
+    expect(emptied).toEqual(expect.arrayContaining(['items', 'documents', 'change_log', 'device_credentials', 'enrolment_codes', 'sync_conflicts', 'rate_limits']));
+    expect(emptied).not.toContain('auth_user');
+    expect(emptied).not.toContain('__migrations');
+    expect(await shopSummary(pool)).toEqual({ name: '', items: 0, parties: 0, documents: 0, changes: 0, tills: 0, managers: 1, owners: 1 });
+    // The migrations are still recorded, so the next deploy does not try to run them again.
+    expect((await pool.query(`SELECT COUNT(*)::int AS n FROM __migrations`)).rows[0].n).toBeGreaterThan(0);
+
+    // The real shop's till uploads from 1 again.
+    const real = await newShop();
+    await upload(real.ctx);
+    expect((await pool.query(`SELECT MIN(server_seq)::int AS s FROM change_log`)).rows[0].s).toBe(1);
+
+    // Removing the managers too keeps the owner.
+    await resetShopData(pool, { removeManagers: true });
+    expect(await shopSummary(pool)).toMatchObject({ managers: 0, owners: 1 });
+    await pool.end();
+  });
 });
+
