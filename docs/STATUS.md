@@ -65,6 +65,15 @@ _A new session resumes from this file. Keep it current._
   at that point (two branches both picked T44 once).
 
 ## Done since the last status
+- **Fresh-start script for the switch from testing (2026-12-20)**, DECISIONS T78, branch `cloud-reset-script`.
+  `pnpm --filter @azizpos/cloud reset-shop-data [--dry-run]` erases the shop from the cloud and keeps the dashboard
+  logins; typed confirmation with the shop's name. **Not run on production:** everything synced now is test data
+  (the developer Mac's till «معرض العزيز» was enrolled to try sync), to be erased when the owner installs the GitHub
+  release on the real laptop (docs/DEPLOYMENT.md §3a, PILOT_CHECKLIST). Tests: a new case in
+  `test/cloud-dashboard.test.ts` (a till uploads, the wipe empties 30 tables, logins and migrations stay, the next till's
+  change log starts at 1); the script itself was run in a simulated terminal on scratch data (dry run, wrong name →
+  nothing erased, right name → erased). A copy of the Mac till before enrolling is in
+  `~/Library/Application Support/AzizPOS/pre-enrol-backup-2026-12-20/`.
 - **Owner dashboard redesign: POS look, owner and manager logins, scan stock on the phone (2026-12-17)**, DECISIONS
   T76–T77, branch `dashboard-redesign` (on top of `ui-package`, T75). Mobile first (bottom tabs on the phone, the
   till's dark sidebar on wide screens), built from the shared `@azizpos/ui` look. New pages: Today (the till's Home),

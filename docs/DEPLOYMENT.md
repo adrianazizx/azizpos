@@ -90,6 +90,20 @@ connected to one Vercel project. Set up 2026-12-17:
 8. Test from the shop: open `https://azizpos.vercel.app/api/health` on the shop's own
    connection. `{"ok":true,…}` means the till will be able to sync from there.
 
+## 3a. Fresh start: erase test data from the cloud
+
+Once, before the shop starts for real (DECISIONS T78). Everything synced while testing is erased;
+the dashboard logins stay.
+
+1. Look first (erases nothing): `pnpm --filter @azizpos/cloud reset-shop-data --dry-run`.
+2. Erase: `pnpm --filter @azizpos/cloud reset-shop-data` in the Terminal itself (it asks for the
+   Neon **production** direct string, hidden, then for the shop's name exactly as shown). It
+   asks separately whether to remove manager logins too.
+3. Tills that were enrolled are refused from then on ("not enrolled"); erase their local data
+   or reinstall them. A till cannot upload its old history to the emptied cloud.
+4. On the shop's till: **New shop**, then Settings → Sync with a new enrolment code from Devices.
+   Later tills: **Join an existing shop**.
+
 ## 4. Tills
 
 1. Download the installer from the GitHub Release (or the CI artifact) and run it.

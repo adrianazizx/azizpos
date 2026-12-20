@@ -1,6 +1,8 @@
 # Pilot checklist
 
 ## Before the first day
+- [ ] Test data erased from the cloud (`reset-shop-data`, docs/DEPLOYMENT.md §3a) and the test tills erased or
+      reinstalled. The dashboard's Today, Stock and Debts are empty.
 - [ ] Vercel on **Pro**; Neon plan with a point-in-time restore window you are happy with.
 - [ ] `https://azizpos.vercel.app/api/health` shows `"ok":true` **from the shop's internet connection**.
       This decides whether the shop can reach Vercel at all; if it does not load, stop and choose another host.
