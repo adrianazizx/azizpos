@@ -65,6 +65,15 @@ _A new session resumes from this file. Keep it current._
   at that point (two branches both picked T44 once).
 
 ## Done since the last status
+- **Item search: Enter right after typing acts on the typed text (2026-12-22)**, branch `item-search-stale-enter`, no
+  new decision. The till's item search (Sale screen, purchase and other invoice lines, reports, label designer) searches
+  120 ms after typing stops; Enter in that gap took the highlighted row of the list still on screen from the text
+  before (the list for «زيت» showing, «شاي» typed and Enter: the oil went on the invoice), or found nothing, and the
+  "Enter again adds it as a new item" check (T69) could read that older list too. `ItemSearch` now remembers which
+  text the shown list answers; with an older list, Enter searches the typed text in the scan queue, after the exact
+  barcode, and acts on that (same fix as `PartyPicker` in PR #25). Scans were not affected (the exact barcode is
+  looked up first) and keep their order. New `e2e/item-search.spec.ts` (failed 3/3 before the fix, passes 5/5 with
+  `--repeat-each 5`).
 - **Price check by QR code (2026-12-22)**, DECISIONS T79, branch `qr-price-check`. The till's item form prints a
   price-check QR sticker (new label field `qr`, built-in template «رمز السعر QR 40×30», encoder `uqr`); a
   customer's phone camera opens `azizpos.vercel.app/p/<slug>`, which shows the retail price of the base unit in
