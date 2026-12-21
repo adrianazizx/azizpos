@@ -92,8 +92,10 @@ test('first run, login, sell, and stay offline', async () => {
   await page.keyboard.press('Enter');
   await expect(page.getByRole('button', { name: /أبو محمد/ })).toBeVisible();
   await page.keyboard.press('F3');
+  // The list shows «أبو محمد»; a name typed and Enter at once, before the search for it answers,
+  // must act on that name, not on the list still on screen (CI's slower machine hit that gap).
+  await expect(page.getByRole('dialog').getByRole('button', { name: /أبو محمد/ })).toBeVisible();
   await page.getByPlaceholder('ابحث بالاسم أو الرمز أو الهاتف').fill('أم علي');
-  await expect(page.getByRole('button', { name: /إضافة «أم علي» كزبون جديد/ })).toBeVisible();
   await page.keyboard.press('Enter');
   await expect(page.getByLabel('الاسم', { exact: true })).toHaveValue('أم علي');
   await page.keyboard.press('Enter');
