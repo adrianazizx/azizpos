@@ -65,6 +65,15 @@ _A new session resumes from this file. Keep it current._
   at that point (two branches both picked T44 once).
 
 ## Done since the last status
+- **Item search: Enter right after typing acts on the typed text (2026-12-22)**, branch `item-search-stale-enter`, no
+  new decision. The till's item search (Sale screen, purchase and other invoice lines, reports, label designer) searches
+  120 ms after typing stops; Enter in that gap took the highlighted row of the list still on screen from the text
+  before (the list for «زيت» showing, «شاي» typed and Enter: the oil went on the invoice), or found nothing, and the
+  "Enter again adds it as a new item" check (T69) could read that older list too. `ItemSearch` now remembers which
+  text the shown list answers; with an older list, Enter searches the typed text in the scan queue, after the exact
+  barcode, and acts on that (same fix as `PartyPicker` in PR #25). Scans were not affected (the exact barcode is
+  looked up first) and keep their order. New `e2e/item-search.spec.ts` (failed 3/3 before the fix, passes 5/5 with
+  `--repeat-each 5`).
 - **Owner dashboard redesign: POS look, owner and manager logins, scan stock on the phone (2026-12-17)**, DECISIONS
   T76–T77, branch `dashboard-redesign` (on top of `ui-package`, T75). Mobile first (bottom tabs on the phone, the
   till's dark sidebar on wide screens), built from the shared `@azizpos/ui` look. New pages: Today (the till's Home),

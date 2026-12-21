@@ -46,21 +46,26 @@ export function ItemSearch({ onPick, onNotFound, onCreate, placeholder, autoFocu
   const { fmt } = useApp();
   const [q, setQ] = useState('');
   const [hits, setHits] = useState<ItemHit[]>([]);
+  /** The text the shown hits answer; until the search for `q` answers (120 ms) they belong to an older one. */
+  const [hitsFor, setHitsFor] = useState('');
   const [sel, setSel] = useState(0);
   const [open, setOpen] = useState(false);
   /** The text of a scan that matched nothing: the box stays red until it changes. */
   const [missing, setMissing] = useState<string | null>(null);
   const own = useRef<HTMLInputElement>(null);
   const ref = inputRef ?? own;
+  const search = (query: string) => call<ItemHit[]>('catalog.search', { query, limit: 30, priceLevelId: priceLevelId ?? null });
 
   useEffect(() => {
     if (q.trim().length < 2) {
       setHits([]);
+      setHitsFor(q);
       return;
     }
     const h = setTimeout(() => {
-      void call<ItemHit[]>('catalog.search', { query: q, limit: 30, priceLevelId: priceLevelId ?? null }).then((r) => {
+      void search(q).then((r) => {
         setHits(r);
+        setHitsFor(q);
         setSel(0);
         setOpen(true);
       });
@@ -86,19 +91,27 @@ export function ItemSearch({ onPick, onNotFound, onCreate, placeholder, autoFocu
   // Scanners type very fast: take the text and clear the box at once, then process scans
   // strictly in order so no scan is lost or reordered while a lookup is still running.
   const queue = useRef<Promise<void>>(Promise.resolve());
+  // Enter right after typing, before the search for the text answers, must not act on the older list
+  // still on screen: then the text is searched in the queue, after the exact barcode, and decides.
   const enter = () => {
-    const text = q.trim();
+    const typed = q;
+    const text = typed.trim();
     if (!text) return;
-    if (onCreate && missing === q && hits.length === 0) return create(text);
-    const highlighted = hits[sel];
+    const shown = hitsFor === typed ? hits : null;
+    const again = !!onCreate && missing === typed; // Enter again on a text that found nothing adds it (T69)
+    if (again && shown?.length === 0) return create(text);
     setQ('');
     setHits([]);
     setOpen(false);
     queue.current = queue.current.then(async () => {
       const exact = await call<{ itemId: string; unitId: string }[]>('catalog.barcode', { code: text });
-      if (exact.length === 1 && exact[0]) onPick(exact[0]);
-      else if (highlighted) onPick({ itemId: highlighted.id });
-      else {
+      if (exact.length === 1 && exact[0]) return onPick(exact[0]);
+      const hit = shown ? shown[sel] : (await search(typed))[0];
+      if (hit) onPick({ itemId: hit.id });
+      else if (again) {
+        setMissing(null);
+        onCreate?.(text);
+      } else {
         // Nothing matched: give the text back (selected, so the next scan replaces it) and say so.
         setQ(text);
         setMissing(text);
