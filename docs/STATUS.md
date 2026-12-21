@@ -2,7 +2,7 @@
 
 _A new session resumes from this file. Keep it current._
 
-**Mode:** one-shot build (DECISIONS D13). Last updated 2026-12-17.
+**Mode:** one-shot build (DECISIONS D13). Last updated 2026-12-22.
 
 ## Built and verified on the developer Mac
 - Money and currency core: E1–E8 (with owner adjustments), 100% coverage of `money/**`, property
@@ -65,6 +65,24 @@ _A new session resumes from this file. Keep it current._
   at that point (two branches both picked T44 once).
 
 ## Done since the last status
+- **Price check by QR code (2026-12-22)**, DECISIONS T79, branch `qr-price-check`. The till's item form prints a
+  price-check QR sticker (new label field `qr`, built-in template «رمز السعر QR 40×30», encoder `uqr`); a
+  customer's phone camera opens `azizpos.vercel.app/p/<slug>`, which shows the retail price of the base unit in
+  SYP only, as the till charges it today, with no login. The dashboard's Scan tab is now Price check (one box for
+  name, code, barcode or label link) and the item page shows every price in SYP and USD. Tests: `pricecheck.test.ts`
+  (link round trip), `labels.test.ts` (shared and service: QR sizing, sticker, templates, link per till address),
+  `scanner.test.ts` (the phone's ZXing decoder reads the till's QR back to the item), `cloud-dashboard.test.ts`
+  (the customer price and both-currency prices equal the till's `priceCart` for USD and SYP prices; missing,
+  inactive and unpriced items), `cloud-enrol.test.ts` (retail level id), Playwright in Chrome (customer page without
+  login shows SYP only; typed name, label link and code on Price check) and in Electron (`e2e/labels.spec.ts`: the
+  item form's button, the QR preview, the not-enrolled warning). Found on CI and fixed: the dashboard browser test
+  failed from 21:00 UTC (Damascus is already on the next day, so the till's 09:00 UTC sales were not "today"); the
+  test sales are now never in the future, and after 21:00 UTC the test finds them on the Sales page. Also found on
+  CI and fixed (a real till bug): in the customer picker, Enter pressed right after typing a name, before its search
+  answered, picked the top row of the list still on screen (e.g. «أبو محمد») instead of acting on the typed name; it
+  now searches the typed name first (`PartyPicker`, `components/pickers.tsx`; `e2e/app.spec.ts` presses Enter at
+  once with the old list showing). Not verified: a printed sticker scanned by a real
+  phone camera from a real label printer; the page on the production domain (after merge).
 - **Owner dashboard redesign: POS look, owner and manager logins, scan stock on the phone (2026-12-17)**, DECISIONS
   T76–T77, branch `dashboard-redesign` (on top of `ui-package`, T75). Mobile first (bottom tabs on the phone, the
   till's dark sidebar on wide screens), built from the shared `@azizpos/ui` look. New pages: Today (the till's Home),

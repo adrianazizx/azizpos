@@ -1,7 +1,8 @@
 /**
  * Barcode labels through the Arabic UI: generate a barcode in the item form, open the print
- * dialog (template, preview, quantity), change the template in the designer, and the label
- * settings. Nothing is printed. Screenshots go to test-results/labels/*.png.
+ * dialog (template, preview, quantity), change the template in the designer, the label settings,
+ * and the price-check QR sticker from the item form (T79). Nothing is printed. Screenshots go to
+ * test-results/labels/*.png.
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -117,6 +118,22 @@ test('generate a barcode, print dialog, template designer, label settings', asyn
   await expect(page.getByText('قوالب الملصقات')).toBeVisible();
   await page.getByText('قوالب الملصقات').scrollIntoViewIfNeeded();
   await shot('05-settings-printing');
+
+  // The item form prints the customer price-check QR sticker (T79); this till is not enrolled, so it says the page will not know the item yet.
+  await page.getByRole('button', { name: 'المواد', exact: true }).first().click();
+  await page.getByText('زيت زيتون بكر ممتاز ١ لتر').first().click();
+  await page.getByRole('button', { name: 'حفظ وطباعة رمز السعر' }).click();
+  const qr = page.getByRole('dialog', { name: 'طباعة ملصقات' });
+  await expect(qr.getByRole('combobox').first()).toHaveValue('label-price-qr');
+  await expect(qr.getByText('هذا الجهاز غير متصل بالسحابة')).toBeVisible();
+  await expect(qr.frameLocator('iframe').locator('.qr svg')).toBeVisible();
+  await expect(qr.frameLocator('iframe').getByText('امسح الرمز لمعرفة السعر')).toBeVisible();
+  await shot('06-price-qr-dialog');
+  await qr.getByRole('button', { name: 'تعديل القالب' }).click();
+  const qrDesigner = page.getByRole('dialog', { name: 'تصميم الملصق' });
+  await expect(qrDesigner.getByRole('button', { name: 'رمز السعر QR', exact: true })).toBeVisible();
+  await shot('07-price-qr-designer');
+  await page.keyboard.press('Escape');
 
   expect(errors).toEqual([]);
 });

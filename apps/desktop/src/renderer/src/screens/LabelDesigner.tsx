@@ -16,6 +16,7 @@ import {
   type LabelItemData,
   type LabelTemplate,
 } from '../../../shared/labels';
+import { qrLayout } from '../../../shared/barcode/qr';
 import { call } from '../api';
 import { useApp } from '../state';
 import { Callout, Check, Dialog, Field, Segmented, useAction } from '../components/ui';
@@ -126,6 +127,7 @@ export function LabelDesigner({ template, sample, onClose, onSaved }: { template
   const px = (tenths: number) => (tenths / 10) * scale;
   const html = useMemo(() => labelHtml(tpl, d, fmt, dpi), [tpl, d, fmt, dpi]);
   const tooWide = (el: LabelElement) => el.field === 'barcode' && !barcodeLayout(d.barcode, el.w, dpi).fits;
+  const qrTooSmall = (el: LabelElement) => el.field === 'qr' && !!d.priceCheckUrl && !qrLayout(d.priceCheckUrl, el.w, el.h, dpi).fits;
 
   const down = (e: ReactPointerEvent<HTMLElement>, el: LabelElement, mode: Drag['mode']) => {
     if (e.button !== 0) return;
@@ -167,7 +169,7 @@ export function LabelDesigner({ template, sample, onClose, onSaved }: { template
     }, t('common.saved'));
 
   const aligns: LabelAlign[] = fmt.lang === 'ar' ? ['right', 'center', 'left'] : ['left', 'center', 'right'];
-  const isText = selected && selected.field !== 'barcode';
+  const isText = selected && selected.field !== 'barcode' && selected.field !== 'qr';
 
   return (
     <Dialog
@@ -205,7 +207,7 @@ export function LabelDesigner({ template, sample, onClose, onSaved }: { template
             <span className="label">{t('labels.add')}</span>
             <div className="grid grid-cols-2 gap-1.5">
               {LABEL_FIELDS.map((f) => (
-                <button key={f} className="btn btn-sm justify-start" onClick={() => add(f)}><Icon name={f === 'barcode' ? 'scan' : f === 'price' ? 'tag' : 'plus'} />{fieldName(f)}</button>
+                <button key={f} className="btn btn-sm justify-start" onClick={() => add(f)}><Icon name={f === 'barcode' ? 'scan' : f === 'qr' ? 'grid' : f === 'price' ? 'tag' : 'plus'} />{fieldName(f)}</button>
               ))}
             </div>
           </div>
@@ -229,12 +231,13 @@ export function LabelDesigner({ template, sample, onClose, onSaved }: { template
                 {isText && <Field label={t('labels.prefix')}><input className="input input-sm" maxLength={60} placeholder={t('labels.prefixHint')} value={selected.prefix} onChange={(e) => update(selected.id, { prefix: e.target.value })} /></Field>}
                 {selected.field === 'barcode' && <Check label={t('labels.showDigits')} checked={!!selected.showDigits} onChange={(v) => update(selected.id, { showDigits: v })} />}
                 {tooWide(selected) && <Callout tone="amber">{t('labels.barcodeTooLong')}</Callout>}
-                <div className="grid grid-cols-2 gap-2">
+                {qrTooSmall(selected) && <Callout tone="amber">{t('labels.qrTooSmall')}</Callout>}
+                {selected.field !== 'qr' && <div className="grid grid-cols-2 gap-2">
                   <Field label={t('labels.fontSize')}>
                     <input className="input input-sm num text-center" type="number" min={LABEL_LIMITS.minFont} max={LABEL_LIMITS.maxFont} value={selected.fontPt} onChange={(e) => update(selected.id, { fontPt: clamp(Math.trunc(Number(e.target.value) || LABEL_LIMITS.minFont), LABEL_LIMITS.minFont, LABEL_LIMITS.maxFont) })} />
                   </Field>
                   <div className="flex items-end pb-2"><Check label={t('labels.bold')} checked={selected.bold} onChange={(v) => update(selected.id, { bold: v })} /></div>
-                </div>
+                </div>}
                 <div>
                   <span className="label">{t('labels.align')}</span>
                   <Segmented size="sm" className="w-full" value={selected.align} onChange={(v) => update(selected.id, { align: v })} options={aligns.map((a) => [a, t(`labels.${a}`)])} />
@@ -283,7 +286,7 @@ export function LabelDesigner({ template, sample, onClose, onSaved }: { template
               />
               {tpl.elements.map((el) => {
                 const on = el.id === sel;
-                const bad = tooWide(el);
+                const bad = tooWide(el) || qrTooSmall(el);
                 return (
                   <div
                     key={el.id}

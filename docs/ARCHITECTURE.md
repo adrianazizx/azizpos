@@ -29,8 +29,9 @@
 * `apps/desktop` — Electron. `src/main/services/*` hold the business operations; `src/main/repo/`
   is the only writer of synced tables; `src/main/ipc/handlers.ts` is the only API the screens see.
 * `apps/cloud` — Next.js App Router: thin route handlers over `@azizpos/sync/server`, and the owner
-  dashboard (mobile first, owner and manager logins, camera scanning; DECISIONS T76–T77) reading Postgres
-  directly: read-only for shop data, writes only device credentials and dashboard logins.
+  dashboard (mobile first, owner and manager logins, camera scanning and price check; DECISIONS T76–T77, T79)
+  reading Postgres directly: read-only for shop data, writes only device credentials and dashboard logins. One
+  public page, `/p/<slug>`, shows a customer the retail price of one item in SYP (T79).
 
 ## Writing data on the till
 

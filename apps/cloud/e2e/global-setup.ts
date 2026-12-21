@@ -16,6 +16,11 @@ export default async function globalSetup(): Promise<void> {
     const id = crypto.randomUUID();
     await pool.query(`INSERT INTO auth_user (id, name, email, email_verified, role, username, display_username) VALUES ($1, 'E2E Owner', 'e2e.owner@owner.azizpos.invalid', true, 'owner', 'e2e.owner', 'e2e.owner')`, [id]);
     await pool.query(`INSERT INTO auth_account (id, account_id, provider_id, user_id, password) VALUES ($1, $2, 'credential', $2, $3)`, [crypto.randomUUID(), id, await hashPassword(password)]);
+    // The till's sales are at 09:00 UTC; from 21:00 UTC the shop (Damascus) is already on the next day.
+    const day = await pool.query(
+      `SELECT (to_timestamp(MAX(doc_date) / 1000.0) AT TIME ZONE 'Asia/Damascus')::date = (now() AT TIME ZONE 'Asia/Damascus')::date AS today FROM documents WHERE type = 'sales_invoice'`,
+    );
+    process.env.E2E_SALES_TODAY = day.rows[0]?.today ? '1' : '';
     const carton = await pool.query(`SELECT b.barcode, b.item_id FROM barcodes b JOIN item_units u ON u.id = b.unit_id WHERE NOT u.is_base LIMIT 1`);
     process.env.E2E_OWNER_PASSWORD = password;
     process.env.E2E_MANAGER_PASSWORD = crypto.randomBytes(18).toString('base64url');
