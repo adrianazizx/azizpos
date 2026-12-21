@@ -46,6 +46,7 @@ export function Catalog() {
   const [editing, setEditing] = useState<string | 'new' | null>(null);
   const [cats, setCats] = useState(false);
   const [labels, setLabels] = useState<string[]>([]);
+  const [labelsQr, setLabelsQr] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [costs, setCosts] = useState<Map<string, CostSummary>>(new Map());
   const retail = String(settings?.shop['sales.defaultPriceLevelId'] ?? '');
@@ -93,7 +94,7 @@ export function Catalog() {
           {selected.size > 0 && (
             <>
               <span className="text-[13px] text-ink-500">{t('catalog.selected', { n: selected.size })}</span>
-              <button className="btn" onClick={() => setLabels([...selected])}><Icon name="printer" />{t('catalog.labels')}</button>
+              <button className="btn" onClick={() => { setLabelsQr(false); setLabels([...selected]); }}><Icon name="printer" />{t('catalog.labels')}</button>
             </>
           )}
           {can('catalog.edit') && <button className="btn" onClick={() => setCats(true)}><Icon name="grid" />{t('catalog.categories')}</button>}
@@ -154,9 +155,9 @@ export function Catalog() {
           </table>
         )}
       </div>
-      {editing && <ItemEditor key={editing} id={editing === 'new' ? null : editing} useExisting={{ label: t('catalog.openThisItem'), onUse: (itemId) => setEditing(itemId) }} onClose={() => setEditing(null)} onSaved={(savedId, printLabel) => { setEditing(null); load(); if (printLabel) setLabels([savedId]); }} />}
+      {editing && <ItemEditor key={editing} id={editing === 'new' ? null : editing} useExisting={{ label: t('catalog.openThisItem'), onUse: (itemId) => setEditing(itemId) }} onClose={() => setEditing(null)} onSaved={(savedId, print) => { setEditing(null); load(); if (print) { setLabelsQr(print === 'qr'); setLabels([savedId]); } }} />}
       {cats && <CategoriesDialog onClose={() => setCats(false)} />}
-      {labels.length > 0 && <LabelsDialog items={labels.map((itemId) => ({ itemId }))} onClose={() => setLabels([])} />}
+      {labels.length > 0 && <LabelsDialog items={labels.map((itemId) => ({ itemId }))} priceQr={labelsQr} onClose={() => setLabels([])} />}
     </div>
   );
 }
@@ -175,7 +176,7 @@ interface UnitDraft {
  * category ("3-0001") and can still be typed over. Barcodes another item already has are shown
  * with that item, and `useExisting` offers it instead (on Purchases: put it on the invoice) (T69).
  */
-export function ItemEditor({ id, onClose, onSaved, initial, useExisting }: { id: string | null; onClose: () => void; onSaved: (id: string, printLabel?: boolean) => void; initial?: { barcode?: string; nameAr?: string }; useExisting?: { label: string; onUse: (itemId: string, unitId: string) => void } }) {
+export function ItemEditor({ id, onClose, onSaved, initial, useExisting }: { id: string | null; onClose: () => void; onSaved: (id: string, print?: 'label' | 'qr') => void; initial?: { barcode?: string; nameAr?: string }; useExisting?: { label: string; onUse: (itemId: string, unitId: string) => void } }) {
   const { t } = useTranslation();
   const { fmt, can, settings } = useApp();
   const act = useAction();
@@ -214,7 +215,7 @@ export function ItemEditor({ id, onClose, onSaved, initial, useExisting }: { id:
     if (can('cost.view')) void call<ItemCostDetail>('costs.item', { id }).then(setCost);
   }, [id, fmt]);
 
-  const save = (printLabel = false) =>
+  const save = (print?: 'label' | 'qr') =>
     act(async () => {
       const item = {
         id,
@@ -239,7 +240,7 @@ export function ItemEditor({ id, onClose, onSaved, initial, useExisting }: { id:
       };
       const savedId = await withApproval((tok) => call<string>('catalog.save', { item, approvalToken: tok.approvalToken ?? null }));
       if (id) forgetItem(id);
-      onSaved(savedId, printLabel);
+      onSaved(savedId, print);
     }, t('common.saved'));
 
   const generate = (i: number) =>
@@ -301,7 +302,8 @@ export function ItemEditor({ id, onClose, onSaved, initial, useExisting }: { id:
             {id && <button className="btn btn-ghost me-auto !text-red-600 hover:!bg-red-50" onClick={() => void remove()}><Icon name="trash" />{t('common.delete')}</button>}
             {isNew && !f.categoryId && <span className="me-auto text-xs text-ink-500">{t('catalog.categoryFirst')}</span>}
             <button className="btn" onClick={onClose}>{t('common.cancel')}</button>
-            <button className="btn" disabled={blocked} onClick={() => void save(true)}><Icon name="printer" />{t('labels.saveAndPrint')}</button>
+            <button className="btn" disabled={blocked} onClick={() => void save('qr')}><Icon name="grid" />{t('labels.saveAndPrintQr')}</button>
+            <button className="btn" disabled={blocked} onClick={() => void save('label')}><Icon name="printer" />{t('labels.saveAndPrint')}</button>
             <button className="btn btn-primary min-w-28" disabled={blocked} onClick={() => void save()}><Icon name="check" />{t('common.save')}</button>
           </>
         )

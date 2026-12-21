@@ -5,12 +5,13 @@
 import { z } from 'zod';
 import { and, asc, eq, isNull } from 'drizzle-orm';
 import { barcodes, categories, itemUnits, items } from '@azizpos/db/sqlite';
-import { formatScaled } from '@azizpos/core';
-import { DEFAULT_LABEL_TEMPLATES, LABEL_FIELDS, LABEL_LIMITS, type LabelItemData, type LabelTemplate } from '../../shared/labels';
+import { formatScaled, priceCheckUrl } from '@azizpos/core';
+import { effectiveLabelTemplates, LABEL_FIELDS, LABEL_LIMITS, type LabelItemData, type LabelTemplate } from '../../shared/labels';
+import { DEFAULT_API_URL } from '../../shared/cloud';
 import type { AppContext } from './context';
 import { AppError, assert } from './errors';
 import { findPrice, listPriceLevels } from './catalog';
-import { getShopSettings, setShopSetting } from './settings';
+import { getDeviceSettings, getShopSettings, setShopSetting } from './settings';
 
 const L = LABEL_LIMITS;
 
@@ -47,10 +48,10 @@ export const labelTemplateSchema = z
     });
   });
 
-/** The saved templates (never empty) and the default one. */
+/** The saved templates (never empty, with a price-check QR sticker: T79) and the default one. */
 export function labelTemplates(ctx: AppContext): { templates: readonly LabelTemplate[]; defaultId: string } {
   const s = getShopSettings(ctx);
-  const templates = s['labels.templates'].length > 0 ? s['labels.templates'] : DEFAULT_LABEL_TEMPLATES;
+  const templates = effectiveLabelTemplates(s['labels.templates']);
   const defaultId = templates.some((t) => t.id === s['labels.defaultTemplateId']) ? s['labels.defaultTemplateId'] : (templates[0] as LabelTemplate).id;
   return { templates, defaultId };
 }
@@ -133,6 +134,8 @@ export function labelItemData(ctx: AppContext, itemId: string, unitId?: string |
     unitFactor: unit.isBase ? null : qtyText(unit.factorE3),
     category: category && !category.deletedAt ? pick(category) : null,
     notes: item.notes,
+    // The cloud this till syncs with; the public address until it is enrolled (src/shared/cloud.ts).
+    priceCheckUrl: priceCheckUrl(getDeviceSettings(ctx).apiUrl ?? DEFAULT_API_URL, item.id),
     prices,
     defaultPriceLevelId: s['sales.defaultPriceLevelId'],
     shopName: lang === 'en' && s['shop.nameEn'] ? s['shop.nameEn'] : s['shop.nameAr'],

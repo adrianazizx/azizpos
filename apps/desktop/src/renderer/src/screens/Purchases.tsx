@@ -43,6 +43,7 @@ export function Purchases() {
   // that found nothing becomes its barcode (or its name), and the saved item goes on the invoice.
   const [creating, setCreating] = useState<string | null>(null);
   const [labels, setLabels] = useState<string[]>([]);
+  const [labelsQr, setLabelsQr] = useState(false);
   const canCreate = kind === 'purchase' && can('catalog.edit');
   const addItem = (itemId: string, unitId?: string) =>
     act(async () => {
@@ -165,13 +166,16 @@ export function Purchases() {
           initial={looksLikeBarcode(creating) ? { barcode: latinDigits(creating.trim()) } : { nameAr: creating.trim() }}
           useExisting={{ label: t('purchases.useThisItem'), onUse: (itemId, unitId) => void addItem(itemId, unitId) }}
           onClose={() => setCreating(null)}
-          onSaved={(savedId, printLabel) => {
+          onSaved={(savedId, print) => {
             void addItem(savedId);
-            if (printLabel) setLabels([savedId]);
+            if (print) {
+              setLabelsQr(print === 'qr');
+              setLabels([savedId]);
+            }
           }}
         />
       )}
-      {labels.length > 0 && <LabelsDialog items={labels.map((itemId) => ({ itemId }))} onClose={() => setLabels([])} />}
+      {labels.length > 0 && <LabelsDialog items={labels.map((itemId) => ({ itemId }))} priceQr={labelsQr} onClose={() => setLabels([])} />}
       {pick && <PartyPicker kind="supplier" onClose={() => setPick(false)} onPick={(p) => { setSupplier(p); setPick(false); }} />}
     </div>
   );

@@ -9,7 +9,7 @@ import { createEnrolmentCode } from '@azizpos/sync/server';
 import { getAuth } from '@/lib/auth';
 import { getPool } from '@/lib/db';
 import { requireOwner, requirePerm } from '@/lib/session';
-import { findCode } from '@/lib/queries';
+import { findCode, stockList } from '@/lib/queries';
 import { createManager, LoginError, removeManager, setManagerAreas, setManagerPassword } from '@/lib/owners';
 import { AREAS } from '@/lib/perms';
 
@@ -43,14 +43,23 @@ export async function newEnrolmentCode(_prev: { code: string | null }, formData:
 
 /* ---------------- Scan ---------------- */
 
-/** A scanned or typed code: where its item page is, or not found. */
-export async function lookupCode(code: string): Promise<{ href: string } | { notFound: true }> {
+/**
+ * Price check (T79): where a scanned or typed code leads. A shelf label's QR link, a barcode or an
+ * exact item code opens the item. Typed text with no exact hit is searched like the stock list
+ * (name, code prefix, barcode): one match opens it, several open the list, none is not found.
+ */
+export async function lookupCode(code: string, typed = false): Promise<{ href: string } | { notFound: true }> {
   await requirePerm('stock');
-  const c = z.string().trim().min(1).max(64).safeParse(code);
+  const c = z.string().trim().min(1).max(200).safeParse(code);
   if (!c.success) return { notFound: true };
-  const hit = await findCode(getPool(), c.data);
-  if (!hit) return { notFound: true };
-  return { href: `/items/${encodeURIComponent(hit.itemId)}${hit.unitId ? `?unit=${encodeURIComponent(hit.unitId)}` : ''}` };
+  const db = getPool();
+  const hit = await findCode(db, c.data);
+  if (hit) return { href: `/items/${encodeURIComponent(hit.itemId)}${hit.unitId ? `?unit=${encodeURIComponent(hit.unitId)}` : ''}` };
+  if (!typed) return { notFound: true };
+  const q = c.data.slice(0, 64);
+  const { rows } = await stockList(db, { q, costs: false, limit: 2 });
+  if (rows.length === 1) return { href: `/items/${encodeURIComponent(rows[0]!.id)}` };
+  return rows.length > 1 ? { href: `/stock?${new URLSearchParams({ q }).toString()}` } : { notFound: true };
 }
 
 /* ---------------- Logins (owner only) ---------------- */

@@ -7,7 +7,11 @@
  * Every function takes the database as its first argument (tests pass their own pool).
  */
 import type { Pool } from 'pg';
-import { ageBalance, averageUnitCost, costPerBaseUnit, divRound, normalizeDigits, overdueOf, priceVsCost, searchTokens, type PriceVsCost } from '@azizpos/core';
+import {
+  ageBalance, averageUnitCost, costPerBaseUnit, DEFAULT_PRICE_ROUNDING, divRound, itemIdFromPriceCheck, normalizeDigits, overdueOf, priceVsCost, searchTokens, sellingUnitPrice,
+  type PriceRounding, type PriceVsCost, type UnitAmount,
+} from '@azizpos/core';
+import { RETAIL_PRICE_LEVEL_ID } from '@azizpos/db/constants';
 import { dayOf, foldSql, LINE_USD, SHOP_TZ, SIGN } from './sqlparts';
 
 export type Db = Pick<Pool, 'query'>;
@@ -133,8 +137,16 @@ export async function stockList(db: Db, opts: { q?: string; filter?: StockFilter
   return { rows, valueUsd };
 }
 
-/** A scanned or typed code: the barcode's item and unit, else an item with exactly that code. */
+/**
+ * A scanned or typed code: a shelf label's price-check link (T79), else the barcode's item and
+ * unit, else an item with exactly that code.
+ */
 export async function findCode(db: Db, code: string): Promise<{ itemId: string; unitId: string | null } | null> {
+  const linked = itemIdFromPriceCheck(code);
+  if (linked) {
+    const r = await db.query(`SELECT id FROM items WHERE id = $1 AND deleted_at IS NULL`, [linked]);
+    return r.rows[0] ? { itemId: linked, unitId: null } : null;
+  }
   const c = normalizeDigits(code.trim());
   if (!c) return null;
   const b = await db.query(
@@ -164,6 +176,9 @@ export interface ItemPrice {
   readonly levelEn: string;
   readonly currency: Currency;
   readonly priceE4: number;
+  /** The price in each currency at the rate, as the till charges it on a sale in that currency; null without a rate. */
+  readonly syp: UnitAmount | null;
+  readonly usd: UnitAmount | null;
   /** Against last and average cost, for users who may see costs. */
   readonly vsCost: PriceVsCost | null;
 }
@@ -181,12 +196,20 @@ export interface ItemDetail {
   readonly stock: { readonly warehouseId: string; readonly nameAr: string; readonly nameEn: string; readonly qtyE3: number }[];
   readonly qtyE3: number;
   readonly prices: ItemPrice[];
+  /** The retail (default level) price of the base unit, what a customer's scan shows in SYP; null when it has none. */
+  readonly retail: { readonly syp: UnitAmount | null; readonly usd: UnitAmount | null } | null;
   /** Null for users who may not see costs. USD e4 per base unit; value in USD cents. */
   readonly costs: { readonly lastE4: number | null; readonly lastDate: number | null; readonly avgE4: number; readonly valueUsd: number } | null;
   readonly movements: { readonly date: number; readonly qtyE3: number; readonly number: string | null; readonly type: string; readonly warehouseAr: string | null }[];
 }
 
-export async function itemDetail(db: Db, id: string, opts: { costs: boolean; rateE4: number | null }): Promise<ItemDetail | null> {
+export async function itemDetail(
+  db: Db,
+  id: string,
+  opts: { costs: boolean; rateE4: number | null; priceRounding?: PriceRounding; retailLevelId?: string },
+): Promise<ItemDetail | null> {
+  const rounding = opts.priceRounding ?? DEFAULT_PRICE_ROUNDING;
+  const retailLevelId = opts.retailLevelId ?? RETAIL_PRICE_LEVEL_ID;
   const ir = await db.query(
     `SELECT i.*, c.name_ar AS category_ar FROM items i LEFT JOIN categories c ON c.id = i.category_id WHERE i.id = $1 AND i.deleted_at IS NULL`,
     [id],
@@ -250,8 +273,11 @@ export async function itemDetail(db: Db, id: string, opts: { costs: boolean; rat
       costs && (price.currency === 'USD' || opts.rateE4)
         ? priceVsCost({ price, rateE4: opts.rateE4 ?? 0, factorE3: factorOf.get(p.unit_id as string) ?? 1000, lastBaseE4: costs.lastE4, avgBaseE4: costs.avgE4 || null })
         : null;
-    return { unitId: p.unit_id as string, levelId: p.price_level_id as string, levelAr: p.name_ar as string, levelEn: p.name_en as string, currency: price.currency, priceE4: price.e4, vsCost };
+    const both = bothCurrencies(price, opts.rateE4, rounding);
+    return { unitId: p.unit_id as string, levelId: p.price_level_id as string, levelAr: p.name_ar as string, levelEn: p.name_en as string, currency: price.currency, priceE4: price.e4, syp: both.SYP, usd: both.USD, vsCost };
   });
+  const baseId = units.find((u) => u.isBase)?.id;
+  const retail = prices.find((p) => p.unitId === baseId && p.levelId === retailLevelId);
   return {
     id,
     code: it.code as string,
@@ -265,6 +291,7 @@ export async function itemDetail(db: Db, id: string, opts: { costs: boolean; rat
     stock,
     qtyE3,
     prices,
+    retail: retail ? { syp: retail.syp, usd: retail.usd } : null,
     costs,
     movements: mr.rows.map((m) => ({ date: n(m.doc_date), qtyE3: n(m.qty_e3), number: (m.number as string | null) ?? null, type: m.type as string, warehouseAr: (m.warehouse as string | null) ?? null })),
   };
@@ -456,11 +483,86 @@ export async function conflicts(db: Db) {
   return r.rows.map((x) => ({ kind: x.kind as string, entity: x.entity as string, entityId: x.entity_id as string, details: x.details as Record<string, unknown> | null, at: n(x.created_at), resolved: x.resolved_at !== null }));
 }
 
-export async function shopSettings(db: Db): Promise<{ sypUnit: 'new' | 'old'; name: string }> {
-  const r = await db.query(`SELECT key, value FROM settings WHERE key IN ('currency.sypUnit','shop.nameAr') AND deleted_at IS NULL`);
+export interface ShopSettings {
+  readonly sypUnit: 'new' | 'old';
+  readonly name: string;
+  /** The till's default (retail) price level: what a walk-in customer pays. */
+  readonly retailLevelId: string;
+  /** How a USD price is rounded when charged in SYP (the till's `currency.priceRounding`). */
+  readonly priceRounding: PriceRounding;
+}
+
+const SETTING_KEYS = ['currency.sypUnit', 'shop.nameAr', 'sales.defaultPriceLevelId', 'currency.priceRounding'];
+
+/** The shop settings the dashboard needs, with the till's defaults for any never saved (services/settings.ts SHOP_DEFAULTS). */
+export async function shopSettings(db: Db): Promise<ShopSettings> {
+  const r = await db.query(`SELECT key, value FROM settings WHERE key = ANY($1::text[]) AND deleted_at IS NULL`, [SETTING_KEYS]);
   const get = (k: string) => {
     const v = r.rows.find((x) => x.key === k)?.value as { v?: unknown } | undefined;
     return v && typeof v === 'object' && 'v' in v ? v.v : v;
   };
-  return { sypUnit: get('currency.sypUnit') === 'old' ? 'old' : 'new', name: (get('shop.nameAr') as string | undefined) ?? '' };
+  const level = get('sales.defaultPriceLevelId');
+  const rounding = get('currency.priceRounding') as Partial<PriceRounding> | undefined;
+  const validRounding = !!rounding && Number.isSafeInteger(rounding.stepMinor) && (rounding.stepMinor as number) > 0 && (rounding.mode === 'nearest' || rounding.mode === 'up');
+  return {
+    sypUnit: get('currency.sypUnit') === 'old' ? 'old' : 'new',
+    name: (get('shop.nameAr') as string | undefined) ?? '',
+    retailLevelId: typeof level === 'string' && level ? level : RETAIL_PRICE_LEVEL_ID,
+    priceRounding: validRounding ? { stepMinor: rounding.stepMinor as number, mode: rounding.mode as PriceRounding['mode'] } : DEFAULT_PRICE_ROUNDING,
+  };
+}
+
+/**
+ * The rate in force, as the till picks it (services/rates.ts `currentRate`): the newest rate set
+ * at or before `now`; if a till with a wrong clock set every rate "in the future", the newest one.
+ */
+export async function currentRate(db: Db, now: number): Promise<{ rateE4: number; at: number } | null> {
+  const due = await db.query(
+    `SELECT rate_e4, effective_at FROM exchange_rates WHERE kind = 'single' AND effective_at <= $1 AND deleted_at IS NULL ORDER BY effective_at DESC, id DESC LIMIT 1`,
+    [now],
+  );
+  const row = due.rows[0] ?? (await db.query(`SELECT rate_e4, effective_at FROM exchange_rates WHERE kind = 'single' ORDER BY effective_at DESC LIMIT 1`)).rows[0];
+  return row ? { rateE4: n(row.rate_e4), at: n(row.effective_at) } : null;
+}
+
+/** A price in both currencies at the rate, each as the till would charge it on a sale in that currency (`sellingUnitPrice`). */
+export function bothCurrencies(price: UnitAmount, rateE4: number | null, rounding: PriceRounding): { SYP: UnitAmount | null; USD: UnitAmount | null } {
+  const at = (c: 'USD' | 'SYP') => (price.currency === c ? price : rateE4 ? sellingUnitPrice(price, c, rateE4, rounding) : null);
+  return { SYP: at('SYP'), USD: at('USD') };
+}
+
+/* ---------------- Customer price check (public) ---------------- */
+
+export type PublicPrice =
+  | { readonly status: 'ok'; readonly nameAr: string; readonly unitAr: string; readonly syp: UnitAmount }
+  /** No retail price for the base unit, or no rate yet for a USD price. */
+  | { readonly status: 'noPrice'; readonly nameAr: string; readonly unitAr: string }
+  /** No such item, deleted or inactive (the till would not sell it). */
+  | { readonly status: 'missing' };
+
+/**
+ * What a customer's scan of a shelf label shows (DECISIONS T79): the item's retail price for its
+ * base unit, in SYP only (the law), at the rate in force, exactly as the till charges it on an
+ * SYP sale. Nothing else about the item leaves the database: no USD, cost, stock or code.
+ */
+export async function publicPrice(db: Db, itemId: string, now: number): Promise<PublicPrice> {
+  const ir = await db.query(
+    `SELECT i.name_ar, u.id AS unit_id, u.name_ar AS unit_ar
+       FROM items i JOIN item_units u ON u.item_id = i.id AND u.is_base AND u.deleted_at IS NULL
+      WHERE i.id = $1 AND i.deleted_at IS NULL AND i.active
+      ORDER BY u.sort, u.id LIMIT 1`,
+    [itemId],
+  );
+  const it = ir.rows[0];
+  if (!it) return { status: 'missing' };
+  const named = { nameAr: it.name_ar as string, unitAr: it.unit_ar as string };
+  const [s, rate] = await Promise.all([shopSettings(db), currentRate(db, now)]);
+  const pr = await db.query(
+    `SELECT currency, price_e4 FROM prices WHERE item_id = $1 AND unit_id = $2 AND price_level_id = $3 AND deleted_at IS NULL ORDER BY id LIMIT 1`,
+    [itemId, it.unit_id, s.retailLevelId],
+  );
+  const p = pr.rows[0];
+  if (!p) return { status: 'noPrice', ...named };
+  const syp = bothCurrencies({ currency: p.currency as Currency, e4: n(p.price_e4) }, rate?.rateE4 ?? null, s.priceRounding).SYP;
+  return syp ? { status: 'ok', ...named, syp } : { status: 'noPrice', ...named };
 }

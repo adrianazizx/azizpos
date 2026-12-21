@@ -1,15 +1,17 @@
 import { notFound } from 'next/navigation';
+import { convertUnit } from '@azizpos/core';
 import { getLang, t } from '@/lib/i18n';
 import { requirePerm } from '@/lib/session';
 import { can } from '@/lib/perms';
 import { getPool } from '@/lib/db';
-import { itemDetail, rates, shopSettings } from '@/lib/queries';
+import { currentRate, itemDetail, shopSettings } from '@/lib/queries';
 import { date, pct, qty, unitPrice, usd } from '@/lib/format';
 import { Badge, Empty, PageTitle, Section, Stat } from '@/components/ui';
 
 /**
- * One item, as a scan or the stock list opens it: stock per warehouse (in the scanned unit too),
- * prices per level and unit, and, with `costs`, last and average cost and the margin on each price.
+ * One item, as a price check or the stock list opens it (T79): the retail price in SYP and USD at
+ * today's rate and the stock on top; stock per warehouse (in the scanned unit too), every price
+ * level and unit in both currencies, and, with `costs`, last and average cost and the margins.
  */
 export default async function Item({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ unit?: string }> }) {
   const user = await requirePerm('stock');
@@ -18,8 +20,9 @@ export default async function Item({ params, searchParams }: { params: Promise<{
   const { id } = await params;
   const { unit: scannedUnitId } = await searchParams;
   const db = getPool();
-  const [s, r] = await Promise.all([shopSettings(db), rates(db, 1)]);
-  const item = await itemDetail(db, decodeURIComponent(id), { costs: can(user, 'costs'), rateE4: r[0]?.rateE4 ?? null });
+  const [s, r] = await Promise.all([shopSettings(db), currentRate(db, Date.now())]);
+  const rateE4 = r?.rateE4 ?? null;
+  const item = await itemDetail(db, decodeURIComponent(id), { costs: can(user, 'costs'), rateE4, priceRounding: s.priceRounding, retailLevelId: s.retailLevelId });
   if (!item) notFound();
 
   const name = (ar: string, en: string | null) => (lang === 'en' ? en ?? ar : ar);
@@ -28,6 +31,10 @@ export default async function Item({ params, searchParams }: { params: Promise<{
   const inUnit = (e3: number, factorE3: number) => qty(Number((BigInt(e3) * 1000n) / BigInt(factorE3)));
   const low = item.minQtyE3 !== null && item.qtyE3 < item.minQtyE3;
   const $ = (minor: number) => usd(minor, s.sypUnit, lang);
+  const price = (a: { currency: 'USD' | 'SYP'; e4: number } | null) => (a ? unitPrice(a.currency, a.e4, s.sypUnit, lang) : '—');
+  /** A USD cost per base unit, and what it is in SYP at today's rate. */
+  const cost = (e4: number | null) => (e4 === null ? '—' : unitPrice('USD', e4, s.sypUnit, lang));
+  const costSyp = (e4: number | null) => (e4 === null || !rateE4 ? null : price(convertUnit({ currency: 'USD', e4 }, 'SYP', rateE4)));
 
   return (
     <>
@@ -44,10 +51,11 @@ export default async function Item({ params, searchParams }: { params: Promise<{
       />
 
       <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Stat icon="tag" tone="brand" label={`${d.retailPrice} (${base ? name(base.nameAr, base.nameEn) : ''})`} value={item.retail ? price(item.retail.syp) : '—'} sub={item.retail ? price(item.retail.usd) : d.noRetailPrice} />
         <Stat icon="box" tone={item.qtyE3 < 0 ? 'bad' : low ? 'default' : 'brand'} label={`${d.qty} (${base ? name(base.nameAr, base.nameEn) : ''})`} value={qty(item.qtyE3)} sub={low ? `${d.lowStock} · ${d.min} ${qty(item.minQtyE3 ?? 0)}` : item.minQtyE3 !== null ? `${d.min} ${qty(item.minQtyE3)}` : undefined} />
         {scanned && <Stat icon="scan" label={`${d.scannedUnit}: ${name(scanned.nameAr, scanned.nameEn)}`} value={inUnit(item.qtyE3, scanned.factorE3)} sub={`1 ${name(scanned.nameAr, scanned.nameEn)} = ${qty(scanned.factorE3)} ${base ? name(base.nameAr, base.nameEn) : ''}`} />}
-        {item.costs && <Stat icon="coins" label={d.lastCost} value={item.costs.lastE4 === null ? '—' : unitPrice('USD', item.costs.lastE4, s.sypUnit, lang)} sub={item.costs.lastDate ? date(item.costs.lastDate, lang) : d.perBaseUnit} />}
-        {item.costs && <Stat icon="wallet" label={d.avgCost} value={unitPrice('USD', item.costs.avgE4, s.sypUnit, lang)} sub={`${d.stockValue} ${$(item.costs.valueUsd)}`} />}
+        {item.costs && <Stat icon="coins" label={d.lastCost} value={cost(item.costs.lastE4)} sub={[costSyp(item.costs.lastE4), item.costs.lastDate ? date(item.costs.lastDate, lang) : d.perBaseUnit].filter(Boolean).join(' · ')} />}
+        {item.costs && <Stat icon="wallet" label={d.avgCost} value={cost(item.costs.avgE4)} sub={[costSyp(item.costs.avgE4), `${d.stockValue} ${$(item.costs.valueUsd)}`].filter(Boolean).join(' · ')} />}
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2">
@@ -78,7 +86,7 @@ export default async function Item({ params, searchParams }: { params: Promise<{
           ) : (
             <table className="tbl">
               <thead>
-                <tr><th>{d.priceLevel}</th><th>{d.unit}</th><th className="num text-end">{d.price}</th>{item.costs && <th className="num text-end">{d.margin}</th>}</tr>
+                <tr><th>{d.priceLevel}</th><th>{d.unit}</th><th className="num text-end">{d.inSyp}</th><th className="num text-end">{d.inUsd}</th>{item.costs && <th className="num text-end">{d.margin}</th>}</tr>
               </thead>
               <tbody>
                 {item.prices.map((p) => {
@@ -88,7 +96,9 @@ export default async function Item({ params, searchParams }: { params: Promise<{
                     <tr key={`${p.levelId}|${p.unitId}|${p.currency}`} className={p.unitId === scanned?.id ? 'sel' : ''}>
                       <td>{name(p.levelAr, p.levelEn)}</td>
                       <td>{u ? name(u.nameAr, u.nameEn) : ''}</td>
-                      <td className="num text-end font-semibold">{unitPrice(p.currency, p.priceE4, s.sypUnit, lang)}</td>
+                      {(['SYP', 'USD'] as const).map((c) => (
+                        <td key={c} className={`num text-end ${p.currency === c ? 'font-semibold text-ink-900' : 'text-ink-600'}`}>{price(c === 'SYP' ? p.syp : p.usd)}</td>
+                      ))}
                       {item.costs && (
                         <td className={`num text-end ${p.vsCost?.below ? 'text-red-700' : 'text-ink-600'}`}>
                           {m?.marginBps === null || m === null ? '—' : pct(m.marginBps)}

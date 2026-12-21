@@ -278,10 +278,13 @@ export function PartyPicker({ kind, onPick, onClose, allowCreate, startInCreate 
   const canCreate = !!allowCreate && (can('party.create') || can('party.edit'));
   const [q, setQ] = useState('');
   const [rows, setRows] = useState<PartyRow[]>([]);
+  /** The search the shown rows answer; until the one for `q` arrives they belong to an older one. */
+  const [rowsFor, setRowsFor] = useState<string | null>(null);
   const [sel, setSel] = useState(0);
   const [creating, setCreating] = useState<{ name: string; phone: string } | null>(canCreate && startInCreate ? { name: '', phone: '' } : null);
+  const search = (query: string) => call<PartyRow[]>('parties.list', { query, kind, limit: 50 });
   useEffect(() => {
-    const h = setTimeout(() => void call<PartyRow[]>('parties.list', { query: q, kind, limit: 50 }).then((r) => { setRows(r); setSel(0); }), 100);
+    const h = setTimeout(() => void search(q).then((r) => { setRows(r); setRowsFor(q); setSel(0); }), 100);
     return () => clearTimeout(h);
   }, [q, kind]);
 
@@ -314,8 +317,15 @@ export function PartyPicker({ kind, onPick, onClose, allowCreate, startInCreate 
             if (e.key === 'ArrowUp') { e.preventDefault(); setSel((s) => Math.max(s - 1, 0)); }
             if (e.key === 'F4' && canCreate) { e.preventDefault(); startCreate(); }
             if (e.key === 'Enter') {
-              if (rows[sel]) onPick(rows[sel]);
-              else if (createRow) startCreate();
+              // Enter right after typing, before the search for it answers, must not pick a row of the
+              // older list still on screen: search now and act on what this name finds.
+              const typed = q;
+              const act = (list: readonly PartyRow[], i: number) => {
+                if (list[i]) onPick(list[i]);
+                else if (createRow) startCreate();
+              };
+              if (rowsFor === typed) act(rows, sel);
+              else void search(typed).then((r) => act(r, 0));
             }
           }}
         />

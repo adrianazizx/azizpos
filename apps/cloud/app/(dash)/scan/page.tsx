@@ -3,7 +3,7 @@ import { requirePerm } from '@/lib/session';
 import { PageTitle } from '@/components/ui';
 import { Scanner } from '@/components/scanner';
 
-/** Scan a barcode (or type it) to open the item: stock, prices and, with `costs`, costs. */
+/** Price check (T79): scan a barcode or a shelf label's QR code, or type a name, code or barcode, to open the item: prices in SYP and USD, stock and, with `costs`, costs. */
 export default async function Scan() {
   await requirePerm('stock');
   const d = t(await getLang());
@@ -21,7 +21,7 @@ export default async function Scan() {
           typeCode: d.typeCode,
           find: d.find,
           notFound: d.codeNotFound,
-          searchByName: d.searchByName,
+          browse: d.browseStock,
           loading: d.loadingScanner,
         }}
       />

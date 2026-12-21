@@ -42,3 +42,10 @@ export const INSERT_ONLY_ENTITIES = [
  * Kept as a literal so the cloud can bind enrolment codes to it without the uuid package.
  */
 export const MAIN_BRANCH_ID = 'e49e6d69-f80e-5863-ade0-1258869e2f66';
+
+/**
+ * Id of the seeded retail price level, `seedId('price_level:retail')` on the till: the default
+ * of the `sales.defaultPriceLevelId` setting, which the cloud's price-check page falls back to
+ * when the setting was never saved (DECISIONS T79; the same desktop test checks it).
+ */
+export const RETAIL_PRICE_LEVEL_ID = 'bf720d0c-46fa-5d09-89b4-41bf909b16d5';

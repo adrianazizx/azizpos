@@ -3,6 +3,7 @@
  * (DECISIONS T76). Screenshots for review go to test-results/dashboard/.
  */
 import { expect, test, type Page } from '@playwright/test';
+import { priceCheckSlug } from '@azizpos/core';
 
 const PHONE = { width: 390, height: 844 };
 const shot = (page: Page, name: string) => page.screenshot({ path: `test-results/dashboard/${name}.png`, fullPage: true });
@@ -15,7 +16,7 @@ async function signIn(page: Page, login: string, password: string) {
   await page.waitForURL((u) => u.pathname === '/');
 }
 
-test('owner adds a stock-only manager; the manager scans a carton and sees stock and prices but no costs', async ({ browser }) => {
+test('owner adds a stock-only manager; the manager price-checks a carton and sees stock and prices but no costs', async ({ browser }) => {
   const owner = process.env.E2E_OWNER_PASSWORD!;
   const managerPw = process.env.E2E_MANAGER_PASSWORD!;
   const cartonCode = process.env.E2E_CARTON_BARCODE!;
@@ -28,12 +29,15 @@ test('owner adds a stock-only manager; the manager scans a carton and sees stock
   await shot(page, '01-login-ar');
   await signIn(page, 'e2e.owner', owner);
   await expect(page.getByRole('heading', { name: 'اليوم' })).toBeVisible();
-  // Today's sales the till made ($9 + $27 - $2.50), profit for the owner, the bottom tabs.
-  await expect(page.getByText(/33\.50/).first()).toBeVisible();
+  // Today's sales the till made ($9 + $27 - $2.50), profit for the owner, the bottom tabs. Once the
+  // shop's day has turned (after 21:00 UTC) they are yesterday's, and the Sales page shows them.
+  if (process.env.E2E_SALES_TODAY) await expect(page.getByText(/33\.50/).first()).toBeVisible();
   await expect(page.getByText('الربح')).toBeVisible();
   const tabs = page.locator('nav.fixed');
-  await expect(tabs.getByRole('link')).toHaveText(['اليوم', 'مسح', 'المخزون', 'الذمم', 'المزيد']);
+  await expect(tabs.getByRole('link')).toHaveText(['اليوم', 'فحص السعر', 'المخزون', 'الذمم', 'المزيد']);
   await shot(page, '02-owner-today-ar');
+  await page.goto('/sales');
+  await expect(page.locator('tbody').getByText(/33\.50/).first()).toBeVisible();
 
   // Stock search folds Arabic (ة/ه), the item shows costs to the owner.
   await page.goto('/stock?q=صابونه');
@@ -63,7 +67,7 @@ test('owner adds a stock-only manager; the manager scans a carton and sees stock
   const mgrCtx = await browser.newContext({ viewport: PHONE, isMobile: true, hasTouch: true, locale: 'ar' });
   const m = await mgrCtx.newPage();
   await signIn(m, 'stock.mgr', managerPw);
-  await expect(m.locator('nav.fixed').getByRole('link')).toHaveText(['اليوم', 'مسح', 'المخزون', 'المزيد']);
+  await expect(m.locator('nav.fixed').getByRole('link')).toHaveText(['اليوم', 'فحص السعر', 'المخزون', 'المزيد']);
   await expect(m.getByText('مبيعات اليوم')).toHaveCount(0);
   await expect(m.getByText('الربح')).toHaveCount(0);
   await shot(m, '06-manager-today-ar');
@@ -71,18 +75,37 @@ test('owner adds a stock-only manager; the manager scans a carton and sees stock
   // No camera in this browser: the scanner says so, and a typed barcode opens the item on the carton.
   await m.goto('/scan');
   await expect(m.getByText(/لا تتوفر كاميرا|لم يُسمح باستخدام الكاميرا/)).toBeVisible();
-  await m.getByLabel('اكتب الباركود أو رمز المادة').fill(cartonCode);
+  await m.getByLabel('الاسم أو الرمز أو الباركود').fill(cartonCode);
   await m.getByRole('button', { name: 'بحث' }).click();
   await m.waitForURL(new RegExp(`/items/${itemId}\\?unit=`));
   await expect(m.getByText(/الوحدة الممسوحة/)).toBeVisible();
   await expect(m.getByRole('heading', { name: 'الأسعار' })).toBeVisible();
+  // The retail price in SYP and USD at today's rate ($2.50 at 118).
+  await expect(m.getByText('سعر المفرق (قطعة)')).toBeVisible();
+  await expect(m.getByText(/295/).first()).toBeVisible();
   await expect(m.getByText('آخر كلفة')).toHaveCount(0);
   await expect(m.getByText('الهامش')).toHaveCount(0);
   await shot(m, '07-manager-scanned-item-ar');
 
+  // A typed name with one match opens it; a shelf label's QR link opens its item; several matches open the list.
+  await m.goto('/scan');
+  await m.getByLabel('الاسم أو الرمز أو الباركود').fill('جوز');
+  await m.getByRole('button', { name: 'بحث' }).click();
+  await m.waitForURL(/\/items\/[^?]+$/);
+  await expect(m.getByRole('heading', { name: 'جوز هند' })).toBeVisible();
+  await m.goto('/scan');
+  await m.getByLabel('الاسم أو الرمز أو الباركود').fill(`https://azizpos.vercel.app/p/${priceCheckSlug(itemId)}`);
+  await m.getByRole('button', { name: 'بحث' }).click();
+  await m.waitForURL(new RegExp(`/items/${itemId}$`));
+  await m.goto('/scan');
+  await m.getByLabel('الاسم أو الرمز أو الباركود').fill('N');
+  await m.getByRole('button', { name: 'بحث' }).click();
+  await m.waitForURL(/\/stock\?q=N$/);
+  await expect(m.getByRole('link', { name: /رز سائب/ })).toBeVisible();
+
   // An unknown code is reported, not opened.
   await m.goto('/scan');
-  await m.getByLabel('اكتب الباركود أو رمز المادة').fill('0000000000000');
+  await m.getByLabel('الاسم أو الرمز أو الباركود').fill('0000000000000');
   await m.getByRole('button', { name: 'بحث' }).click();
   await expect(m.getByRole('status')).toContainText('0000000000000');
 
@@ -105,4 +128,24 @@ test('owner adds a stock-only manager; the manager scans a carton and sees stock
   await expect(w.getByText('Last cost')).toBeVisible();
   await shot(w, '09-owner-item-en-wide');
   await wide.close();
+});
+
+test('a customer scans a shelf label: the price in SYP only, no login', async ({ browser }) => {
+  const itemId = process.env.E2E_CARTON_ITEM!;
+  const ctx = await browser.newContext({ viewport: PHONE, isMobile: true, hasTouch: true, locale: 'ar' });
+  const page = await ctx.newPage();
+  await page.goto(`/p/${priceCheckSlug(itemId)}`);
+  await expect(page).toHaveURL(new RegExp(`/p/${priceCheckSlug(itemId)}$`)); // not sent to the login
+  await expect(page.getByRole('heading', { name: 'صابونة غار' })).toBeVisible();
+  // $2.50 at 118: 295 pounds, for the base unit; never dollars, cost, stock or code.
+  await expect(page.getByTestId('price-syp')).toContainText('295');
+  await expect(page.getByText('لكل قطعة')).toBeVisible();
+  const text = await page.locator('body').innerText();
+  for (const hidden of ['$', '2.50', 'S1', 'كلفة', 'المخزون']) expect(text, hidden).not.toContain(hidden);
+  await shot(page, '10-customer-price-ar');
+
+  // A label of a stopped or unknown item.
+  await page.goto('/p/AAAAAAAAAAAAAAAAAAAAAA');
+  await expect(page.getByTestId('price-missing')).toHaveText('هذه المادة غير متوفرة');
+  await ctx.close();
 });
