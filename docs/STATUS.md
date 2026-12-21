@@ -65,6 +65,17 @@ _A new session resumes from this file. Keep it current._
   at that point (two branches both picked T44 once).
 
 ## Done since the last status
+- **Below cost at the listed price is flagged too (2026-12-22)**, DECISIONS T80, branch `below-cost-warning`. The owner
+  sold «خلاط كهربائي» (A002) at its listed $75 (11,625 SYP at 155) with no warning. Cause: the Sale screen checked
+  only lines with a price or discount set by hand (T62); the amber price on the other line meant "typed by hand", not
+  "below cost". On a copy of the owner's Mac till database A002 had last cost $100.00 (5 bought at $100) and average
+  $55.27, so $75 is $25 under the last cost, which T62 counts as below. Now every priced line is checked
+  (`priceCheckLines`, `src/shared/costs.ts`); the line keeps T62's red mark and an amber note under the cart names
+  the item (with `cost.view`: by how much). Warn only. Tests: `costs.test.ts` (the owner's cart built the same way:
+  SYP at 155, typed fan above cost not flagged, listed blender flagged `last`; which lines are asked), new
+  `e2e/below-cost.spec.ts` (owner sees the mark and "$25.00 below the last cost", removing the line clears it,
+  cashier sees the mark and note without numbers; screenshots in `test-results/below-cost/`), perf gate for checking
+  a whole cart. Not verified: on the owner's till itself (needs the new build installed).
 - **Item search: Enter right after typing acts on the typed text (2026-12-22)**, branch `item-search-stale-enter`, no
   new decision. The till's item search (Sale screen, purchase and other invoice lines, reports, label designer) searches
   120 ms after typing stops; Enter in that gap took the highlighted row of the list still on screen from the text

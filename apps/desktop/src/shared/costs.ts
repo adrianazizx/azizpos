@@ -97,3 +97,30 @@ export interface LinePriceCheck {
     readonly average: { readonly unitCostE4: number; readonly profitE4: number; readonly marginBps: number | null; readonly markupBps: number | null; readonly stockQtyE3: number } | null;
   } | null;
 }
+
+/** A sale line as checked against cost (`sales.checkPrices`, DECISIONS T62). */
+export interface PriceCheckLine {
+  readonly itemId: string;
+  readonly unitId: string;
+  readonly qtyE3: number;
+  /** Unit price in the document currency, before the line discount. */
+  readonly unitPriceE4: number;
+  readonly discount: { readonly kind: 'percent'; readonly bps: number } | { readonly kind: 'amount'; readonly minor: number } | null;
+}
+
+type CheckableLine = Omit<PriceCheckLine, 'discount'> & { readonly discount?: PriceCheckLine['discount'] | undefined };
+
+/** The same item, unit, quantity, price and discount get the same answer. */
+export const priceCheckKey = (l: CheckableLine): string => JSON.stringify([l.itemId, l.unitId, l.qtyE3, l.unitPriceE4, l.discount ?? null]);
+
+/**
+ * The cart lines the sale screen checks against cost (DECISIONS T80): every priced line, at its
+ * listed price as much as at a price or discount set by hand (T62 used to check only those, so a
+ * listed price under a new purchase cost went unwarned). A line with no price has its own warning
+ * (T63). Identical lines are asked once.
+ */
+export function priceCheckLines(lines: readonly (CheckableLine & { readonly noPrice: boolean })[]): PriceCheckLine[] {
+  const out = new Map<string, PriceCheckLine>();
+  for (const l of lines) if (!l.noPrice) out.set(priceCheckKey(l), { itemId: l.itemId, unitId: l.unitId, qtyE3: l.qtyE3, unitPriceE4: l.unitPriceE4, discount: l.discount ?? null });
+  return [...out.values()];
+}

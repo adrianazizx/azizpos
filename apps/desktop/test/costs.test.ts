@@ -9,6 +9,8 @@ import { openShift } from '../src/main/services/shifts';
 import { runReport } from '../src/main/services/reports';
 import { login, logout, saveUser } from '../src/main/services/auth';
 import { roleIdForKey } from '../src/main/services/setup';
+import { setRate } from '../src/main/services/rates';
+import { priceCheckLines } from '../src/shared/costs';
 
 const DAY = 86_400_000;
 
@@ -204,5 +206,47 @@ describe('sale prices against the last and average cost (T62)', () => {
     postSaleDocument(ctx, cart, { tenders: [{ currency: 'SYP', minor: 90_000 }], changeCurrency: 'SYP' });
     const audit = ctx.sqlite.prepare("SELECT details FROM audit_log WHERE action = 'sale.price_override'").get() as { details: string };
     expect(JSON.parse(audit.details)).toEqual({ lines: [{ itemId: iron, from: 175_000, to: 9_000_000, belowCost: 'last' }] });
+  });
+});
+
+describe('every cart line is checked against cost, at the listed price too (T80)', () => {
+  // The owner's till: a blender listed at $75 was bought at $18, then 5 more at $100. Sold in
+  // pounds at 155 beside a fan whose price was typed by hand; the blender gave no warning.
+  async function ownersCart() {
+    const { ctx, sup } = await shop();
+    setRate(ctx, { rateE4: 1_550_000 });
+    const blender = makeItem(ctx, { code: 'A002', nameAr: 'خلاط كهربائي', priceUsdE4: 750_000 }); // $75.00
+    const fan = makeItem(ctx, { code: 'A006', nameAr: 'مروحة طاولة 16 إنش', priceUsdE4: 220_000 }); // $22.00
+    const [bPiece, fPiece] = [baseUnitOf(ctx, blender), baseUnitOf(ctx, fan)];
+    buy(ctx, sup, [{ itemId: blender, unitId: bPiece, qtyE3: 8_000, unitCostE4: 180_000 }, { itemId: fan, unitId: fPiece, qtyE3: 9_000, unitCostE4: 140_000 }]);
+    sell(ctx, blender, 3_000, 22_500);
+    buy(ctx, sup, [{ itemId: blender, unitId: bPiece, qtyE3: 5_000, unitCostE4: 1_000_000 }]); // last $100; 10 left, average $59.00
+    const cart = { currency: 'SYP' as const, lines: [{ itemId: fan, unitId: fPiece, qtyE3: 1_000, priceOverrideE4: 30_000_000 }, { itemId: blender, unitId: bPiece, qtyE3: 1_000 }] };
+    return { ctx, blender, fan, cart };
+  }
+
+  it('a line at its listed price, under the last cost, is flagged; the typed price above cost is not', async () => {
+    const { ctx, blender, fan, cart } = await ownersCart();
+    const priced = priceCart(ctx, cart);
+    expect(priced.lines.map((l) => [l.itemId, l.overridden, l.unitPriceE4])).toEqual([
+      [fan, true, 30_000_000], // 3,000.00 SYP = $19.35
+      [blender, false, 116_250_000], // $75.00 at 155 = 11,625.00 SYP
+    ]);
+    const lines = priceCheckLines(priced.lines);
+    expect(lines.map((l) => l.itemId)).toEqual([fan, blender]);
+    const [fanCheck, blenderCheck] = checkLinePrices(ctx, { currency: priced.currency, lines });
+    expect(fanCheck).toMatchObject({ below: null, costs: { last: { unitCostE4: 140_000 }, average: { unitCostE4: 140_000 } } });
+    expect(blenderCheck).toMatchObject({
+      below: 'last',
+      costs: { last: { unitCostE4: 1_000_000, profitE4: -250_000 }, average: { unitCostE4: 590_000, profitE4: 160_000, stockQtyE3: 10_000 } },
+    });
+  });
+
+  it('a line with no price is left to its own warning, and identical lines are asked once', () => {
+    const line = { itemId: 'i', unitId: 'u', qtyE3: 1_000, unitPriceE4: 10_000, discount: null, noPrice: false };
+    expect(priceCheckLines([line, { ...line }, { ...line, itemId: 'j', unitPriceE4: 0, noPrice: true }, { ...line, discount: { kind: 'percent', bps: 1_000 } }])).toEqual([
+      { itemId: 'i', unitId: 'u', qtyE3: 1_000, unitPriceE4: 10_000, discount: null },
+      { itemId: 'i', unitId: 'u', qtyE3: 1_000, unitPriceE4: 10_000, discount: { kind: 'percent', bps: 1_000 } },
+    ]);
   });
 });

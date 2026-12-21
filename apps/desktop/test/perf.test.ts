@@ -2,6 +2,7 @@
  * Performance gates (spec §15) on a seeded database of 50,000 items, 5,000 parties and
  * 500,000 invoice lines:
  *   barcode lookup < 50 ms · add line (lookup + re-price the cart) < 100 ms
+ *   cost check of every cart line (sales.checkPrices, T80; off the pricing path) < 100 ms
  *   post invoice < 300 ms   · cold start (open, quick check, migrations check) < 5 s
  *
  * Slow to seed (~1 minute), so it runs only with PERF=1 (CI runs it on the Windows runner).
@@ -19,6 +20,8 @@ import { AppContext } from '../src/main/services/context';
 import { lookupBarcode, rebuildSearchIndex, searchItems } from '../src/main/services/catalog';
 import { openShift } from '../src/main/services/shifts';
 import { postSaleDocument, priceCart } from '../src/main/services/sales';
+import { checkLinePrices } from '../src/main/services/costs';
+import { priceCheckLines } from '../src/shared/costs';
 import { RETAIL } from './fixtures';
 import { WAREHOUSE_MAIN_ID } from '../src/main/services/setup';
 
@@ -124,6 +127,15 @@ describe.skipIf(!process.env.PERF)('performance on a large shop', () => {
       priceCart(ctx, cart);
       adds.push(performance.now() - s);
     }
+    // --- Below-cost check of every line of the 10-line cart (the Sale screen asks after each change) ---
+    const checks: number[] = [];
+    for (let i = 0; i < 30; i++) {
+      const priced = priceCart(ctx, cart);
+      const lines = priceCheckLines(priced.lines);
+      const s = performance.now();
+      expect(checkLinePrices(ctx, { currency: priced.currency, lines })).toHaveLength(lines.length);
+      checks.push(performance.now() - s);
+    }
     // --- Where does posting time go? (diagnostics) ---
     if (process.env.PERF_DIAG) {
       const { checkClock, postingTime } = await import('../src/main/services/clock');
@@ -166,6 +178,7 @@ describe.skipIf(!process.env.PERF)('performance on a large shop', () => {
       barcodeP95: `${percentile(lookups, 95).toFixed(2)} ms`,
       searchP95: `${percentile(searches, 95).toFixed(2)} ms`,
       addLineP95: `${percentile(adds, 95).toFixed(2)} ms`,
+      costCheckP95: `${percentile(checks, 95).toFixed(2)} ms`,
       postP95: `${percentile(posts, 95).toFixed(2)} ms`,
       coldStart: `${coldMs.toFixed(0)} ms`,
       backgroundQuickCheck: `${quickCheckMs.toFixed(0)} ms`,
@@ -174,6 +187,7 @@ describe.skipIf(!process.env.PERF)('performance on a large shop', () => {
     console.info('perf', JSON.stringify(report));
     expect(percentile(lookups, 95)).toBeLessThan(50);
     expect(percentile(adds, 95)).toBeLessThan(100);
+    expect(percentile(checks, 95)).toBeLessThan(100);
     expect(percentile(posts, 95)).toBeLessThan(300);
     expect(coldMs).toBeLessThan(5_000);
   }, 900_000);
