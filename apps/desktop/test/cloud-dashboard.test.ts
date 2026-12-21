@@ -58,10 +58,13 @@ async function freshCloud(schema = SCHEMA): Promise<pg.Pool> {
 describe.skipIf(!DB_URL)('owner dashboard against a till', () => {
   it('shows the same numbers as the till', async () => {
     const pool = await freshCloud();
-    // Today's documents at 09:00 UTC: the same calendar day for the till (any zone CI or the Mac
-    // uses) and the cloud (Damascus); real today, so the browser test shows them under Today.
-    const nineUtcToday = Math.floor(Date.now() / DAY) * DAY + 9 * 3_600_000;
-    const { ctx, clock } = await newShop({ clock: new TestClock(nineUtcToday - 70 * DAY) });
+    // Today's documents at 09:00 UTC (or a minute ago, before 09:00): the same calendar day for the
+    // till (any zone CI or the Mac uses) and the cloud (Damascus), and already past, so the rate
+    // set with them is the one in force when the browser test runs. From 21:00 UTC Damascus is on
+    // the next day; the browser test then finds these sales on the Sales page instead of Today.
+    const utcMidnight = Math.floor(Date.now() / DAY) * DAY;
+    const docTime = utcMidnight + Math.min(9 * 3_600_000, Math.max(1_000, Date.now() - utcMidnight - 60_000));
+    const { ctx, clock } = await newShop({ clock: new TestClock(docTime - 70 * DAY) });
 
     const soapCode = ean('629104150021');
     const cartonCode = ean('629104150099');
@@ -167,23 +170,23 @@ describe.skipIf(!DB_URL)('owner dashboard against a till', () => {
     expect(await findCode(pool, link)).toEqual({ itemId: soap, unitId: null });
     expect(await findCode(pool, priceCheckUrl('https://azizpos.vercel.app', '0193f2a4-7c1e-7b3a-9f4d-2e6c8a1b5d70'))).toBeNull();
     // The rate in force and the settings are the till's.
-    expect((await currentRate(pool, Date.now()))?.rateE4).toBe(tillRate(ctx)!.rateE4);
+    expect((await currentRate(pool, now))?.rateE4).toBe(tillRate(ctx)!.rateE4);
     const settings = await shopSettings(pool);
     expect(settings.retailLevelId).toBe(RETAIL);
     // The customer page: the retail price of the base unit in SYP, exactly what an SYP sale charges.
     const tillPrice = (itemId: string, currency: 'USD' | 'SYP', priceLevelId = RETAIL) =>
       priceCart(ctx, { currency, priceLevelId, lines: [{ itemId, unitId: baseUnitOf(ctx, itemId), qtyE3: 1000 }] }).lines[0]!.listedPriceE4;
     for (const id of [soap, tea, nuts]) {
-      const pp = await publicPrice(pool, id, Date.now());
+      const pp = await publicPrice(pool, id, now);
       expect(pp.status, id).toBe('ok');
       expect(pp.status === 'ok' && pp.syp).toEqual({ currency: 'SYP', e4: tillPrice(id, 'SYP') });
     }
     // $2.50 at 118 = 295.00, rounded to the 1.00 step.
-    expect(await publicPrice(pool, soap, Date.now())).toEqual({ status: 'ok', nameAr: 'صابونة غار', unitAr: 'قطعة', syp: { currency: 'SYP', e4: 2_950_000 } });
-    expect(await publicPrice(pool, nuts, Date.now())).toMatchObject({ syp: { currency: 'SYP', e4: 1_234_567 } });
-    expect(await publicPrice(pool, bulk, Date.now())).toEqual({ status: 'noPrice', nameAr: 'رز سائب', unitAr: 'كيلو' });
-    expect(await publicPrice(pool, stopped, Date.now())).toEqual({ status: 'missing' });
-    expect(await publicPrice(pool, '0193f2a4-7c1e-7b3a-9f4d-2e6c8a1b5d70', Date.now())).toEqual({ status: 'missing' });
+    expect(await publicPrice(pool, soap, now)).toEqual({ status: 'ok', nameAr: 'صابونة غار', unitAr: 'قطعة', syp: { currency: 'SYP', e4: 2_950_000 } });
+    expect(await publicPrice(pool, nuts, now)).toMatchObject({ syp: { currency: 'SYP', e4: 1_234_567 } });
+    expect(await publicPrice(pool, bulk, now)).toEqual({ status: 'noPrice', nameAr: 'رز سائب', unitAr: 'كيلو' });
+    expect(await publicPrice(pool, stopped, now)).toEqual({ status: 'missing' });
+    expect(await publicPrice(pool, '0193f2a4-7c1e-7b3a-9f4d-2e6c8a1b5d70', now)).toEqual({ status: 'missing' });
     // The owner's item page: every price in both currencies, as the till charges it in each.
     const both = (await itemDetail(pool, soap, { costs: false, rateE4, priceRounding: settings.priceRounding, retailLevelId: settings.retailLevelId }))!;
     expect(both.retail).toEqual({ syp: { currency: 'SYP', e4: tillPrice(soap, 'SYP') }, usd: { currency: 'USD', e4: tillPrice(soap, 'USD') } });
