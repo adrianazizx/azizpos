@@ -7,7 +7,9 @@ import { labelPreviewUrl, printLabels, printTestLabel } from '../src/main/servic
 import { deviceSettingsPatch, getDeviceSettings, setDeviceSettings } from '../src/main/services/settings';
 import { login, logout, saveUser } from '../src/main/services/auth';
 import { roleIdForKey } from '../src/main/services/setup';
-import { DEFAULT_LABEL_TEMPLATE_ID, type LabelTemplate } from '../src/shared/labels';
+import { DEFAULT_LABEL_TEMPLATE_ID, PRICE_QR_TEMPLATE_ID, type LabelTemplate } from '../src/shared/labels';
+import { DEFAULT_API_URL } from '../src/shared/cloud';
+import { itemIdFromPriceCheck } from '@azizpos/core';
 import { ean13CheckDigit, isEan13 } from '../src/shared/barcode/ean13';
 import type { LabelJob, LabelPrinter, PrintJob, PrinterDriver } from '../src/main/printing/drivers';
 import type { AppContext } from '../src/main/services/context';
@@ -98,17 +100,17 @@ describe('generating barcodes', () => {
 });
 
 describe('label templates', () => {
-  it('starts with the two built-in templates', async () => {
+  it('starts with the three built-in templates', async () => {
     const { ctx } = await newShop();
     const { templates, defaultId } = labelTemplates(ctx);
-    expect(templates.map((t) => t.id)).toEqual([DEFAULT_LABEL_TEMPLATE_ID, 'label-name-price-barcode']);
+    expect(templates.map((t) => t.id)).toEqual([DEFAULT_LABEL_TEMPLATE_ID, 'label-name-price-barcode', PRICE_QR_TEMPLATE_ID]);
     expect(defaultId).toBe(DEFAULT_LABEL_TEMPLATE_ID);
   });
 
   it('saves, replaces, makes default and deletes; the last one stays', async () => {
     const { ctx } = await newShop();
     saveLabelTemplate(ctx, custom('mine'));
-    expect(labelTemplates(ctx).templates).toHaveLength(3);
+    expect(labelTemplates(ctx).templates).toHaveLength(4);
     saveLabelTemplate(ctx, custom('mine', { name: 'سعر الجملة' }));
     expect(labelTemplates(ctx).templates.find((t) => t.id === 'mine')?.name).toBe('سعر الجملة');
     setDefaultLabelTemplate(ctx, 'mine');
@@ -116,7 +118,13 @@ describe('label templates', () => {
     deleteLabelTemplate(ctx, 'mine');
     expect(labelTemplates(ctx).defaultId).toBe(DEFAULT_LABEL_TEMPLATE_ID);
     deleteLabelTemplate(ctx, 'label-name-price-barcode');
-    expect(err(() => deleteLabelTemplate(ctx, DEFAULT_LABEL_TEMPLATE_ID))).toBe('errors.label_last_template');
+    // The price QR sticker comes back while no other template has a QR code (T79)…
+    deleteLabelTemplate(ctx, PRICE_QR_TEMPLATE_ID);
+    expect(labelTemplates(ctx).templates.map((t) => t.id)).toEqual([DEFAULT_LABEL_TEMPLATE_ID, PRICE_QR_TEMPLATE_ID]);
+    // …so the last one standing is the QR sticker.
+    deleteLabelTemplate(ctx, DEFAULT_LABEL_TEMPLATE_ID);
+    expect(labelTemplates(ctx).defaultId).toBe(PRICE_QR_TEMPLATE_ID);
+    expect(err(() => deleteLabelTemplate(ctx, PRICE_QR_TEMPLATE_ID))).toBe('errors.label_last_template');
     // The audit keeps names, not the whole design.
     const audit = ctx.sqlite.prepare("SELECT details FROM audit_log WHERE action = 'settings.change' ORDER BY rowid DESC LIMIT 1").get() as { details: string };
     expect(audit.details).not.toContain('elements');
@@ -131,7 +139,7 @@ describe('label templates', () => {
     expect(bad({ ...base, elements: [base.elements[0]!, base.elements[0]!] })).toBe('errors.label_template_invalid');
     expect(bad({ ...base, width: 50 })).toBe('errors.label_template_invalid');
     expect(bad({ ...base, name: ' ' })).toBe('errors.label_template_invalid');
-    expect(labelTemplates(ctx).templates).toHaveLength(2);
+    expect(labelTemplates(ctx).templates).toHaveLength(3);
   });
 
   it('a stock keeper may design labels, a cashier may not', async () => {
@@ -206,6 +214,26 @@ describe('printing labels', () => {
     expect(sheet.jobs).toHaveLength(1);
     expect(sheet.jobs[0]).toMatchObject({ page: 'A4', printerName: 'Office' });
     expect(sheet.jobs[0]!.html.match(/class="lbl"/g)).toHaveLength(5);
+  });
+
+  it('the price QR sticker carries the item’s price-check link on the cloud this till syncs with (T79)', async () => {
+    const { ctx } = await newShop();
+    const a = itemWithCarton(ctx, { code: 'A1' });
+    const link = labelItemData(ctx, a).priceCheckUrl;
+    expect(link.startsWith(`${DEFAULT_API_URL}/p/`)).toBe(true);
+    expect(itemIdFromPriceCheck(link)).toBe(a);
+    // The same link on every unit's label: the page shows the item.
+    expect(labelItemData(ctx, a, unitByName(ctx, a, 'كرتونة')).priceCheckUrl).toBe(link);
+    setDeviceSettings(ctx, { apiUrl: 'https://shop.example.com/', labelPrinterName: 'P' });
+    expect(labelItemData(ctx, a).priceCheckUrl).toBe(link.replace(DEFAULT_API_URL, 'https://shop.example.com'));
+    // No barcode needed: a carton without one still gets its QR sticker.
+    const labels = new FakeLabelPrinter();
+    const carton = unitByName(ctx, a, 'كرتونة');
+    expect(await printLabels(ctx, labels, new FakeSheetPrinter(), { templateId: PRICE_QR_TEMPLATE_ID, items: [{ itemId: a, unitId: carton, copies: 2 }], target: 'label' })).toBe(2);
+    const html = labels.jobs[0]!.labels[0]!.html();
+    expect(html).toContain('class="qr"');
+    expect(html).toContain('امسح الرمز لمعرفة السعر');
+    expect(html).not.toContain('2.50');
   });
 
   it('refuses a carton label that would scan as one piece, unless the template has no barcode', async () => {

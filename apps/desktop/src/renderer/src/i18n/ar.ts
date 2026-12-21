@@ -268,8 +268,8 @@ const ar = {
     printer: 'طابعة الملصقات', method: 'طريقة الطباعة', methodHtml: 'برنامج تشغيل ويندوز', methodTspl: 'TSPL (Xprinter، TSC، Gprinter)', methodZpl: 'ZPL (Zebra)',
     methodHint: 'TSPL وZPL ترسلان الملصق مباشرة إلى الطابعة فلا حاجة لضبط مقاس الورق في ويندوز. مع برنامج تشغيل ويندوز اضبط مقاس الورق في إعدادات الطابعة على مقاس القالب.',
     dpi: 'دقة الطابعة', gap: 'الفراغ بين الملصقات (مم)', flip: 'تدوير 180° (إن خرج الملصق مقلوباً)', test: 'ملصق تجريبي', testSent: 'أُرسل الملصق التجريبي',
-    generate: 'توليد', generateHint: 'توليد باركود جديد خاص بالمحل', saveAndPrint: 'حفظ وطباعة ملصق',
-    fields: { nameAr: 'الاسم العربي', nameEn: 'الاسم الإنكليزي', code: 'الرمز', barcode: 'الباركود', price: 'السعر', unit: 'الوحدة', category: 'التصنيف', notes: 'الملاحظات', shopName: 'اسم المحل', shopPhone: 'هاتف المحل', printDate: 'تاريخ الطباعة', customText: 'نص حر' },
+    generate: 'توليد', generateHint: 'توليد باركود جديد خاص بالمحل', saveAndPrint: 'حفظ وطباعة ملصق', saveAndPrintQr: 'حفظ وطباعة رمز السعر', qrTooSmall: 'رمز QR أصغر من أن يُقرأ؛ كبّر العنصر أو الملصق.', qrNotSynced: 'هذا الجهاز غير متصل بالسحابة: يُطبع الرمز، لكن صفحة السعر لن تعرف هذه المادة حتى يتصل الجهاز ويُزامن.',
+    fields: { nameAr: 'الاسم العربي', nameEn: 'الاسم الإنكليزي', code: 'الرمز', barcode: 'الباركود', qr: 'رمز السعر QR', price: 'السعر', unit: 'الوحدة', category: 'التصنيف', notes: 'الملاحظات', shopName: 'اسم المحل', shopPhone: 'هاتف المحل', printDate: 'تاريخ الطباعة', customText: 'نص حر' },
   },
   import: { err: { code_missing: 'الرمز مفقود', name_missing: 'الاسم مفقود', currency: 'عملة غير معروفة', cost: 'كلفة غير صالحة', price: 'سعر غير صالح', quantity: 'كمية غير صالحة', min_qty: 'حد أدنى غير صالح', duplicate_code: 'رمز مكرر في الملف', duplicate_barcode: 'باركود مكرر في الملف', balanceUsd: 'رصيد دولار غير صالح', balanceSyp: 'رصيد ليرة غير صالح', creditLimitUsd: 'سقف غير صالح' }, warn: { no_price: 'بدون سعر' } },
 };

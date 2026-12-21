@@ -1,11 +1,12 @@
 'use client';
 
 /**
- * Scan a barcode with the phone's camera (DECISIONS T77). The browser's own BarcodeDetector is used
+ * Price check: scan a barcode or a shelf label's QR code with the phone's camera (DECISIONS T77,
+ * T79), or type a name, code or barcode. The browser's own BarcodeDetector is used
  * where it reads retail codes (Android Chrome); elsewhere (iPhone Safari) the `barcode-detector`
  * ponyfill is loaded on demand, with its ZXing WebAssembly file served from this site
  * (/zxing/zxing_reader.wasm, copied and checked at build), never from a CDN.
- * A hit asks the server for the item and opens its page; typing the code works the same way.
+ * A hit asks the server for the item and opens its page; typed text may also find it by name.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
@@ -43,7 +44,7 @@ export interface ScannerLabels {
   readonly typeCode: string;
   readonly find: string;
   readonly notFound: string;
-  readonly searchByName: string;
+  readonly browse: string;
   readonly loading: string;
 }
 
@@ -68,11 +69,11 @@ export function Scanner({ labels }: { labels: ScannerLabels }) {
   }, []);
 
   const find = useCallback(
-    async (raw: string): Promise<boolean> => {
+    async (raw: string, typed = false): Promise<boolean> => {
       const value = raw.trim();
       if (!value) return false;
       setMissing(null);
-      const r = await lookupCode(value);
+      const r = await lookupCode(value, typed);
       if ('href' in r) {
         stop();
         router.push(r.href);
@@ -183,10 +184,10 @@ export function Scanner({ labels }: { labels: ScannerLabels }) {
         className="flex gap-2"
         onSubmit={(e) => {
           e.preventDefault();
-          void find(code);
+          void find(code, true);
         }}
       >
-        <input value={code} onChange={(e) => setCode(e.target.value)} placeholder={labels.typeCode} className="input input-lg num flex-1" inputMode="numeric" autoComplete="off" enterKeyHint="search" aria-label={labels.typeCode} />
+        <input value={code} onChange={(e) => setCode(e.target.value)} placeholder={labels.typeCode} className="input input-lg min-w-0 flex-1" dir="auto" type="search" inputMode="search" autoComplete="off" enterKeyHint="search" aria-label={labels.typeCode} />
         <button className="btn btn-primary btn-lg">{labels.find}</button>
       </form>
       {missing && (
@@ -195,7 +196,7 @@ export function Scanner({ labels }: { labels: ScannerLabels }) {
           <span className="min-w-0 flex-1">{labels.notFound.replace('{code}', missing)}</span>
         </div>
       )}
-      <Link href="/stock" className="btn btn-lg btn-soft"><Icon name="search" />{labels.searchByName}</Link>
+      <Link href="/stock" className="btn btn-lg btn-soft"><Icon name="box" />{labels.browse}</Link>
     </div>
   );
 }

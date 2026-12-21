@@ -13,7 +13,7 @@ import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import pg from 'pg';
 import { describe, expect, it } from 'vitest';
-import { normalizeArabic } from '@azizpos/core';
+import { normalizeArabic, priceCheckUrl, sellingUnitPrice } from '@azizpos/core';
 import { applySqlMigrations, handlePull, handlePush, handleSnapshot, type DeviceAuth } from '@azizpos/sync/server';
 import { SyncEngine, type Transport } from '@azizpos/sync';
 import { newShop, TestClock } from './helpers';
@@ -21,15 +21,16 @@ import { RETAIL, WHOLESALE, baseUnitOf, makeCustomer, makeSupplier, unitByName }
 import { createSyncStore } from '../src/main/services/sync';
 import { saveItem } from '../src/main/services/catalog';
 import { openShift } from '../src/main/services/shifts';
-import { findInvoice, postReturnDocument, postSaleDocument } from '../src/main/services/sales';
+import { findInvoice, postReturnDocument, postSaleDocument, priceCart } from '../src/main/services/sales';
+import { labelItemData } from '../src/main/services/labels';
 import { postAdjustmentDocument, postPurchaseDocument } from '../src/main/services/inventory';
-import { setRate } from '../src/main/services/rates';
+import { currentRate as tillRate, setRate } from '../src/main/services/rates';
 import { dashboard } from '../src/main/services/dashboard';
 import { costSummaries } from '../src/main/services/costs';
 import { runReport } from '../src/main/services/reports';
 import { partyStatement } from '../src/main/services/parties';
 import { ean13CheckDigit } from '../src/shared/barcode/ean13';
-import { debts, findCode, itemDetail, partyDetail, rates, stockList, today } from '../../cloud/lib/queries';
+import { currentRate, debts, findCode, itemDetail, partyDetail, publicPrice, rates, shopSettings, stockList, today } from '../../cloud/lib/queries';
 import { foldSql } from '../../cloud/lib/sqlparts';
 import { createManager, listLogins, LoginError, removeManager, setManagerAreas, setManagerPassword } from '../../cloud/lib/owners';
 
@@ -80,6 +81,11 @@ describe.skipIf(!DB_URL)('owner dashboard against a till', () => {
       ],
     });
     const tea = saveItem(ctx, { code: 'T1', nameAr: 'شاي أخضر', units: [{ nameAr: 'علبة', nameEn: 'Box', factorE3: 1000, isBase: true, barcodes: [] }], prices: [{ unitIndex: 0, priceLevelId: RETAIL, currency: 'USD', priceE4: 40_000 }] });
+    // For the customer price check (T79): an item priced in SYP, one with no retail price, one stopped.
+    const piece = (nameAr: string) => [{ nameAr, nameEn: null, factorE3: 1000, isBase: true, barcodes: [] }];
+    const nuts = saveItem(ctx, { code: 'N1', nameAr: 'جوز هند', units: piece('كيس'), prices: [{ unitIndex: 0, priceLevelId: RETAIL, currency: 'SYP', priceE4: 1_234_567 }] });
+    const bulk = saveItem(ctx, { code: 'N2', nameAr: 'رز سائب', units: piece('كيلو'), prices: [{ unitIndex: 0, priceLevelId: WHOLESALE, currency: 'USD', priceE4: 9_000 }] });
+    const stopped = saveItem(ctx, { code: 'N3', nameAr: 'مادة موقوفة', active: false, units: piece('قطعة'), prices: [{ unitIndex: 0, priceLevelId: RETAIL, currency: 'USD', priceE4: 9_000 }] });
     const carton = unitByName(ctx, soap, 'كرتونة');
     const cust1 = makeCustomer(ctx, 'C1');
     const cust2 = makeCustomer(ctx, 'C2');
@@ -155,6 +161,38 @@ describe.skipIf(!DB_URL)('owner dashboard against a till', () => {
     expect(await findCode(pool, soapCode.replace(/\d/g, (c) => '٠١٢٣٤٥٦٧٨٩'[Number(c)]!))).toEqual({ itemId: soap, unitId: baseUnitOf(ctx, soap) });
     expect(await findCode(pool, 't1')).toEqual({ itemId: tea, unitId: null });
     expect(await findCode(pool, '0000000000000')).toBeNull();
+
+    // Price check (T79). A shelf label's QR link opens its item; a link to no item finds nothing.
+    const link = labelItemData(ctx, soap).priceCheckUrl;
+    expect(await findCode(pool, link)).toEqual({ itemId: soap, unitId: null });
+    expect(await findCode(pool, priceCheckUrl('https://azizpos.vercel.app', '0193f2a4-7c1e-7b3a-9f4d-2e6c8a1b5d70'))).toBeNull();
+    // The rate in force and the settings are the till's.
+    expect((await currentRate(pool, Date.now()))?.rateE4).toBe(tillRate(ctx)!.rateE4);
+    const settings = await shopSettings(pool);
+    expect(settings.retailLevelId).toBe(RETAIL);
+    // The customer page: the retail price of the base unit in SYP, exactly what an SYP sale charges.
+    const tillPrice = (itemId: string, currency: 'USD' | 'SYP', priceLevelId = RETAIL) =>
+      priceCart(ctx, { currency, priceLevelId, lines: [{ itemId, unitId: baseUnitOf(ctx, itemId), qtyE3: 1000 }] }).lines[0]!.listedPriceE4;
+    for (const id of [soap, tea, nuts]) {
+      const pp = await publicPrice(pool, id, Date.now());
+      expect(pp.status, id).toBe('ok');
+      expect(pp.status === 'ok' && pp.syp).toEqual({ currency: 'SYP', e4: tillPrice(id, 'SYP') });
+    }
+    // $2.50 at 118 = 295.00, rounded to the 1.00 step.
+    expect(await publicPrice(pool, soap, Date.now())).toEqual({ status: 'ok', nameAr: 'صابونة غار', unitAr: 'قطعة', syp: { currency: 'SYP', e4: 2_950_000 } });
+    expect(await publicPrice(pool, nuts, Date.now())).toMatchObject({ syp: { currency: 'SYP', e4: 1_234_567 } });
+    expect(await publicPrice(pool, bulk, Date.now())).toEqual({ status: 'noPrice', nameAr: 'رز سائب', unitAr: 'كيلو' });
+    expect(await publicPrice(pool, stopped, Date.now())).toEqual({ status: 'missing' });
+    expect(await publicPrice(pool, '0193f2a4-7c1e-7b3a-9f4d-2e6c8a1b5d70', Date.now())).toEqual({ status: 'missing' });
+    // The owner's item page: every price in both currencies, as the till charges it in each.
+    const both = (await itemDetail(pool, soap, { costs: false, rateE4, priceRounding: settings.priceRounding, retailLevelId: settings.retailLevelId }))!;
+    expect(both.retail).toEqual({ syp: { currency: 'SYP', e4: tillPrice(soap, 'SYP') }, usd: { currency: 'USD', e4: tillPrice(soap, 'USD') } });
+    const wholesale = both.prices.find((x) => x.levelId === WHOLESALE)!;
+    expect(wholesale.syp).toEqual({ currency: 'SYP', e4: 2_300_000 });
+    expect(wholesale.usd).toEqual({ currency: 'USD', e4: tillPrice(soap, 'USD', WHOLESALE) });
+    expect(both.prices.find((x) => x.unitId === carton)!.syp).toEqual(sellingUnitPrice({ currency: 'USD', e4: 270_000 }, 'SYP', rateE4));
+    expect((await itemDetail(pool, bulk, { costs: false, rateE4 }))!.retail).toBeNull();
+    expect((await itemDetail(pool, soap, { costs: false, rateE4: null }))!.retail).toEqual({ syp: null, usd: { currency: 'USD', e4: 25_000 } });
 
     // Search folds Arabic like the till: taa marbuta, hamza on alef, tashkeel; every word must match.
     const ids = async (q: string) => (await stockList(pool, { q, costs: false })).rows.map((r) => r.id);

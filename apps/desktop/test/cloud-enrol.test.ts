@@ -3,10 +3,11 @@
  * turning into a translated message (no network: the server is a stubbed fetch).
  */
 import { describe, expect, it } from 'vitest';
-import { MAIN_BRANCH_ID as SHARED_MAIN_BRANCH_ID } from '@azizpos/db/constants';
+import { MAIN_BRANCH_ID as SHARED_MAIN_BRANCH_ID, RETAIL_PRICE_LEVEL_ID } from '@azizpos/db/constants';
 import { MAIN_BRANCH_ID, seedId } from '../src/main/services/ids';
 import { enrolDevice } from '../src/main/sync/http';
 import { enrol, type TokenVault } from '../src/main/services/sync';
+import { SHOP_DEFAULTS } from '../src/main/services/settings';
 import { AppError } from '../src/main/services/errors';
 import ar from '../src/renderer/src/i18n/ar';
 import en from '../src/renderer/src/i18n/en';
@@ -31,6 +32,10 @@ describe('main branch id', () => {
   it('the cloud binds enrolment codes to the id every till seeds', () => {
     expect(seedId('branch:main')).toBe(SHARED_MAIN_BRANCH_ID);
     expect(MAIN_BRANCH_ID).toBe(SHARED_MAIN_BRANCH_ID);
+  });
+  it('the cloud price-check page falls back to the retail level every till seeds', () => {
+    expect(seedId('price_level:retail')).toBe(RETAIL_PRICE_LEVEL_ID);
+    expect(SHOP_DEFAULTS['sales.defaultPriceLevelId']).toBe(RETAIL_PRICE_LEVEL_ID);
   });
 });
 

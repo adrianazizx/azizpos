@@ -5,11 +5,13 @@
  * Geometry is in tenths of a millimetre (integers), measured from the sticker's top-left corner:
  * a sticker is a physical thing, so left and right do not flip in Arabic.
  */
-import { divRound, formatMoney, toArabicDigits, type DigitStyle, type Money, type SypUnit } from '@azizpos/core';
+import { divRound, formatMoney, priceCheckUrl, toArabicDigits, type DigitStyle, type Money, type SypUnit } from '@azizpos/core';
 import { barcodeBars, isPrintableBarcode } from './barcode';
 import { ean13CheckDigit } from './barcode/ean13';
+import { qrLayout, qrSvg } from './barcode/qr';
+import { DEFAULT_API_URL } from './cloud';
 
-export const LABEL_FIELDS = ['nameAr', 'nameEn', 'code', 'barcode', 'price', 'unit', 'category', 'notes', 'shopName', 'shopPhone', 'printDate', 'customText'] as const;
+export const LABEL_FIELDS = ['nameAr', 'nameEn', 'code', 'barcode', 'qr', 'price', 'unit', 'category', 'notes', 'shopName', 'shopPhone', 'printDate', 'customText'] as const;
 export type LabelField = (typeof LABEL_FIELDS)[number];
 export type LabelAlign = 'left' | 'center' | 'right';
 
@@ -55,6 +57,8 @@ export interface LabelItemData {
   readonly unitFactor: string | null;
   readonly category: string | null;
   readonly notes: string | null;
+  /** The customer price-check link the `qr` element carries (DECISIONS T79); '' prints no QR. */
+  readonly priceCheckUrl: string;
   /** Unit price per price level id (unit amounts e4), null when the level has no price. */
   readonly prices: Readonly<Record<string, { readonly currency: 'USD' | 'SYP'; readonly priceE4: number } | null>>;
   readonly defaultPriceLevelId: string;
@@ -83,6 +87,24 @@ export const LABEL_LIMITS = { minWidth: 150, maxWidth: 1100, minHeight: 100, max
 
 export const DEFAULT_LABEL_TEMPLATE_ID = 'label-name-barcode';
 
+export const PRICE_QR_TEMPLATE_ID = 'label-price-qr';
+
+/**
+ * The customer price-check sticker (DECISIONS T79): the name, the QR code and a hint. No printed
+ * price: the SYP price follows the rate, which is why the customer scans for it.
+ */
+export const PRICE_QR_TEMPLATE: LabelTemplate = {
+  id: PRICE_QR_TEMPLATE_ID,
+  name: 'رمز السعر QR 40×30',
+  width: 400,
+  height: 300,
+  elements: [
+    { id: 'name', field: 'nameAr', x: 15, y: 8, w: 370, h: 62, fontPt: 8, bold: true, align: 'center', prefix: '' },
+    { id: 'qr', field: 'qr', x: 110, y: 72, w: 180, h: 180, fontPt: 7, bold: false, align: 'center', prefix: '' },
+    { id: 'hint', field: 'customText', x: 15, y: 256, w: 370, h: 38, fontPt: 6, bold: false, align: 'center', prefix: '', text: 'امسح الرمز لمعرفة السعر' },
+  ],
+};
+
 export const DEFAULT_LABEL_TEMPLATES: readonly LabelTemplate[] = [
   {
     id: DEFAULT_LABEL_TEMPLATE_ID,
@@ -105,10 +127,32 @@ export const DEFAULT_LABEL_TEMPLATES: readonly LabelTemplate[] = [
       { id: 'barcode', field: 'barcode', x: 15, y: 140, w: 370, h: 150, fontPt: 7, bold: false, align: 'center', prefix: '', showDigits: true },
     ],
   },
+  PRICE_QR_TEMPLATE,
 ];
+
+/** Whether a template prints the price-check QR code. */
+export const hasQr = (t: Pick<LabelTemplate, 'elements'>): boolean => t.elements.some((e) => e.field === 'qr');
+
+/**
+ * The templates to offer: the saved ones (the built-in ones until the owner saves any), plus the
+ * price-check sticker while none of them has a QR code, so every shop can print one (T79).
+ */
+export function effectiveLabelTemplates(saved: readonly LabelTemplate[] | null | undefined): readonly LabelTemplate[] {
+  const list = saved && saved.length > 0 ? saved : DEFAULT_LABEL_TEMPLATES;
+  return list.some(hasQr) ? list : [...list, PRICE_QR_TEMPLATE];
+}
+
+/** The template the item page's "print price QR" opens: the first with a QR code. */
+export function priceQrTemplateId(templates: readonly LabelTemplate[]): string {
+  return templates.find(hasQr)?.id ?? PRICE_QR_TEMPLATE_ID;
+}
 
 /** A new element of a field, placed in the sticker with a sensible size. */
 export function newLabelElement(field: LabelField, template: Pick<LabelTemplate, 'width' | 'height'>, id: string): LabelElement {
+  if (field === 'qr') {
+    const side = Math.max(LABEL_LIMITS.minBox, Math.min(template.width - 30, template.height - 20, 200));
+    return { id, field, x: Math.max(0, Math.floor((template.width - side) / 2)), y: Math.max(0, Math.floor((template.height - side) / 2)), w: side, h: side, fontPt: 7, bold: false, align: 'center', prefix: '' };
+  }
   const barcode = field === 'barcode';
   const w = Math.min(template.width - 30, barcode ? 360 : 300);
   const h = Math.min(template.height - 20, barcode ? 160 : field === 'price' ? 60 : 50);
@@ -152,6 +196,8 @@ export function labelFieldText(el: LabelElement, d: LabelItemData, f: LabelForma
       return d.code;
     case 'barcode':
       return d.barcode;
+    case 'qr':
+      return d.priceCheckUrl;
     case 'unit':
       return d.unitFactor ? `${d.unit} ×${digits(d.unitFactor)}` : d.unit;
     case 'category':
@@ -205,13 +251,20 @@ function barcodeSvg(value: string, widthMm: number): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${b.modules} 10" preserveAspectRatio="none" shape-rendering="crispEdges" style="width:${widthMm}mm;flex:1 1 0;min-height:0"><g fill="#000">${rects}</g></svg>`;
 }
 
+const flexAlign = (a: LabelAlign) => (a === 'left' ? 'flex-start' : a === 'right' ? 'flex-end' : 'center');
+
 /** Inner HTML of one element (the box itself is positioned by `labelHtml`). */
 export function elementInnerHtml(el: LabelElement, d: LabelItemData, f: LabelFormat, dpi: number): string {
+  if (el.field === 'qr') {
+    if (!d.priceCheckUrl) return '';
+    const layout = qrLayout(d.priceCheckUrl, el.w, el.h, dpi);
+    return `<div class="qr" style="align-items:${flexAlign(el.align)}">${qrSvg(d.priceCheckUrl, layout.sideMm)}</div>`;
+  }
   if (el.field === 'barcode') {
     if (!isPrintableBarcode(d.barcode)) return '';
     const layout = barcodeLayout(d.barcode, el.w, dpi);
     const digits = el.showDigits ? `<div class="digits">${escHtml(el.prefix)}${escHtml(d.barcode)}</div>` : '';
-    return `<div class="bc" style="align-items:${el.align === 'left' ? 'flex-start' : el.align === 'right' ? 'flex-end' : 'center'}">${barcodeSvg(d.barcode, layout.widthMm)}${digits}</div>`;
+    return `<div class="bc" style="align-items:${flexAlign(el.align)}">${barcodeSvg(d.barcode, layout.widthMm)}${digits}</div>`;
   }
   const value = labelFieldText(el, d, f);
   if (!value) return '';
@@ -230,6 +283,7 @@ export function labelCss(scope = ''): string {
   ${s}.el { position: absolute; display: flex; flex-direction: column; justify-content: center; overflow: hidden; line-height: 1.2; }
   ${s}.tx { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; white-space: pre-wrap; }
   ${s}.bc { display: flex; flex-direction: column; height: 100%; }
+  ${s}.qr { display: flex; flex-direction: column; justify-content: center; height: 100%; }
   ${s}.digits { direction: ltr; letter-spacing: 0.04em; line-height: 1.1; white-space: nowrap; }`;
 }
 
@@ -256,6 +310,8 @@ export function labelDocumentHtml(t: LabelTemplate, labels: readonly LabelItemDa
 }
 
 const SAMPLE_BARCODE_BODY = '200123456789';
+/** A made-up item id, so the sample QR code has the real link's size. */
+const SAMPLE_ITEM_ID = '0193f2a4-7c1e-7b3a-9f4d-2e6c8a1b5d70';
 
 /** Data for designing a template and for the test label, when no real item is chosen. */
 export function sampleLabelData(shop: { name: string; phone: string }, defaultPriceLevelId: string, date: number): LabelItemData {
@@ -268,6 +324,7 @@ export function sampleLabelData(shop: { name: string; phone: string }, defaultPr
     unitFactor: null,
     category: 'العناية الشخصية',
     notes: null,
+    priceCheckUrl: priceCheckUrl(DEFAULT_API_URL, SAMPLE_ITEM_ID),
     prices: { [defaultPriceLevelId]: { currency: 'USD', priceE4: 25_000 } },
     defaultPriceLevelId,
     shopName: shop.name,

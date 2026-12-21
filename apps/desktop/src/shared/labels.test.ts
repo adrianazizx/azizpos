@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import { priceCheckUrl } from '@azizpos/core';
 import {
   DEFAULT_LABEL_TEMPLATES,
   LABEL_FIELDS,
+  PRICE_QR_TEMPLATE,
+  PRICE_QR_TEMPLATE_ID,
+  effectiveLabelTemplates,
+  priceQrTemplateId,
   LABEL_SIZE_PRESETS,
   barcodeLayout,
   labelDocumentHtml,
@@ -10,7 +15,9 @@ import {
   newLabelElement,
   type LabelElement,
   type LabelItemData,
+  type LabelTemplate,
 } from './labels';
+import { qrLayout, qrSymbol } from './barcode/qr';
 
 const LEVEL = 'retail';
 const data: LabelItemData = {
@@ -22,6 +29,7 @@ const data: LabelItemData = {
   unitFactor: '12',
   category: 'عناية',
   notes: null,
+  priceCheckUrl: priceCheckUrl('https://azizpos.vercel.app', '0193f2a4-7c1e-7b3a-9f4d-2e6c8a1b5d70'),
   prices: { [LEVEL]: { currency: 'USD', priceE4: 25_000 }, wholesale: null },
   defaultPriceLevelId: LEVEL,
   shopName: 'متجر',
@@ -43,6 +51,7 @@ describe('label fields', () => {
     expect(labelFieldText(el('customText', { text: 'صنع في سوريا' }), data, f)).toBe('صنع في سوريا');
     expect(labelFieldText(el('printDate'), data, f)).toBe('30/11/2026');
     expect(labelFieldText(el('printDate'), data, { ...f, digits: 'arab' })).toBe('٣٠/١١/٢٠٢٦');
+    expect(labelFieldText(el('qr'), data, f)).toBe(data.priceCheckUrl);
   });
 
   it('prints the price of the chosen level in its own currency, nothing when there is none', () => {
@@ -66,6 +75,49 @@ describe('barcode width', () => {
   it('reports a code too long for its box, and one that cannot be printed', () => {
     expect(barcodeLayout('ABCDEFGHIJKLMNOPQRSTUVWXYZ', 200, 203).fits).toBe(false);
     expect(barcodeLayout('مادة', 370, 203)).toMatchObject({ dots: 0, fits: false });
+  });
+});
+
+describe('price-check QR code (T79)', () => {
+  it('a 51-character link is a 33-module symbol; modules are whole printer dots', () => {
+    expect(data.priceCheckUrl).toHaveLength(51);
+    expect(qrSymbol(data.priceCheckUrl).size).toBe(33);
+    // 33 + 2 × 4 quiet modules = 41; an 18 mm box: 3 dots a module at 203 dpi, 5 at 300.
+    const at203 = qrLayout(data.priceCheckUrl, 180, 180, 203);
+    expect(at203).toMatchObject({ dots: 3, fits: true });
+    expect(at203.sideMm).toBeCloseTo((41 * 3 * 25.4) / 203, 6);
+    expect(qrLayout(data.priceCheckUrl, 180, 180, 300).dots).toBe(5);
+    // The smaller side decides.
+    expect(qrLayout(data.priceCheckUrl, 370, 180, 203).dots).toBe(3);
+    // Under 2 dots a module a phone may not read it.
+    expect(qrLayout(data.priceCheckUrl, 60, 60, 203)).toMatchObject({ dots: 1, fits: false });
+    expect(qrLayout(data.priceCheckUrl, 30, 30, 203)).toMatchObject({ dots: 0, fits: false });
+  });
+
+  it('the price QR sticker prints the name, the code and the hint, and no price', () => {
+    const html = labelHtml(PRICE_QR_TEMPLATE, data, f, 203);
+    expect(html).toContain('شامبو &lt;ممتاز&gt; &amp; ناعم');
+    expect(html).toContain('class="qr"');
+    expect(html).toMatch(/<path d="M4 4h7v1h-7z/); // the top-left finder pattern starts after the quiet zone
+    expect(html).toContain('امسح الرمز لمعرفة السعر');
+    expect(html).not.toContain('2.50');
+    for (const e of PRICE_QR_TEMPLATE.elements) {
+      expect(e.x + e.w).toBeLessThanOrEqual(PRICE_QR_TEMPLATE.width);
+      expect(e.y + e.h).toBeLessThanOrEqual(PRICE_QR_TEMPLATE.height);
+    }
+    expect(labelHtml(PRICE_QR_TEMPLATE, { ...data, priceCheckUrl: '' }, f, 203)).not.toContain('<svg');
+  });
+
+  it('every shop is offered a QR sticker, once', () => {
+    const own: LabelTemplate = { id: 'own', name: 'Own', width: 400, height: 300, elements: [el('nameAr')] };
+    const ownQr: LabelTemplate = { id: 'own-qr', name: 'Own QR', width: 500, height: 300, elements: [el('qr')] };
+    expect(effectiveLabelTemplates(undefined)).toBe(DEFAULT_LABEL_TEMPLATES);
+    expect(effectiveLabelTemplates([])).toBe(DEFAULT_LABEL_TEMPLATES);
+    expect(DEFAULT_LABEL_TEMPLATES.filter((x) => x.id === PRICE_QR_TEMPLATE_ID)).toHaveLength(1);
+    expect(effectiveLabelTemplates([own]).map((x) => x.id)).toEqual(['own', PRICE_QR_TEMPLATE_ID]);
+    expect(effectiveLabelTemplates([own, ownQr]).map((x) => x.id)).toEqual(['own', 'own-qr']);
+    expect(priceQrTemplateId(effectiveLabelTemplates([own]))).toBe(PRICE_QR_TEMPLATE_ID);
+    expect(priceQrTemplateId([own, ownQr])).toBe('own-qr');
   });
 });
 

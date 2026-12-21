@@ -267,8 +267,8 @@ const en: Strings = {
     printer: 'Label printer', method: 'Print method', methodHtml: 'Windows driver', methodTspl: 'TSPL (Xprinter, TSC, Gprinter)', methodZpl: 'ZPL (Zebra)',
     methodHint: 'TSPL and ZPL send the label straight to the printer, so no paper size needs setting up in Windows. With the Windows driver, set the paper size in the printer settings to the template size.',
     dpi: 'Printer resolution', gap: 'Gap between labels (mm)', flip: 'Rotate 180° (if labels come out upside down)', test: 'Test label', testSent: 'Test label sent',
-    generate: 'Generate', generateHint: 'Generate a new in-store barcode', saveAndPrint: 'Save & print label',
-    fields: { nameAr: 'Arabic name', nameEn: 'English name', code: 'Code', barcode: 'Barcode', price: 'Price', unit: 'Unit', category: 'Category', notes: 'Notes', shopName: 'Shop name', shopPhone: 'Shop phone', printDate: 'Print date', customText: 'Custom text' },
+    generate: 'Generate', generateHint: 'Generate a new in-store barcode', saveAndPrint: 'Save & print label', saveAndPrintQr: 'Save & print price QR', qrTooSmall: 'The QR code is too small to scan; make the element or the sticker bigger.', qrNotSynced: 'This till is not connected to the cloud: the code prints, but the price page will not know this item until the till connects and syncs.',
+    fields: { nameAr: 'Arabic name', nameEn: 'English name', code: 'Code', barcode: 'Barcode', qr: 'Price QR code', price: 'Price', unit: 'Unit', category: 'Category', notes: 'Notes', shopName: 'Shop name', shopPhone: 'Shop phone', printDate: 'Print date', customText: 'Custom text' },
   },
   import: { err: { code_missing: 'Code missing', name_missing: 'Name missing', currency: 'Unknown currency', cost: 'Invalid cost', price: 'Invalid price', quantity: 'Invalid quantity', min_qty: 'Invalid minimum', duplicate_code: 'Duplicate code in file', duplicate_barcode: 'Duplicate barcode in file', balanceUsd: 'Invalid USD balance', balanceSyp: 'Invalid SYP balance', creditLimitUsd: 'Invalid limit' }, warn: { no_price: 'No price' } },
 };

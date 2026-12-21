@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { DEFAULT_LABEL_TEMPLATES, type LabelTemplate } from '../../../shared/labels';
+import { effectiveLabelTemplates, hasQr, priceQrTemplateId, type LabelTemplate } from '../../../shared/labels';
 import { call } from '../api';
 import { useApp } from '../state';
 import { qty as fmtQty } from '../lib/format';
@@ -9,11 +9,10 @@ import { Icon } from './icons';
 import { itemDetail } from './pickers';
 import { LabelDesigner } from '../screens/LabelDesigner';
 
-/** The saved label templates (never empty) and the default one, from the shop settings. */
+/** The saved label templates (never empty, with a price-check QR sticker) and the default one, from the shop settings. */
 export function useLabelTemplates(): { templates: readonly LabelTemplate[]; defaultId: string } {
   const { settings } = useApp();
-  const saved = settings?.shop['labels.templates'] as readonly LabelTemplate[] | undefined;
-  const templates = saved && saved.length > 0 ? saved : DEFAULT_LABEL_TEMPLATES;
+  const templates = effectiveLabelTemplates(settings?.shop['labels.templates'] as readonly LabelTemplate[] | undefined);
   const wanted = settings?.shop['labels.defaultTemplateId'] as string | undefined;
   return { templates, defaultId: templates.some((t) => t.id === wanted) ? (wanted as string) : (templates[0] as LabelTemplate).id };
 }
@@ -51,15 +50,15 @@ interface Row {
   qty: string;
 }
 
-/** Print labels: choose the template (with a preview) and how many of each item. */
-export function LabelsDialog({ items, onClose }: { items: readonly { itemId: string; unitId?: string | null }[]; onClose: () => void }) {
+/** Print labels: choose the template (with a preview) and how many of each item. `priceQr` starts on the price-check QR sticker (the item page's button, T79). */
+export function LabelsDialog({ items, priceQr, onClose }: { items: readonly { itemId: string; unitId?: string | null }[]; priceQr?: boolean; onClose: () => void }) {
   const { t } = useTranslation();
   const { settings, fmt, can, refresh } = useApp();
   const act = useAction();
   const toast = useToast();
   const { templates, defaultId } = useLabelTemplates();
   const last = settings?.device.lastLabelTemplateId as string | null | undefined;
-  const [templateId, setTemplateId] = useState(last && templates.some((x) => x.id === last) ? last : defaultId);
+  const [templateId, setTemplateId] = useState(priceQr ? priceQrTemplateId(templates) : last && templates.some((x) => x.id === last) ? last : defaultId);
   const template = templates.find((x) => x.id === templateId) ?? (templates[0] as LabelTemplate);
   const hasPrinter = !!settings?.device.labelPrinterName;
   const [target, setTarget] = useState<'label' | 'a4'>('label');
@@ -141,6 +140,7 @@ export function LabelsDialog({ items, onClose }: { items: readonly { itemId: str
             <Segmented className="w-full" value={target} onChange={setTarget} options={[['label', t('labels.targetLabel')], ['a4', t('labels.targetA4')]]} />
           </div>
           {target === 'label' && !hasPrinter && <Callout tone="amber">{t('labels.noPrinter')}</Callout>}
+          {hasQr(template) && !settings?.device.apiUrl && <Callout tone="amber">{t('labels.qrNotSynced')}</Callout>}
         </div>
         <div className="w-[360px]">
           <span className="label">{t('labels.preview')} — <SizeText template={template} /></span>
