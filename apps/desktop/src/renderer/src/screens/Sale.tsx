@@ -3,13 +3,13 @@
  *   F2 search · F3 customer · F4 new customer · F5 park · F6 parked · F7 return · F8 invoice discount
  *   F9 quantity · F10 currency · F11 change price · F12 pay · ↑/↓ select line · + / − quantity · Del remove line
  * Prices and totals always come from the main process (sales.price), never from here.
- * Lines whose price or discount was changed by hand are checked against cost (sales.checkPrices, T62).
+ * Every priced line, at the listed price or a changed one, is checked against cost (sales.checkPrices, T62, T80).
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { convert, convertUnit, type Money } from '@azizpos/core';
 import type { Cart, CartLine } from '../../../shared/sales';
-import type { LinePriceCheck } from '../../../shared/costs';
+import { priceCheckKey as checkKey, priceCheckLines, type LinePriceCheck } from '../../../shared/costs';
 import { call, ApiError } from '../api';
 import { useApp } from '../state';
 import { bps as fmtBps, money, qty as fmtQty, unitPrice, parseQty, parseUnitPrice, parseAmount, rate as fmtRate, dateTime, expiryText } from '../lib/format';
@@ -82,9 +82,6 @@ function inCurrency(c: Cart, to: 'USD' | 'SYP', rateE4: number | null): Cart {
     })),
   };
 }
-
-/** A line as checked against cost: the same price, quantity and discount give the same answer. */
-const checkKey = (l: { itemId: string; unitId: string; qtyE3: number; unitPriceE4: number; discount?: CartLine['discount'] }) => JSON.stringify([l.itemId, l.unitId, l.qtyE3, l.unitPriceE4, l.discount ?? null]);
 
 /** The sale just posted: its change stays on screen until the next item is scanned. */
 interface LastSale {
@@ -202,27 +199,28 @@ export function Sale() {
     };
   }, [cart, errText]);
 
-  // Lines whose price or discount was changed by hand: are they below cost? (T62; numbers only with cost.view)
+  // Is any line below cost? Every priced line is checked, at the listed price too (T62, T80; numbers only with
+  // cost.view). Off the pricing path: a moment after the cart settles.
   const [costChecks, setCostChecks] = useState<Map<string, LinePriceCheck>>(new Map());
-  const changedLines = priced && !pricingError ? priced.lines.filter((p) => p.overridden || p.discount).map((p) => ({ itemId: p.itemId, unitId: p.unitId, qtyE3: p.qtyE3, unitPriceE4: p.unitPriceE4, discount: p.discount ?? null })) : [];
-  const changedKey = priced ? JSON.stringify([priced.currency, changedLines.map(checkKey)]) : '';
+  const checkedLines = priced && !pricingError ? priceCheckLines(priced.lines) : [];
+  const checkedKey = priced ? JSON.stringify([priced.currency, checkedLines.map(checkKey)]) : '';
   useEffect(() => {
-    if (!priced || changedLines.length === 0) {
+    if (!priced || checkedLines.length === 0) {
       setCostChecks(new Map());
       return;
     }
     let live = true;
     const h = setTimeout(() => {
-      call<LinePriceCheck[]>('sales.checkPrices', { currency: priced.currency, lines: changedLines })
-        .then((r) => live && setCostChecks(new Map(r.map((c, k) => [checkKey(changedLines[k]!), c]))))
+      call<LinePriceCheck[]>('sales.checkPrices', { currency: priced.currency, lines: checkedLines })
+        .then((r) => live && setCostChecks(new Map(r.map((c, k) => [checkKey(checkedLines[k]!), c]))))
         .catch(() => undefined);
     }, 150);
     return () => {
       live = false;
       clearTimeout(h);
     };
-    // changedKey stands for priced.currency and changedLines.
-  }, [changedKey]);
+    // checkedKey stands for priced.currency and checkedLines.
+  }, [checkedKey]);
   const switchCurrency = (to: 'USD' | 'SYP') => setCart((c) => inCurrency(c, to, priced?.rateE4 ?? rate?.rateE4 ?? null));
 
   const focusSearch = () => setTimeout(() => searchRef.current?.focus(), 0);
@@ -370,16 +368,21 @@ export function Sale() {
   const name = (l: { nameAr: string; nameEn: string | null }) => (fmt.lang === 'en' && l.nameEn ? l.nameEn : l.nameAr);
   const unitName = (u: { nameAr: string; nameEn: string | null }) => (fmt.lang === 'en' && u.nameEn ? u.nameEn : u.nameAr);
   const selLine = cart.lines[sel];
-  const checkOf = (p: PricedLine) => (p.overridden || p.discount ? costChecks.get(checkKey(p)) : undefined);
+  const checkOf = (p: PricedLine) => (p.noPrice ? undefined : costChecks.get(checkKey(p)));
   const below = (p: PricedLine) => !!checkOf(p)?.below;
-  const belowTitle = (p: PricedLine) => {
+  /** How far under which cost (with cost.view), else null. */
+  const belowBy = (p: PricedLine) => {
     const c = checkOf(p)?.costs;
-    if (!c) return t('sale.priceDlg.belowCost');
+    if (!c) return null;
     return [
       c.last && c.last.profitE4 < 0 ? t('sale.priceDlg.belowLast', { amount: ltr(unitPrice('USD', -c.last.profitE4, fmt)) }) : null,
       c.average && c.average.profitE4 < 0 ? t('sale.priceDlg.belowAverage', { amount: ltr(unitPrice('USD', -c.average.profitE4, fmt)) }) : null,
     ].filter(Boolean).join(' · ');
   };
+  const belowTitle = (p: PricedLine) => belowBy(p) || t('sale.priceDlg.belowCost');
+  // Below cost is a warning, never a block (T62): the note names the items, the owner also sees by how much.
+  const belowNames = [...new Set(L.filter(below).map(name))];
+  const firstBelow = L.find(below);
   const discounts = priced ? priced.totals.lineDiscounts.minor + priced.totals.invoiceDiscount.minor : 0;
 
   return (
@@ -536,6 +539,14 @@ export function Sale() {
         {pricingError && <Callout tone="red">{pricingError}</Callout>}
         {!pricingError && unpriced && <Callout tone="red" icon="tag">{t('sale.noPriceHint', { name: name(unpriced) })}</Callout>}
         {!pricingError && missingSerials && <Callout tone="amber" icon="hash">{t('track.missing', { name: name(missingSerials) })}</Callout>}
+        {!pricingError && firstBelow && (
+          <div data-testid="below-cost-note">
+            <Callout tone="amber" icon="alert">
+              {belowNames.length === 1 ? t('sale.belowCostHint', { name: belowNames[0] }) : t('sale.belowCostHintMany', { names: belowNames.join(t('sale.nameSep')) })}
+              {belowNames.length === 1 && belowBy(firstBelow) && <span className="ms-1.5 font-semibold">{belowBy(firstBelow)}</span>}
+            </Callout>
+          </div>
+        )}
       </section>
 
       {/* Summary */}

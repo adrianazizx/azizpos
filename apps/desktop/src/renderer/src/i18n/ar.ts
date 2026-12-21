@@ -55,7 +55,7 @@ const ar = {
     priceOverride: 'تعديل السعر', percent: 'نسبة %', fixed: 'مبلغ', noCustomer: 'بدون زبون', recent: 'آخر الفواتير', reprint: 'إعادة طباعة', shortcuts: 'اختصارات', newCustomer: 'زبون جديد',
     noShiftTitle: 'لا توجد وردية مفتوحة', noShiftHint: 'افتح وردية بعدّ النقد الموجود في الدرج لتبدأ البيع.', noShiftAsk: 'اطلب من المدير فتح وردية لتبدأ البيع.',
     emptyTitle: 'الفاتورة فارغة', emptyHint: 'امسح باركود مادة أو ابحث عنها بالاسم لإضافتها إلى الفاتورة.', linesCount: '{{n}} سطر', defaultLevel: 'سعر المفرق', select: 'تنقل',
-    lineDiscount: 'حسم على السطر', discountHint: 'اتركه فارغاً لإلغاء الحسم.', belowCostChip: 'تحت الكلفة',
+    lineDiscount: 'حسم على السطر', discountHint: 'اتركه فارغاً لإلغاء الحسم.', belowCostChip: 'تحت الكلفة', belowCostHint: 'سعر «{{name}}» أقل من الكلفة.', belowCostHintMany: 'أسعار هذه المواد أقل من الكلفة: {{names}}.', nameSep: '، ',
     priceDlg: {
       listed: 'السعر المسجل', noListed: 'لا يوجد سعر مسجل', newPrice: 'السعر الجديد لكل {{unit}}', lineTotal: 'قيمة السطر', afterDiscount: 'بعد حسم السطر ({{discount}})',
       backToListed: 'العودة للسعر المسجل', costsPer: 'الكلفة لكل {{unit}}', belowCost: 'هذا السعر أقل من الكلفة.', belowLast: 'أقل من آخر كلفة بـ {{amount}}', belowAverage: 'أقل من متوسط الكلفة بـ {{amount}}',

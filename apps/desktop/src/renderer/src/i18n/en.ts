@@ -54,7 +54,7 @@ const en: Strings = {
     priceOverride: 'Change price', percent: 'Percent %', fixed: 'Amount', noCustomer: 'No customer', recent: 'Recent invoices', reprint: 'Reprint', shortcuts: 'Shortcuts', newCustomer: 'New customer',
     noShiftTitle: 'No shift is open', noShiftHint: 'Open a shift by counting the cash in the drawer to start selling.', noShiftAsk: 'Ask a manager to open a shift to start selling.',
     emptyTitle: 'The invoice is empty', emptyHint: 'Scan an item\'s barcode or search for it by name to add it.', linesCount: 'Lines: {{n}}', defaultLevel: 'Retail price', select: 'Move',
-    lineDiscount: 'Line discount', discountHint: 'Leave empty to remove the discount.', belowCostChip: 'Below cost',
+    lineDiscount: 'Line discount', discountHint: 'Leave empty to remove the discount.', belowCostChip: 'Below cost', belowCostHint: '“{{name}}” is priced below cost.', belowCostHintMany: 'These items are priced below cost: {{names}}.', nameSep: ', ',
     priceDlg: {
       listed: 'Listed price', noListed: 'No listed price', newPrice: 'New price per {{unit}}', lineTotal: 'Line total', afterDiscount: 'after the line discount ({{discount}})',
       backToListed: 'Back to listed price', costsPer: 'Cost per {{unit}}', belowCost: 'This price is below cost.', belowLast: '{{amount}} below the last cost', belowAverage: '{{amount}} below the average cost',
