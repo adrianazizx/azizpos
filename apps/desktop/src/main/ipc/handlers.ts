@@ -39,6 +39,8 @@ import * as costs from '../services/costs';
 import { priceCheckSchema } from '../../shared/sales';
 import * as tracking from '../services/tracking';
 import { partyOverview } from '../services/partyOverview';
+import * as stocktake from '../services/stocktake';
+import { dismissSetupProgress, setupProgress } from '../services/setupProgress';
 
 const id = z.object({ id: z.string().min(1) });
 const token = z.string().nullable().optional();
@@ -65,9 +67,12 @@ async function printSaleOutput(rt: Runtime, documentId: string, cash: boolean): 
     return null;
   } catch (err) {
     // A printer problem never undoes a posted sale; the cashier can reprint.
-    return err instanceof Error ? err.message : String(err);
+    return printProblem(err);
   }
 }
+
+/** Why printing failed: a translatable `errors.*` key when it is one of ours, else the printer's own words. */
+const printProblem = (err: unknown): string => (err instanceof AppError ? err.code : err instanceof Error ? err.message : String(err));
 
 export const METHODS: Record<string, Method> = {
   /* ---------------- App and setup ---------------- */
@@ -94,6 +99,9 @@ export const METHODS: Record<string, Method> = {
     return { ok: true };
   }),
 
+  'setup.progress': m(z.undefined(), (rt) => setupProgress(rt.ctx, !!rt.vault.get())),
+  'setup.dismissProgress': m(z.undefined(), (rt) => dismissSetupProgress(rt.ctx)),
+
   /* ---------------- Auth ---------------- */
   'auth.loginUsers': m(z.undefined(), (rt) => auth.listLoginUsers(rt.ctx)),
   'auth.login': m(z.object({ username: z.string(), secret: z.string(), kind: z.enum(['password', 'pin']) }), async (rt, a) => {
@@ -103,6 +111,7 @@ export const METHODS: Record<string, Method> = {
   'auth.logout': m(z.undefined(), (rt) => auth.logout(rt.ctx)),
   'auth.session': m(z.undefined(), (rt) => (rt.ctx?.session ? { ...rt.ctx.session, permissions: [...rt.ctx.session.permissions] } : null)),
   'auth.approve': m(z.object({ username: z.string(), secret: z.string(), permission: z.enum(PERMISSIONS) }), async (rt, a) => ({ token: rt.storeApproval(await auth.approve(rt.ctx, a)) })),
+  'auth.approvers': m(z.object({ permission: z.enum(PERMISSIONS) }), (rt, a) => auth.listApprovers(rt.ctx, a.permission)),
   'auth.changePassword': m(z.object({ current: z.string(), next: z.string() }), (rt, a) => auth.changeOwnPassword(rt.ctx, a)),
   'users.list': m(z.undefined(), (rt) => auth.listUsers(rt.ctx)),
   'users.save': m(any, (rt, a) => auth.saveUser(rt.ctx, a)),
@@ -165,6 +174,16 @@ export const METHODS: Record<string, Method> = {
   'priceLevels.list': m(z.undefined(), (rt) => catalog.listPriceLevels(rt.ctx)),
   'priceLevels.save': m(any, (rt, a) => catalog.savePriceLevel(rt.ctx, a)),
 
+  // Buttons for items without a barcode, on the sale screen (T89). Whoever edits items arranges them.
+  'quickItems.list': m(z.undefined(), (rt) => {
+    rt.ctx.requireSession();
+    return catalog.itemHits(rt.ctx, settings.getShopSetting(rt.ctx, 'sales.quickItems'), settings.getShopSetting(rt.ctx, 'sales.defaultPriceLevelId')).filter((i) => i.active);
+  }),
+  'quickItems.save': m(z.object({ itemIds: z.array(z.string().min(1)).max(48) }), (rt, a) => {
+    rt.ctx.require('catalog.edit');
+    settings.setShopSetting(rt.ctx, 'sales.quickItems', [...new Set(a.itemIds)]);
+  }),
+
   /* ---------------- Parties ---------------- */
   'parties.list': m(any, (rt, a) => parties.listParties(rt.ctx, (a ?? {}) as Parameters<typeof parties.listParties>[1])),
   'parties.get': m(id, (rt, a) => parties.getParty(rt.ctx, a.id)),
@@ -207,6 +226,7 @@ export const METHODS: Record<string, Method> = {
   'sales.resume': m(id, (rt, a) => sales.resumeParked(rt.ctx, a.id)),
   'sales.voidDraft': m(z.object({ id: z.string(), approvalToken: token }), (rt, a) => sales.voidDraft(rt.ctx, a.id, approval(rt, a.approvalToken, 'sale.void_draft'))),
   'sales.findInvoice': m(z.object({ ref: z.string().min(1) }), (rt, a) => sales.findInvoice(rt.ctx, a.ref)),
+  'sales.searchInvoices': m(z.object({ query: z.string().max(80) }), (rt, a) => sales.searchInvoices(rt.ctx, a.query)),
   'sales.return': m(z.object({ input: z.unknown(), approvalToken: token }), async (rt, a) => {
     const r = sales.postReturnDocument(rt.ctx, a.input, approval(rt, a.approvalToken, 'sale.return'));
     const printError = await printSaleOutput(rt, r.id, r.settlement.tenders.length > 0);
@@ -217,7 +237,8 @@ export const METHODS: Record<string, Method> = {
   /* ---------------- Shifts ---------------- */
   'shifts.current': m(z.undefined(), (rt) => (rt.ctx.isSetUp() ? shifts.currentShift(rt.ctx) : null)),
   'shifts.open': m(z.object({ counts: z.unknown(), confirmedRateE4: z.number().nullable().optional() }), (rt, a) => shifts.openShift(rt.ctx, a)),
-  'shifts.report': m(z.object({ id: z.string().optional() }), (rt, a) => shifts.shiftReport(rt.ctx, a.id)),
+  'shifts.report': m(z.object({ id: z.string().optional() }), (rt, a) => shifts.visibleShiftReport(rt.ctx, a.id)),
+  'shifts.checkCounts': m(z.object({ counts: z.unknown() }), (rt, a) => shifts.checkCounts(rt.ctx, a.counts)),
   'shifts.close': m(z.object({ counts: z.unknown(), approvalToken: token }), async (rt, a) => {
     const report = shifts.closeShift(rt.ctx, { counts: a.counts }, approval(rt, a.approvalToken, 'shift.manage'));
     // Automatic backup at shift close (spec §14). Failure is reported, never blocks closing.
@@ -233,7 +254,7 @@ export const METHODS: Record<string, Method> = {
       try {
         await printing.printShiftReport(rt.ctx, rt.printer(), report.shift.id);
       } catch (e) {
-        printError = e instanceof Error ? e.message : String(e);
+        printError = printProblem(e);
       }
     }
     void rt.engine?.syncNow();
@@ -248,9 +269,12 @@ export const METHODS: Record<string, Method> = {
   'purchases.post': m(z.object({ input: z.unknown(), approvalToken: token }), (rt, a) => inventory.postPurchaseDocument(rt.ctx, a.input, approval(rt, a.approvalToken, 'purchase.post'))),
   'stock.adjust': m(z.object({ input: z.unknown(), approvalToken: token }), (rt, a) => inventory.postAdjustmentDocument(rt.ctx, a.input, approval(rt, a.approvalToken, 'stock.adjust'))),
   'stock.transfer': m(any, (rt, a) => inventory.postTransferDocument(rt.ctx, a)),
-  'stocktake.sheet': m(z.object({ warehouseId: z.string().nullable().optional(), categoryId: z.string().nullable().optional() }), (rt, a) => inventory.stocktakeSheet(rt.ctx, a)),
-  'stocktake.preview': m(any, (rt, a) => inventory.previewStocktake(rt.ctx, a)),
-  'stocktake.post': m(z.object({ input: z.unknown(), approvalToken: token }), (rt, a) => inventory.postStocktake(rt.ctx, a.input, approval(rt, a.approvalToken, 'stocktake.post'))),
+  'stocktake.current': m(z.undefined(), (rt) => stocktake.currentStocktake(rt.ctx)),
+  'stocktake.start': m(stocktake.startInput, (rt, a) => stocktake.startStocktake(rt.ctx, a)),
+  'stocktake.count': m(stocktake.countInput, (rt, a) => stocktake.countItem(rt.ctx, a)),
+  'stocktake.scan': m(z.object({ code: z.string().min(1).max(64), add: z.boolean() }), (rt, a) => stocktake.scanCount(rt.ctx, a)),
+  'stocktake.post': m(z.object({ notes: z.string().max(1000).nullable().optional(), approvalToken: token }), (rt, a) => stocktake.postCurrentStocktake(rt.ctx, a.notes ?? null, approval(rt, a.approvalToken, 'stocktake.post'))),
+  'stocktake.discard': m(z.undefined(), (rt) => stocktake.discardStocktake(rt.ctx)),
   'warehouses.list': m(z.undefined(), (rt) => inventory.listWarehouses(rt.ctx)),
   'tracking.stock': m(z.object({ itemId: z.string().min(1), warehouseId: z.string().nullable().optional() }), (rt, a) => {
     rt.ctx.requireSession();
@@ -263,6 +287,8 @@ export const METHODS: Record<string, Method> = {
   'vouchers.expense': m(z.object({ input: z.unknown(), approvalToken: token }), (rt, a) => vouchers.postExpenseVoucher(rt.ctx, a.input, approval(rt, a.approvalToken, 'voucher.post'))),
   'vouchers.cashTransfer': m(any, (rt, a) => vouchers.postCashTransferVoucher(rt.ctx, a)),
   'vouchers.exchange': m(any, (rt, a) => vouchers.postCurrencyExchangeVoucher(rt.ctx, a)),
+  'vouchers.reverse': m(z.object({ input: z.unknown(), approvalToken: token }), (rt, a) => vouchers.reverseVoucher(rt.ctx, a.input, approval(rt, a.approvalToken, 'journal.post'))),
+  'vouchers.recent': m(z.undefined(), (rt) => vouchers.recentVouchers(rt.ctx)),
   'vouchers.journal': m(any, (rt, a) => vouchers.postJournalVoucher(rt.ctx, a)),
   'vouchers.openingBalances': m(any, (rt, a) => vouchers.postOpeningBalancesDocument(rt.ctx, a)),
   'books.unrealised': m(z.object({ rateE4: z.number().int().positive().optional() }), (rt, a) => {

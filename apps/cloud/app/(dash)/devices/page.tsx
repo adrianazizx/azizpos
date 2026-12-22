@@ -1,9 +1,10 @@
-import { getLang, t, ago } from '@/lib/i18n';
+import { fill, getLang, t, ago } from '@/lib/i18n';
 import { requirePerm } from '@/lib/session';
 import { getPool } from '@/lib/db';
 import { devices } from '@/lib/queries';
 import { Badge, Empty, PageTitle, Section } from '@/components/ui';
 import { revokeDevice } from '../../actions';
+import { ConfirmButton } from '@/components/confirm-button';
 import { EnrolForm } from './enrol-form';
 
 /** The tills that sync with this shop, and a code to connect another (owner only). */
@@ -21,21 +22,24 @@ export default async function Devices() {
             <Empty icon="cloudOff" text={d.noDevices} />
           ) : (
             list.map((x) => (
-              <div key={x.deviceId} className="flex items-center gap-3 border-b border-ink-100 px-4 py-3 last:border-b-0 sm:px-5">
+              <div key={x.deviceId} className="flex flex-wrap items-center gap-3 border-b border-ink-100 px-4 py-3 last:border-b-0 sm:px-5">
                 <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-ink-100 text-ink-500"><span className="num text-[12px] font-bold">{x.code}</span></span>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[14px] font-semibold text-ink-900">{x.name}</span>
                   <span className="block text-xs text-ink-500">
-                    {d.lastSync} {ago(x.lastPushAt ?? x.lastSeenAt, d)} · {d.version} <span className="num">{x.appVersion ?? '?'}</span>
+                    {d.lastSync} {ago(x.lastSeenAt ?? x.lastPushAt, d, Date.now(), lang)} · {d.version} <span className="num">{x.appVersion ?? '?'}</span>
                     {x.pending > 0 && <> · {d.pending} <span className="num">{x.pending}</span></>}
                   </span>
                 </span>
                 {x.revokedAt ? (
-                  <Badge tone="red">{d.revoked}</Badge>
+                  <>
+                    <Badge tone="red">{d.revoked}</Badge>
+                    <p className="basis-full text-xs text-ink-500">{d.reconnectHint}</p>
+                  </>
                 ) : (
-                  <form action={revokeDevice}>
+                  <form action={revokeDevice} className="contents">
                     <input type="hidden" name="deviceId" value={x.deviceId} />
-                    <button className="btn btn-sm border-red-200 text-red-700 hover:bg-red-50">{d.revoke}</button>
+                    <ConfirmButton label={d.disconnect} question={fill(d.disconnectAsk, { name: x.name })} confirm={d.disconnectYes} cancel={d.back} />
                   </form>
                 )}
               </div>

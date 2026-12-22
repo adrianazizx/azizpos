@@ -30,7 +30,7 @@ export function BarChart({ bars, label, height = 150 }: { bars: readonly Bar[]; 
       </div>
       <div className="flex items-end gap-1 border-b border-ink-150 sm:gap-1.5" style={{ height }} onMouseLeave={() => setHover(null)}>
         {bars.map((b, i) => (
-          <div key={b.key} className="flex h-full flex-1 cursor-default flex-col justify-end" onMouseEnter={() => setHover(i)} onClick={() => setHover(i)}>
+          <div key={b.key} className="flex h-full min-w-0 flex-1 cursor-default flex-col justify-end" onMouseEnter={() => setHover(i)} onClick={() => setHover(i)}>
             <div
               className={`min-h-[3px] rounded-t-[5px] transition-colors ${i === shown ? 'bg-brand-600' : i === bars.length - 1 ? 'bg-brand-400' : 'bg-brand-200 hover:bg-brand-300'}`}
               style={{ height: max > 0 && b.value > 0 ? `${(b.value / max) * 100}%` : 3 }}
@@ -40,7 +40,8 @@ export function BarChart({ bars, label, height = 150 }: { bars: readonly Bar[]; 
       </div>
       <div className="mt-1.5 flex gap-1 sm:gap-1.5">
         {bars.map((b, i) => (
-          <span key={b.key} className={`num flex-1 text-center text-[10px] sm:text-[10.5px] ${i === shown ? 'font-bold text-ink-800' : 'text-ink-400'}`}>{b.label}</span>
+          // With a month of bars on a phone the numbers do not fit side by side (they pushed the page sideways): every fifth one there.
+          <span key={b.key} className={`num min-w-0 flex-1 text-center text-[10px] whitespace-nowrap sm:text-[10.5px] ${i === shown ? 'font-bold text-ink-800' : 'text-ink-400'}`}><span className={bars.length > 16 && (bars.length - 1 - i) % 5 !== 0 ? 'hidden sm:inline' : '-mx-2 inline-block'}>{b.label}</span></span>
         ))}
       </div>
     </div>

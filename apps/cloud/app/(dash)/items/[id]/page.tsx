@@ -7,6 +7,7 @@ import { getPool } from '@/lib/db';
 import { currentRate, itemDetail, shopSettings } from '@/lib/queries';
 import { date, pct, qty, unitPrice, usd } from '@/lib/format';
 import { Badge, Empty, PageTitle, Section, Stat } from '@/components/ui';
+import { AsOf } from '@/components/as-of';
 
 /**
  * One item, as a price check or the stock list opens it (T79): the retail price in SYP and USD at
@@ -38,6 +39,7 @@ export default async function Item({ params, searchParams }: { params: Promise<{
 
   return (
     <>
+      <AsOf />
       <PageTitle
         back={{ href: '/stock', label: d.back }}
         title={name(item.nameAr, item.nameEn)}
@@ -80,7 +82,7 @@ export default async function Item({ params, searchParams }: { params: Promise<{
           </table>
         </Section>
 
-        <Section flush icon="tag" title={d.prices}>
+        <Section flush icon="tag" title={d.prices} sub={item.costs ? d.marginOnLast : undefined}>
           {item.prices.length === 0 ? (
             <Empty icon="tag" text={d.none} />
           ) : (
@@ -91,7 +93,8 @@ export default async function Item({ params, searchParams }: { params: Promise<{
               <tbody>
                 {item.prices.map((p) => {
                   const u = item.units.find((x) => x.id === p.unitId);
-                  const m = p.vsCost?.average ?? p.vsCost?.last ?? null;
+                  // The same margin as the till's item list: on the last cost (T90). It was on the average here, so the two disagreed.
+                  const m = p.vsCost?.last ?? p.vsCost?.average ?? null;
                   return (
                     <tr key={`${p.levelId}|${p.unitId}|${p.currency}`} className={p.unitId === scanned?.id ? 'sel' : ''}>
                       <td>{name(p.levelAr, p.levelEn)}</td>

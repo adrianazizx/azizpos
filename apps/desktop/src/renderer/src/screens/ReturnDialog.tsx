@@ -1,22 +1,30 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { convert, type Money } from '@azizpos/core';
 import { call } from '../api';
 import { useApp } from '../state';
-import { expiryText, money, moneyInput, parseAmount, parseQty, qty as fmtQty, unitPrice } from '../lib/format';
-import { Callout, Check, Dialog, Empty, Field, MoneyInput, useAction, useToast, useWithApproval } from '../components/ui';
+import { dateTime, expiryText, money, moneyInput, parseAmount, parseQty, qty as fmtQty, unitPrice } from '../lib/format';
+import { Badge, Callout, Check, Dialog, Empty, Field, MoneyInput, openDialogCount, useAction, useToast, useWithApproval } from '../components/ui';
 import { Icon } from '../components/icons';
+import { scanFeedback } from '../lib/sound';
+import { useScanner } from '../lib/scanner';
+import type { DocumentListRow } from '../../../shared/documents';
 
 interface Invoice {
   document: { id: string; number: string; currency: 'USD' | 'SYP'; partyId: string | null; total: number; rateE4: number };
   /** cashLimit is set for invoices sold (partly) on credit: the most cash a return may hand back. */
   payment: { paid: number; refunded: number; debtUsd: number; cashLimit: number | null };
-  lines: { id: string; nameAr: string; code: string; unitNameAr: string; qtyE3: number; returnedQtyE3: number; unitPriceE4: number; net: number; factorE3: number; batchNo: string | null; expiryDate: number | null; serials: string[]; returnedSerials: string[] }[];
+  lines: { id: string; itemId: string | null; unitId: string | null; nameAr: string; code: string; unitNameAr: string; qtyE3: number; returnedQtyE3: number; unitPriceE4: number; net: number; factorE3: number; batchNo: string | null; expiryDate: number | null; serials: string[]; returnedSerials: string[] }[];
 }
 
-export function ReturnDialog({ onClose }: { onClose: () => void }) {
+/**
+ * A return. The invoice is found by what the customer remembers: the last digits of its number, their name or
+ * phone, or an item that was on it, typed or scanned (T89). Opened from an invoice (`invoiceId`) it is there
+ * already. Scanning an item of the invoice adds one of it to the return.
+ */
+export function ReturnDialog({ onClose, invoiceId, onPosted }: { onClose: () => void; invoiceId?: string; onPosted?: () => void }) {
   const { t } = useTranslation();
-  const { fmt, rate, refresh } = useApp();
+  const { fmt, rate, refresh, settings } = useApp();
   const act = useAction();
   const toast = useToast();
   const withApproval = useWithApproval();
@@ -29,7 +37,62 @@ export function ReturnDialog({ onClose }: { onClose: () => void }) {
   const [syp, setSyp] = useState('');
   const [toAccount, setToAccount] = useState(false);
 
-  const find = () => act(async () => setInv(await call<Invoice>('sales.findInvoice', { ref })));
+  const choose = (id: string) =>
+    act(async () => {
+      setQtys({});
+      setPicked({});
+      setUsd('');
+      setSyp('');
+      setToAccount(false);
+      setInv(await call<Invoice>('sales.findInvoice', { ref: id }));
+    });
+  useEffect(() => {
+    if (invoiceId) void choose(invoiceId);
+  }, [invoiceId]);
+
+  // The invoices that match what was typed (the newest ones before anything is), a moment after typing stops.
+  const [found, setFound] = useState<{ q: string; rows: DocumentListRow[] } | null>(null);
+  const [sel, setSel] = useState(0);
+  const search = (q: string) => call<DocumentListRow[]>('sales.searchInvoices', { query: q });
+  useEffect(() => {
+    if (inv || invoiceId) return;
+    let live = true;
+    const h = setTimeout(() => void search(ref).then((rows) => live && (setFound({ q: ref, rows }), setSel(0))).catch(() => undefined), ref ? 180 : 0);
+    return () => {
+      live = false;
+      clearTimeout(h);
+    };
+  }, [ref, inv, invoiceId]);
+  /** Enter opens the highlighted invoice; typed faster than the search answers, it searches first. */
+  const enter = () =>
+    act(async () => {
+      const rows = found?.q === ref ? found.rows : await search(ref);
+      const row = rows[found?.q === ref ? sel : 0];
+      if (row) await choose(row.id);
+      else setFound({ q: ref, rows });
+    });
+
+  const depth = useRef(0);
+  useEffect(() => {
+    depth.current = openDialogCount();
+  }, []);
+  const remaining = (l: Invoice['lines'][number]) => l.qtyE3 - l.returnedQtyE3;
+  useScanner({
+    mode: () => (openDialogCount() > depth.current ? 'block' : 'take'),
+    onBlocked: () => scanFeedback('error', settings?.device.scanSound),
+    onScan: (code) =>
+      void act(async () => {
+        if (!inv) return setRef(code);
+        const hits = await call<{ itemId: string; unitId: string }[]>('catalog.barcode', { code });
+        const line = inv.lines.find((l) => l.serials.length === 0 && hits.some((h) => h.itemId === l.itemId && h.unitId === l.unitId)) ?? inv.lines.find((l) => l.serials.length === 0 && hits.some((h) => h.itemId === l.itemId));
+        const next = line ? (parseQty(qtys[line.id] ?? '') ?? 0) + 1000 : 0;
+        if (!line || next > remaining(line)) {
+          scanFeedback('error', settings?.device.scanSound);
+          return toast(t(line ? 'errors.return_exceeds_sold' : 'ret.notOnInvoice', { code }), 'error');
+        }
+        setQtys((q) => ({ ...q, [line.id]: fmtQty(next) }));
+      }),
+  });
 
   // A line sold with serials returns the ticked ones: its quantity follows the count.
   const qtyOf = (l: Invoice['lines'][number]) => (l.serials.length ? ((picked[l.id]?.length ?? 0) ? Number((BigInt((picked[l.id]?.length ?? 0) * 1000) * 1000n) / BigInt(l.factorE3)) : null) : parseQty(qtys[l.id] ?? ''));
@@ -57,8 +120,9 @@ export function ReturnDialog({ onClose }: { onClose: () => void }) {
         }),
       );
       toast(t('sale.posted', { number: r.number }));
-      if (r.printError) toast(t('sale.printFailed', { error: r.printError }), 'error');
+      if (r.printError) toast(t('sale.printFailed', { error: t(r.printError, { defaultValue: r.printError }) }), 'error');
       await refresh();
+      onPosted?.();
       onClose();
     });
 
@@ -73,17 +137,54 @@ export function ReturnDialog({ onClose }: { onClose: () => void }) {
       wide="xl"
       footer={inv && <><button className="btn" onClick={onClose}>{t('common.cancel')}</button><button className="btn btn-primary" disabled={!lines.length || overLimit} onClick={() => void post()}><Icon name="check" />{t('ret.post')}</button></>}
     >
-      <div className="mb-4 flex gap-2">
-        <div className="relative max-w-sm flex-1">
-          <Icon name="receipt" className="pointer-events-none absolute inset-y-0 start-3 my-auto size-4 text-ink-400" />
-          <input className="input num ps-9" autoFocus placeholder={t('ret.invoice')} value={ref} onChange={(e) => setRef(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void find()} />
-        </div>
-        <button className="btn" onClick={() => void find()}><Icon name="search" />{t('ret.find')}</button>
-      </div>
-      {!inv && <Empty icon="receipt" text={t('ret.findTitle')} hint={t('ret.hint')} />}
+      {!inv && !invoiceId && (
+        <>
+          <div className="relative mt-1 mb-3">
+            <Icon name="search" className="pointer-events-none absolute inset-y-0 start-3 my-auto size-4 text-ink-400" />
+            <input
+              className="input ps-9"
+              autoFocus
+              placeholder={t('ret.searchPlaceholder')}
+              value={ref}
+              onChange={(e) => setRef(e.target.value)}
+              onKeyDown={(e) => {
+                const last = (found?.rows.length ?? 0) - 1;
+                if (e.key === 'Enter') void enter();
+                else if (e.key === 'ArrowDown') { e.preventDefault(); setSel((s) => Math.min(s + 1, last)); }
+                else if (e.key === 'ArrowUp') { e.preventDefault(); setSel((s) => Math.max(s - 1, 0)); }
+              }}
+            />
+          </div>
+          {found && found.rows.length === 0 && <Empty icon="receipt" text={t('ret.noneFound')} hint={t('ret.hint')} />}
+          {found && found.rows.length > 0 && (
+            <div className="card-flush max-h-[52vh] overflow-auto" data-testid="return-invoices">
+              <table className="tbl">
+                <thead><tr><th>{t('reports.col.number')}</th><th>{t('common.date')}</th><th>{t('sale.customer')}</th><th className="text-end">{t('invoices.col.items')}</th><th className="text-end">{t('common.total')}</th></tr></thead>
+                <tbody>
+                  {found.rows.map((r, i) => (
+                    <tr key={r.id} className={`row-link ${i === sel ? 'sel' : ''}`} onClick={() => void choose(r.id)} onMouseEnter={() => setSel(i)}>
+                      <td><span className="num font-semibold text-brand-700">{r.number}</span>{r.returnsCount > 0 && <span className="ms-2"><Badge tone="amber" icon="undo">{t('invoices.hasReturns', { n: r.returnsCount })}</Badge></span>}</td>
+                      <td className="text-ink-600">{dateTime(r.date, fmt.lang)}</td>
+                      <td>{r.party?.nameAr ?? <span className="text-ink-400">{t('invoices.walkIn')}</span>}</td>
+                      <td className="num text-end text-ink-600">{r.itemCount}</td>
+                      <td className="num text-end font-semibold">{money({ currency: r.currency, minor: r.total }, fmt)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
       {inv && (
         <div className="grid grid-cols-3 gap-4">
-          <div className="card-flush col-span-2">
+          <div className="col-span-2 space-y-2">
+          <div className="flex items-center gap-2">
+            {!invoiceId && <button className="btn btn-sm" onClick={() => setInv(null)}><Icon name="search" />{t('ret.other')}</button>}
+            <button className="btn btn-sm btn-soft" disabled={!inv.lines.some((l) => l.serials.length === 0 && remaining(l) > 0)} onClick={() => setQtys(Object.fromEntries(inv.lines.filter((l) => l.serials.length === 0 && remaining(l) > 0).map((l) => [l.id, fmtQty(remaining(l))])))}><Icon name="check" />{t('ret.all')}</button>
+            <span className="text-xs text-ink-500">{t('ret.scanHint')}</span>
+          </div>
+          <div className="card-flush">
             <table className="tbl">
               <thead><tr><th>{t('sale.item')}</th><th className="text-end">{t('ret.sold')}</th><th className="text-end">{t('ret.returned')}</th><th className="text-end">{t('sale.unitPrice')}</th><th className="w-32">{t('ret.returnQty')}</th></tr></thead>
               <tbody>
@@ -127,6 +228,7 @@ export function ReturnDialog({ onClose }: { onClose: () => void }) {
                 })}
               </tbody>
             </table>
+          </div>
           </div>
           <div className="space-y-3">
             <div className="rounded-xl bg-ink-50 px-4 py-3.5">

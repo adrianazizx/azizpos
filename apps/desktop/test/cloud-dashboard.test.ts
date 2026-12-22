@@ -20,7 +20,9 @@ import { newShop, TestClock } from './helpers';
 import { RETAIL, WHOLESALE, baseUnitOf, makeCustomer, makeSupplier, unitByName } from './fixtures';
 import { createSyncStore } from '../src/main/services/sync';
 import { saveItem } from '../src/main/services/catalog';
-import { openShift } from '../src/main/services/shifts';
+import { checkCounts, closeShift, openShift } from '../src/main/services/shifts';
+import { documentDetail } from '../src/main/services/documents';
+import { listCashBoxes } from '../src/main/services/vouchers';
 import { findInvoice, postReturnDocument, postSaleDocument, priceCart } from '../src/main/services/sales';
 import { labelItemData } from '../src/main/services/labels';
 import { postAdjustmentDocument, postPurchaseDocument } from '../src/main/services/inventory';
@@ -30,7 +32,7 @@ import { costSummaries } from '../src/main/services/costs';
 import { runReport } from '../src/main/services/reports';
 import { partyStatement } from '../src/main/services/parties';
 import { ean13CheckDigit } from '../src/shared/barcode/ean13';
-import { currentRate, debts, findCode, itemDetail, partyDetail, publicPrice, rates, shopSettings, stockList, today } from '../../cloud/lib/queries';
+import { cashOverview, currentRate, dayDetail, debts, findCode, freshness, invoiceDetail, isDay, itemDetail, partyDetail, publicPrice, rates, shopSettings, stockList, today } from '../../cloud/lib/queries';
 import { foldSql } from '../../cloud/lib/sqlparts';
 import { createManager, listLogins, LoginError, removeManager, setManagerAreas, setManagerPassword } from '../../cloud/lib/owners';
 
@@ -108,6 +110,12 @@ describe.skipIf(!DB_URL)('owner dashboard against a till', () => {
     postSaleDocument(ctx, { currency: 'USD', partyId: cust2, lines: [{ itemId: soap, unitId: carton, qtyE3: 1_000 }] }, { tenders: [], changeCurrency: 'USD', credit: true });
     const inv = findInvoice(ctx, cash.number);
     postReturnDocument(ctx, { originalId: inv.document.id, lines: [{ originalLineId: inv.lines[0]!.id, qtyE3: 1_000 }], refund: { tenders: [{ currency: 'USD', minor: 250 }], changeCurrency: 'USD', toAccount: false } });
+    // The drawer is counted twice, a dollar short, and the shift closed; another one opens.
+    const usdDrawer = 400 + 900 - 250;
+    checkCounts(ctx, { USD: usdDrawer - 300, SYP: 0 });
+    checkCounts(ctx, { USD: usdDrawer - 100, SYP: 0 });
+    closeShift(ctx, { counts: { USD: usdDrawer - 100, SYP: 0 } });
+    openShift(ctx, { counts: { USD: usdDrawer - 100, SYP: 0 } });
 
     // The till uploads everything through the real server functions.
     const auth: DeviceAuth = { deviceId: ctx.identity().deviceId, branchId: ctx.identity().branchId, code: ctx.identity().deviceCode };
@@ -136,6 +144,36 @@ describe.skipIf(!DB_URL)('owner dashboard against a till', () => {
     // The numbers themselves: $5.00 + $4.00 tea + $27.00 - $2.50; C1's $6.00 is over 60 days old.
     expect(td.sales).toMatchObject({ salesUsd: 3_350, invoices: 2, returns: 1, creditUsd: 2_700 });
     expect(td.debts!.overdue.USD).toBe(600);
+
+    // The day behind the number (T90): the same totals, every invoice, and each invoice as the till shows it.
+    const dd = await dayDetail(pool, home.day, { costs: true });
+    expect(dd).toMatchObject({ salesUsd: home.today.salesUsd, invoices: home.today.invoices, returns: home.today.returns, creditUsd: home.today.creditUsd, profitUsd: home.today.profitUsd });
+    expect(dd.rows.map((r) => r.type).sort()).toEqual(['sales_invoice', 'sales_invoice', 'sales_return']);
+    expect(dd.cashiers).toEqual([{ name: 'Owner', invoices: 2, salesUsd: 3_350 }]);
+    expect((await dayDetail(pool, home.day, { costs: false })).profitUsd).toBeNull();
+    expect(await dayDetail(pool, '2020-01-01', { costs: true })).toMatchObject({ salesUsd: 0, invoices: 0, rows: [], cashiers: [] });
+    expect([isDay(home.day), isDay('2026-13-40'), isDay("2026-01-01'"), isDay('')]).toEqual([true, false, false, false]);
+    let profit = 0;
+    for (const row of dd.rows) {
+      const doc = documentDetail(ctx, row.id);
+      const v = (await invoiceDetail(pool, row.id, { costs: true }))!;
+      expect(v).toMatchObject({ number: doc.number, at: doc.date, currency: doc.currency, total: doc.total, totalUsd: doc.totalUsd, rateE4: doc.rateE4, cashier: 'Owner', debtUsd: Math.abs(doc.debt?.minor ?? 0) });
+      expect(v.lines.map((l) => [l.code, l.qtyE3, l.unitPriceE4, l.net])).toEqual(doc.itemLines.map((l) => [l.code, l.qtyE3, l.unitPriceE4, l.net]));
+      expect(v.returnedBy.map((x) => x.id)).toEqual(doc.returns.map((x) => x.id));
+      expect(v.original?.id ?? null).toBe(doc.original?.id ?? null);
+      expect(v.payments.reduce((a, x) => a + x.minor, 0)).toBe(row.type === 'sales_return' ? -250 : row.debtUsd ? 0 : 900);
+      profit += v.profitUsd!;
+      expect((await invoiceDetail(pool, row.id, { costs: false }))!.lines.every((l) => l.profitUsd === null)).toBe(true);
+    }
+    expect(profit).toBe(home.today.profitUsd);
+    expect(await invoiceDetail(pool, "x' OR 1=1", { costs: true })).toBeNull();
+
+    // Cash and shifts: every box as the till has it; the close that was a dollar short, checked twice.
+    const box = await cashOverview(pool);
+    expect(new Map(box.boxes.map((b) => [b.id, b.amount]))).toEqual(new Map(listCashBoxes(ctx).filter((b) => b.active).map((b) => [b.id, b.balance.amount])));
+    expect(box.shifts).toHaveLength(2);
+    expect(box.shifts[0]).toMatchObject({ closedAt: null, counts: [], checks: 0, till: 'Till 1', openedBy: 'Owner' });
+    expect(box.shifts[1]).toMatchObject({ closedBy: 'Owner', checks: 2, counts: [{ currency: 'USD', counted: 950, expected: 1_050, variance: -100 }, { currency: 'SYP', variance: 0 }] });
 
     // The item: stock, last and average cost = the till's cost summary.
     const [cs] = costSummaries(ctx, [soap]);
@@ -182,7 +220,18 @@ describe.skipIf(!DB_URL)('owner dashboard against a till', () => {
       expect(pp.status === 'ok' && pp.syp).toEqual({ currency: 'SYP', e4: tillPrice(id, 'SYP') });
     }
     // $2.50 at 118 = 295.00, rounded to the 1.00 step.
-    expect(await publicPrice(pool, soap, now)).toEqual({ status: 'ok', nameAr: 'صابونة غار', unitAr: 'قطعة', syp: { currency: 'SYP', e4: 2_950_000 } });
+    expect(await publicPrice(pool, soap, now)).toEqual({ status: 'ok', nameAr: 'صابونة غار', unitAr: 'قطعة', syp: { currency: 'SYP', e4: 2_950_000 }, doubt: false });
+    // With the shop offline (T87) the price comes with a warning, and after half a day not at all.
+    const at = (age: number) => pool.query(`INSERT INTO device_credentials (device_id, branch_id, name, code, token_hash, created_at, last_seen_at) VALUES ('d', 'b', 'Till 1', 'T1', 'x', 1, $1) ON CONFLICT (device_id) DO UPDATE SET last_seen_at = $1`, [now - age]);
+    await at(60_000);
+    expect(await freshness(pool, now)).toEqual({ state: 'live', at: now - 60_000, quiet: [] });
+    expect(await publicPrice(pool, soap, now)).toMatchObject({ status: 'ok', doubt: false });
+    await at(3_600_000);
+    expect(await freshness(pool, now)).toMatchObject({ state: 'old', quiet: [{ name: 'Till 1' }] });
+    expect(await publicPrice(pool, soap, now)).toMatchObject({ status: 'ok', doubt: true });
+    await at(13 * 3_600_000);
+    expect(await publicPrice(pool, soap, now)).toEqual({ status: 'noPrice', nameAr: 'صابونة غار', unitAr: 'قطعة' });
+    await pool.query(`DELETE FROM device_credentials`);
     expect(await publicPrice(pool, nuts, now)).toMatchObject({ syp: { currency: 'SYP', e4: 1_234_567 } });
     expect(await publicPrice(pool, bulk, now)).toEqual({ status: 'noPrice', nameAr: 'رز سائب', unitAr: 'كيلو' });
     expect(await publicPrice(pool, stopped, now)).toEqual({ status: 'missing' });

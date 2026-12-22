@@ -3,10 +3,12 @@ import { useTranslation } from 'react-i18next';
 import { call } from '../api';
 import { useApp } from '../state';
 import { dateTime, money, parseAmount } from '../lib/format';
-import { Callout, Empty, Field, MoneyInput, Section, Segmented, SideNav, useAction, useConfirm, useToast, useWithApproval } from '../components/ui';
+import { Badge, Callout, Empty, Field, MoneyInput, Section, Segmented, SideNav, useAction, useConfirm, useToast, useWithApproval } from '../components/ui';
 import { Icon, type IconName } from '../components/icons';
 import { PartyPicker, type PartyRow } from '../components/pickers';
 import { SettlementFields, useSettlement } from '../components/settlement';
+import { DocumentDialog } from './DocumentDialog';
+import type { RecentVoucher } from '../../../shared/documents';
 
 type Tab = 'receipt' | 'payment' | 'expense' | 'transfer' | 'exchange' | 'journal' | 'opening' | 'books';
 interface Box {
@@ -14,6 +16,7 @@ interface Box {
   nameAr: string;
   currency: 'USD' | 'SYP';
   kind: string;
+  deviceId: string | null;
   accountId: string;
   balance: { amount: number; usd: number };
 }
@@ -27,13 +30,35 @@ interface Account {
 
 const ICONS: Record<Tab, IconName> = { receipt: 'arrowIn', payment: 'arrowOut', expense: 'receipt', transfer: 'exchange', exchange: 'coins', journal: 'book', opening: 'package', books: 'lock' };
 
+/**
+ * Ask before money leaves a box that does not hold it (T84): the drawer then shows a minus nobody can count.
+ * A question, not a refusal: the paper money may be there and an earlier entry missing.
+ */
+function useBoxCheck(boxes: readonly Box[]) {
+  const { t } = useTranslation();
+  const { fmt, info } = useApp();
+  const confirm = useConfirm();
+  return async (out: readonly { currency: 'USD' | 'SYP'; minor: number }[], boxId?: string): Promise<boolean> => {
+    const short = out.flatMap((m) => {
+      const b = boxes.find((x) => (boxId ? x.id === boxId : x.kind === 'till' && x.deviceId === info?.identity?.deviceId && x.currency === m.currency));
+      return b && m.minor > b.balance.amount ? [{ b, m }] : [];
+    });
+    if (short.length === 0) return true;
+    const what = short.map(({ b, m }) => t('vouchers.shortLine', { box: b.nameAr, has: money({ currency: b.currency, minor: b.balance.amount }, fmt), pay: money(m, fmt) })).join('\n');
+    return confirm({ title: t('vouchers.shortTitle'), body: <><p className="whitespace-pre-line">{what}</p><p className="mt-2 text-ink-500">{t('vouchers.shortHint')}</p></>, confirmLabel: t('vouchers.shortYes'), focusCancel: true });
+  };
+}
+
 export function Vouchers() {
   const { t } = useTranslation();
   const { fmt } = useApp();
   const [tab, setTab] = useState<Tab>('receipt');
   const [boxes, setBoxes] = useState<Box[]>([]);
   const [accounts, setAccounts] = useState<Account[]>([]);
+  const [recent, setRecent] = useState<RecentVoucher[]>([]);
+  const [openDoc, setOpenDoc] = useState<string | null>(null);
   const reload = () => {
+    void call<RecentVoucher[]>('vouchers.recent').then(setRecent).catch(() => undefined);
     void call<Box[]>('books.cashBoxes').then(setBoxes);
     void call<Account[]>('books.accounts').then(setAccounts);
   };
@@ -76,14 +101,37 @@ export function Vouchers() {
           </div>
         )}
         <Section title={title} sub={sub} icon={ICONS[tab]}>
-          {(tab === 'receipt' || tab === 'payment') && <Settlement key={tab} kind={tab} onDone={reload} />}
-          {tab === 'expense' && <Expense onDone={reload} />}
+          {(tab === 'receipt' || tab === 'payment') && <Settlement key={tab} kind={tab} boxes={boxes} onDone={reload} />}
+          {tab === 'expense' && <Expense boxes={boxes} onDone={reload} />}
           {tab === 'transfer' && <BoxTransfer key="t" boxes={boxes} exchange={false} onDone={reload} />}
           {tab === 'exchange' && <BoxTransfer key="x" boxes={boxes} exchange onDone={reload} />}
-          {tab === 'journal' && <Journal accounts={accounts} />}
-          {tab === 'opening' && <Opening boxes={boxes} />}
+          {tab === 'journal' && <Journal accounts={accounts} onDone={reload} />}
+          {tab === 'opening' && <Opening boxes={boxes} onDone={reload} />}
           {tab === 'books' && <Books />}
         </Section>
+        {tab !== 'books' && (
+          <Section flush icon="clock" title={t('vouchers.recent')} sub={t('vouchers.recentHint')}>
+            {recent.length === 0 ? <Empty icon="receipt" text={t('common.none')} /> : (
+              <div className="max-h-96 overflow-auto" data-testid="recent-vouchers">
+                <table className="tbl">
+                  <thead><tr><th>{t('common.date')}</th><th>{t('common.type')}</th><th>{t('vouchers.about')}</th><th className="text-end">{t('common.amount')}</th><th>{t('common.user')}</th></tr></thead>
+                  <tbody>
+                    {recent.map((r) => (
+                      <tr key={r.id} className={`row-link ${r.returnsCount > 0 ? 'text-ink-400 [&_.amt]:line-through' : ''}`} tabIndex={0} title={t('documents.view.open')} onClick={() => setOpenDoc(r.id)} onKeyDown={(e) => e.target === e.currentTarget && e.key === 'Enter' && setOpenDoc(r.id)}>
+                        <td className="whitespace-nowrap text-ink-600">{dateTime(r.date, fmt.lang)}</td>
+                        <td><span className="inline-flex flex-wrap items-center gap-1"><Badge>{t(`documents.types.${r.type}`)}</Badge>{r.originalNumber && <Badge tone="amber" icon="undo">{t('vouchers.reversalOf', { number: r.originalNumber })}</Badge>}{r.returnsCount > 0 && <Badge tone="red">{t('vouchers.reversed')}</Badge>}</span><div className="num text-xs text-ink-500">{r.number}</div></td>
+                        <td><div className="font-semibold text-ink-900">{r.about}</div>{r.notes && <div className="text-xs text-ink-500">{r.notes}</div>}</td>
+                        <td className="amt num text-end font-semibold">{r.total ? money({ currency: r.currency, minor: r.total }, fmt) : ''}</td>
+                        <td className="text-ink-600">{r.userName}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Section>
+        )}
+        {openDoc && <DocumentDialog documentId={openDoc} onClose={() => setOpenDoc(null)} onChanged={reload} />}
       </div>
     </div>
   );
@@ -101,15 +149,17 @@ function PostButton({ disabled, onClick, reason }: { disabled?: boolean; onClick
 }
 
 /** Receipt / payment voucher for any party; the same form opens from a customer's or supplier's row. */
-function Settlement({ kind, onDone }: { kind: 'receipt' | 'payment'; onDone: () => void }) {
+function Settlement({ kind, boxes, onDone }: { kind: 'receipt' | 'payment'; boxes: readonly Box[]; onDone: () => void }) {
   const { t } = useTranslation();
   const { fmt } = useApp();
   const act = useAction();
   const toast = useToast();
   const s = useSettlement(kind, null);
+  const enough = useBoxCheck(boxes);
   const post = () =>
     void act(async () => {
       if (s.blocked) return;
+      if (kind === 'payment' && !(await enough(s.tenders))) throw new Error('cancelled');
       const r = await s.post();
       s.reset();
       onDone();
@@ -123,7 +173,7 @@ function Settlement({ kind, onDone }: { kind: 'receipt' | 'payment'; onDone: () 
   );
 }
 
-function Expense({ onDone }: { onDone: () => void }) {
+function Expense({ boxes, onDone }: { boxes: readonly Box[]; onDone: () => void }) {
   const { t } = useTranslation();
   const { fmt } = useApp();
   const act = useAction();
@@ -134,9 +184,17 @@ function Expense({ onDone }: { onDone: () => void }) {
   const [amount, setAmount] = useState('');
   const [memo, setMemo] = useState('');
   useEffect(() => void call<Account[]>('books.expenseAccounts').then(setAccounts), []);
+  const enough = useBoxCheck(boxes);
+  const m = parseAmount(amount, currency, fmt);
+  const missing = !accountId ? t('why.chooseAccount') : !m || m.minor <= 0 ? t('settle.why.enterAmount') : null;
+  const enter = (e: React.KeyboardEvent) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault(); // or this same Enter would answer the question post() may open
+    void post();
+  };
   const post = () => act(async () => {
-    const m = parseAmount(amount, currency, fmt);
-    if (!m || m.minor <= 0) return;
+    if (missing || !m) return;
+    if (!(await enough([m]))) throw new Error('cancelled');
     await withApproval((tok) => call('vouchers.expense', { input: { lines: [{ accountId, amount: m, memo: memo || null }], tenders: [m] }, approvalToken: tok.approvalToken ?? null }));
     setAmount('');
     setMemo('');
@@ -151,9 +209,9 @@ function Expense({ onDone }: { onDone: () => void }) {
         <span className="label">{t('common.currency')}</span>
         <Segmented className="w-full" value={currency} onChange={setCurrency} options={[['SYP', t('common.syp')], ['USD', t('common.usd')]]} />
       </div>
-      <Field label={t('common.amount')}><MoneyInput currency={currency} value={amount} onChange={setAmount} /></Field>
-      <Field label={t('common.notes')} className="col-span-2"><input className="input" value={memo} onChange={(e) => setMemo(e.target.value)} /></Field>
-      <PostButton disabled={!accountId} reason={t('why.chooseAccount')} onClick={() => void post()} />
+      <Field label={t('common.amount')}><MoneyInput currency={currency} value={amount} onChange={setAmount} onKeyDown={enter} /></Field>
+      <Field label={t('common.notes')} className="col-span-2"><input className="input" value={memo} onChange={(e) => setMemo(e.target.value)} onKeyDown={enter} /></Field>
+      <PostButton disabled={!!missing} reason={missing ?? undefined} onClick={() => void post()} />
     </div>
   );
 }
@@ -166,12 +224,14 @@ function BoxTransfer({ boxes, exchange, onDone }: { boxes: Box[]; exchange: bool
   const [to, setTo] = useState('');
   const [give, setGive] = useState('');
   const [receive, setReceive] = useState('');
+  const enough = useBoxCheck(boxes);
   const fromBox = boxes.find((b) => b.id === from);
   const toBox = boxes.find((b) => b.id === to);
   const post = () => act(async () => {
     if (!fromBox || !toBox) return;
     const out = parseAmount(give, fromBox.currency, fmt);
-    if (!out) return;
+    if (!out || out.minor <= 0) return;
+    if (!(await enough([out], fromBox.id))) throw new Error('cancelled');
     if (exchange) {
       const inn = parseAmount(receive, toBox.currency, fmt);
       if (!inn) return;
@@ -193,7 +253,7 @@ function BoxTransfer({ boxes, exchange, onDone }: { boxes: Box[]; exchange: bool
   );
 }
 
-function Journal({ accounts }: { accounts: Account[] }) {
+function Journal({ accounts, onDone }: { accounts: Account[]; onDone: () => void }) {
   const { t } = useTranslation();
   const { fmt } = useApp();
   const act = useAction();
@@ -211,6 +271,7 @@ function Journal({ accounts }: { accounts: Account[] }) {
       });
     await call('vouchers.journal', { lines: out, notes: notes || null });
     setLines([blank, blank]);
+    onDone();
   }, t('common.saved'));
   return (
     <div className="space-y-4">
@@ -240,7 +301,7 @@ function Journal({ accounts }: { accounts: Account[] }) {
   );
 }
 
-function Opening({ boxes }: { boxes: Box[] }) {
+function Opening({ boxes, onDone }: { boxes: Box[]; onDone: () => void }) {
   const { t } = useTranslation();
   const { fmt } = useApp();
   const act = useAction();
@@ -251,6 +312,7 @@ function Opening({ boxes }: { boxes: Box[] }) {
       lines: rows.map((r) => ({ kind: r.kind, partyId: r.party?.id ?? null, cashBoxId: r.kind === 'cash' ? r.boxId : null, currency: r.kind === 'cash' ? (boxes.find((b) => b.id === r.boxId)?.currency ?? r.currency) : r.currency, amount: parseAmount(r.amount, r.currency, fmt)?.minor ?? 0 })),
     });
     setRows([]);
+    onDone();
   }, t('common.saved'));
   const set = (i: number, p: Partial<(typeof rows)[number]>) => setRows(rows.map((r, j) => (j === i ? { ...r, ...p } : r)));
   return (

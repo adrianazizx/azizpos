@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { concat, drawerPulse, feedAndCut, init, rasterFromBitmap } from './escpos';
+import { AppError } from '../services/errors';
 import { labelDots, packBits, tsplLabel, zplLabel, type Bits } from './labelcmd';
 
 export interface PrintJob {
@@ -113,13 +114,13 @@ export class HtmlPrinterDriver implements PrinterDriver {
       await new Promise<void>((resolve, reject) => {
         win.webContents.print(
           { silent: true, printBackground: true, deviceName: job.printerName ?? '', margins: { marginType: 'none' }, pageSize, copies: job.copies ?? 1 },
-          (ok, reason) => (ok ? resolve() : reject(new Error(`Print failed: ${reason}`))),
+          (ok, reason) => (ok ? resolve() : reject(new AppError('errors.print_failed', { reason }, `Print failed: ${reason}`))),
         );
       });
     });
   }
   async openDrawer(printerName: string | null): Promise<void> {
-    if (!printerName) throw new Error('No printer configured for the cash drawer');
+    if (!printerName) throw new AppError('errors.no_drawer_printer');
     await sendRaw(printerName, drawerPulse());
   }
 }
@@ -127,7 +128,7 @@ export class HtmlPrinterDriver implements PrinterDriver {
 export class EscPosPrinterDriver implements PrinterDriver {
   readonly kind = 'escpos' as const;
   async print(job: PrintJob): Promise<void> {
-    if (!job.printerName) throw new Error('No printer configured');
+    if (!job.printerName) throw new AppError('errors.no_printer');
     const dots = (job.widthMm ?? 80) === 80 ? 576 : 384;
     const bytes = await withHiddenWindow(dots, job.html, async (win) => {
       const height = (await win.webContents.executeJavaScript('document.documentElement.scrollHeight')) as number;
@@ -142,7 +143,7 @@ export class EscPosPrinterDriver implements PrinterDriver {
     await sendRaw(job.printerName, concat(parts));
   }
   async openDrawer(printerName: string | null): Promise<void> {
-    if (!printerName) throw new Error('No printer configured for the cash drawer');
+    if (!printerName) throw new AppError('errors.no_drawer_printer');
     await sendRaw(printerName, concat([init(), drawerPulse()]));
   }
 }

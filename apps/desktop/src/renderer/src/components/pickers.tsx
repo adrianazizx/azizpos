@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { phoneKey } from '@azizpos/core';
 import { ApiError, call } from '../api';
@@ -41,7 +41,7 @@ export const cachedItem = (id: string): ItemDetail['item'] | null => unitCache.g
  * With `onCreate`, the results end in "Add … as a new item", and Enter again on a scan that found
  * nothing (text unchanged) adds it too: scanning an unknown barcode twice opens the new item (T69).
  */
-export function ItemSearch({ onPick, onNotFound, onCreate, placeholder, autoFocus, priceLevelId, inputRef, size = 'md', shortcut }: { onPick: (hit: { itemId: string; unitId?: string }) => void; onNotFound?: (text: string) => void; onCreate?: (text: string) => void; placeholder: string; autoFocus?: boolean; priceLevelId?: string | null; inputRef?: React.RefObject<HTMLInputElement | null>; size?: 'md' | 'lg'; shortcut?: string }) {
+export function ItemSearch({ onPick, onNotFound, onCreate, placeholder, autoFocus, priceLevelId, inputRef, scanRef, size = 'md', shortcut }: { /** Filled with the function that takes a scan made while something else had the focus (T81). */ scanRef?: React.RefObject<((code: string) => void) | null>; onPick: (hit: { itemId: string; unitId?: string }) => void; onNotFound?: (text: string) => void; onCreate?: (text: string) => void; placeholder: string; autoFocus?: boolean; priceLevelId?: string | null; inputRef?: React.RefObject<HTMLInputElement | null>; size?: 'md' | 'lg'; shortcut?: string }) {
   const { t } = useTranslation();
   const { fmt } = useApp();
   const [q, setQ] = useState('');
@@ -121,10 +121,34 @@ export function ItemSearch({ onPick, onNotFound, onCreate, placeholder, autoFocu
     }).catch(() => undefined);
   };
 
+  // A scan caught elsewhere on the screen: only an exact barcode or item code will do, never a near match.
+  // One that finds nothing (or two items) ends up in this box, in red (or with the list to choose from).
+  const scan = (code: string) => {
+    setQ('');
+    setHits([]);
+    setOpen(false);
+    queue.current = queue.current.then(async () => {
+      const exact = await call<{ itemId: string; unitId: string }[]>('catalog.barcode', { code });
+      if (exact.length === 1 && exact[0]) return onPick(exact[0]);
+      setQ(code);
+      if (exact.length === 0) {
+        setMissing(code);
+        onNotFound?.(code);
+      }
+      setTimeout(() => {
+        ref.current?.focus();
+        ref.current?.select();
+      }, 0);
+    }).catch(() => undefined);
+  };
+  useLayoutEffect(() => {
+    if (scanRef) scanRef.current = scan;
+  });
+
   const lg = size === 'lg';
   const notFound = missing !== null && missing === q && hits.length === 0;
   return (
-    <div className="relative">
+    <div className="relative" data-scan-native>
       <Icon name={lg ? 'scan' : 'search'} className={`pointer-events-none absolute inset-y-0 my-auto text-ink-400 ${lg ? 'start-4 size-5' : 'start-3 size-4'}`} />
       <input
         ref={ref}

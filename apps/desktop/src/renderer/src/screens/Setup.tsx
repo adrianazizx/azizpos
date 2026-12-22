@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { parseRate } from '@azizpos/core';
 import { call } from '../api';
 import { useApp } from '../state';
-import { Field, Segmented, useAction } from '../components/ui';
+import { Check, Field, Segmented, useAction } from '../components/ui';
 import { Icon } from '../components/icons';
 import { applyLanguage } from '../i18n';
 import { DEFAULT_API_URL } from '../../../shared/cloud';
@@ -51,10 +51,33 @@ export function Setup() {
   const [busy, setBusy] = useState(false);
   const [f, setF] = useState({ shopNameAr: '', shopNameEn: '', ownerUsername: 'owner', ownerDisplayName: '', ownerPassword: '', ownerPin: '', deviceCode: 'T1', deviceName: 'الصندوق ١', rate: '' });
   const [j, setJ] = useState({ apiUrl: DEFAULT_API_URL, code: '' });
-  const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.value });
+  const [bad, setBad] = useState<Partial<Record<keyof typeof f, string>>>({});
+  const [showSecrets, setShowSecrets] = useState(false);
+  const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => {
+    setF({ ...f, [k]: e.target.value });
+    if (bad[k]) setBad({ ...bad, [k]: undefined });
+  };
+  /** What is missing or wrong, box by box; the first one gets the cursor. */
+  const check = (): boolean => {
+    const b: typeof bad = {};
+    if (!f.shopNameAr.trim()) b.shopNameAr = t('setup.need.shopName');
+    if (!/^[\p{L}\p{N}._-]{2,40}$/u.test(f.ownerUsername.trim())) b.ownerUsername = t('setup.need.username');
+    if (f.ownerPassword.length < 6) b.ownerPassword = t('setup.need.password');
+    if (f.ownerPin && !/^\d{4,8}$/.test(f.ownerPin)) b.ownerPin = t('setup.need.pin');
+    if (!f.deviceCode.trim()) b.deviceCode = t('setup.need.deviceCode');
+    if (!f.deviceName.trim()) b.deviceName = t('setup.need.deviceName');
+    if (!parseRate(f.rate)) b.rate = t('setup.need.rate');
+    setBad(b);
+    const first = Object.keys(b)[0];
+    if (first) setTimeout(() => document.querySelector<HTMLInputElement>(`[data-setup="${first}"]`)?.focus(), 0);
+    return !first;
+  };
+  const box = (k: keyof typeof f, extra = '') => ({ 'data-setup': k, className: `input ${extra} ${bad[k] ? '!border-red-400' : ''}`, 'aria-invalid': !!bad[k], value: f[k], onChange: set(k) });
+  const why = (k: keyof typeof f, hint?: string) => (bad[k] ? <span className="font-semibold text-red-600">{bad[k]}</span> : hint);
 
   const create = () =>
     act(async () => {
+      if (!check()) return;
       setBusy(true);
       try {
         const rate = parseRate(f.rate);
@@ -103,21 +126,22 @@ export function Setup() {
           {mode === 'new' ? (
             <div className="card space-y-7 p-6">
               <Group title={t('setup.sectionShop')}>
-                <Field label={t('setup.shopNameAr')}><input className="input" value={f.shopNameAr} onChange={set('shopNameAr')} autoFocus /></Field>
+                <Field label={t('setup.shopNameAr')} hint={why('shopNameAr')}><input {...box('shopNameAr')} autoFocus /></Field>
                 <Field label={t('setup.shopNameEn')}><input className="input" dir="ltr" value={f.shopNameEn} onChange={set('shopNameEn')} /></Field>
               </Group>
               <Group title={t('setup.sectionOwner')}>
-                <Field label={t('setup.ownerUsername')}><input className="input" value={f.ownerUsername} onChange={set('ownerUsername')} /></Field>
+                <Field label={t('setup.ownerUsername')} hint={why('ownerUsername')}><input {...box('ownerUsername')} /></Field>
                 <Field label={t('setup.ownerName')}><input className="input" value={f.ownerDisplayName} onChange={set('ownerDisplayName')} /></Field>
-                <Field label={t('setup.ownerPassword')}><input className="input" type="password" value={f.ownerPassword} onChange={set('ownerPassword')} /></Field>
-                <Field label={t('setup.ownerPin')}><input className="input" type="password" inputMode="numeric" value={f.ownerPin} onChange={set('ownerPin')} /></Field>
+                <Field label={t('setup.ownerPassword')} hint={why('ownerPassword')}><input {...box('ownerPassword')} type={showSecrets ? 'text' : 'password'} /></Field>
+                <Field label={t('setup.ownerPin')} hint={why('ownerPin', t('setup.pinHint'))}><input {...box('ownerPin')} type={showSecrets ? 'text' : 'password'} inputMode="numeric" /></Field>
+                <div className="col-span-2"><Check label={t('setup.showSecrets')} checked={showSecrets} onChange={setShowSecrets} /></div>
               </Group>
               <Group title={t('setup.sectionDevice')}>
-                <Field label={t('setup.deviceCode')}><input className="input" value={f.deviceCode} onChange={set('deviceCode')} /></Field>
-                <Field label={t('setup.deviceName')}><input className="input" value={f.deviceName} onChange={set('deviceName')} /></Field>
+                <Field label={t('setup.deviceCode')} hint={why('deviceCode')}><input {...box('deviceCode')} /></Field>
+                <Field label={t('setup.deviceName')} hint={why('deviceName')}><input {...box('deviceName')} /></Field>
               </Group>
               <Group title={t('setup.sectionRate')}>
-                <Field label={t('setup.initialRate')} hint={t('setup.rateHint')}><input className="input input-lg num text-center text-lg font-semibold" value={f.rate} onChange={set('rate')} placeholder="115" /></Field>
+                <Field label={t('setup.initialRate')} hint={why('rate', t('setup.rateHint'))}><input {...box('rate', 'input-lg num text-center text-lg font-semibold')} placeholder="115" /></Field>
               </Group>
               <div className="flex justify-end border-t border-ink-100 pt-5">
                 <button className="btn btn-primary btn-lg min-w-44" disabled={busy} onClick={() => void create()}><Icon name="check" />{busy ? t('common.loading') : t('setup.create')}</button>

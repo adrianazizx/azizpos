@@ -286,7 +286,9 @@ test('tour every screen', async () => {
   await expect(page.getByRole('heading', { name: 'الدفع' })).toBeHidden();
   // Return against an invoice sold partly on credit: cash back is capped at what was paid.
   await page.keyboard.press('F7');
-  await page.getByPlaceholder('رقم الفاتورة').fill(partCredit.number);
+  // Found by the end of its number, as the customer reads it out (T89).
+  await page.getByPlaceholder(/آخر أرقام الفاتورة/).fill(partCredit.number.slice(-1));
+  await expect(page.getByTestId('return-invoices').locator('tbody tr')).toHaveCount(1);
   await page.keyboard.press('Enter');
   await page.getByRole('dialog').locator('tr', { hasText: 'لمبة LED' }).locator('input').fill('2');
   await page.getByRole('dialog').locator('tr', { hasText: 'طقم كاسات' }).locator('input').fill('1');

@@ -17,6 +17,9 @@
 - [ ] First till set up as **New shop**, then enrolled: dashboard → Devices → new code; till → Settings → Sync →
       the server address is filled in → enter the code → Enrol. The dashboard lists it; pending goes to 0.
 - [ ] First sale: the till's sync chip turns green and the sale shows under Today on the phone.
+- [ ] Scanner: scan an item into the invoice, then with the payment window open, then after clicking a line with
+      the mouse. All three must add the item. If a scan is typed into a box instead, the scanner is slower than
+      40 ms per key: set it to its fastest "inter-character delay" (0) and its suffix to Enter.
 - [ ] Any further till: **Join an existing shop** with a new code (only after the first till has synced).
 - [ ] A small UPS for the till PC (protects against data loss in a power cut — see ARCHITECTURE.md).
 
@@ -29,7 +32,8 @@
       the customer's balance.
 - [ ] Park and resume an invoice.
 - [ ] Change the rate (check the confirmation and the dashboard).
-- [ ] Close shift: variance is understood; Z report and automatic backup.
+- [ ] Close shift: the cashier counts first, then sees the difference; Z report and automatic backup; the phone's
+      Cash and shifts page shows the same difference.
 
 ## Week one
 - [ ] Compare stock and debts with the old system.

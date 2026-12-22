@@ -37,7 +37,7 @@ export const MIN_PASSWORD = 10;
 export interface NavItem {
   readonly href: string;
   readonly label: NavLabel;
-  readonly icon: 'home' | 'scan' | 'box' | 'users' | 'trend' | 'exchange' | 'cloud' | 'alert' | 'key' | 'more';
+  readonly icon: 'home' | 'scan' | 'box' | 'users' | 'trend' | 'exchange' | 'cloud' | 'alert' | 'key' | 'more' | 'banknote';
   /** Any of these opens the page; empty = every signed-in user. */
   readonly needs: readonly Perm[];
   readonly group: 'overview' | 'stock' | 'money' | 'admin';
@@ -45,7 +45,7 @@ export interface NavItem {
   readonly tab?: boolean;
 }
 
-export type NavLabel = 'today' | 'scan' | 'stock' | 'debts' | 'sales' | 'rates' | 'users' | 'devices' | 'conflicts';
+export type NavLabel = 'today' | 'scan' | 'stock' | 'debts' | 'sales' | 'rates' | 'users' | 'devices' | 'conflicts' | 'cash';
 
 export const NAV: readonly NavItem[] = [
   { href: '/', label: 'today', icon: 'home', needs: [], group: 'overview', tab: true },
@@ -53,6 +53,7 @@ export const NAV: readonly NavItem[] = [
   { href: '/scan', label: 'scan', icon: 'scan', needs: ['stock'], group: 'stock', tab: true },
   { href: '/stock', label: 'stock', icon: 'box', needs: ['stock'], group: 'stock', tab: true },
   { href: '/debts', label: 'debts', icon: 'users', needs: ['debts'], group: 'money', tab: true },
+  { href: '/cash', label: 'cash', icon: 'banknote', needs: ['admin'], group: 'money' },
   { href: '/rates', label: 'rates', icon: 'exchange', needs: [], group: 'money' },
   { href: '/users', label: 'users', icon: 'key', needs: ['admin'], group: 'admin' },
   { href: '/devices', label: 'devices', icon: 'cloud', needs: ['admin'], group: 'admin' },

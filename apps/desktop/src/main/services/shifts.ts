@@ -99,6 +99,38 @@ export interface ShiftReport {
   rate: number;
 }
 
+/**
+ * Compare a count with what the drawer should hold, before closing (DECISIONS T83). The till shows the
+ * expected amount only in the answer, and every check is audited, so counting again after seeing the
+ * difference leaves a trace.
+ */
+export function checkCounts(ctx: AppContext, raw: unknown): Record<'USD' | 'SYP', { expected: number; counted: number; variance: number }> {
+  ctx.require('shift.manage');
+  const counts = countsInput.parse(raw);
+  const shift = requireOpenShift(ctx);
+  const boxes = tillBoxes(ctx);
+  const of = (c: 'USD' | 'SYP') => {
+    const expected = cashBoxBalance(ctx, boxes[c].id).amount;
+    return { expected, counted: counts[c], variance: counts[c] - expected };
+  };
+  const out = { USD: of('USD'), SYP: of('SYP') };
+  ctx.audit('shift.count_check', { entity: 'shifts', entityId: shift.id, details: { counts, variances: { USD: out.USD.variance, SYP: out.SYP.variance } } });
+  return out;
+}
+
+/** What the drawer of an open shift should hold is hidden from users who only sell (DECISIONS T83). */
+export const seesExpectedCash = (ctx: AppContext) => ctx.can('reports.view') || ctx.can('voucher.post');
+
+/** A shift report as the current user may see it: a cashier counts an open drawer without knowing the answer. */
+export type VisibleShiftReport = Omit<ShiftReport, 'cash'> & { cash: Record<'USD' | 'SYP', { opening: number; movement: number | null; expected: number | null; counted: number | null; variance: number | null }>; blind: boolean };
+
+export function visibleShiftReport(ctx: AppContext, shiftId?: string): VisibleShiftReport {
+  const r = shiftReport(ctx, shiftId);
+  if (r.shift.status !== 'open' || seesExpectedCash(ctx)) return { ...r, blind: false };
+  const hide = (c: 'USD' | 'SYP') => ({ ...r.cash[c], movement: null, expected: null });
+  return { ...r, cash: { USD: hide('USD'), SYP: hide('SYP') }, tenders: [], blind: true };
+}
+
 /** X report (open shift) or Z report (closed shift). */
 export function shiftReport(ctx: AppContext, shiftId?: string): ShiftReport {
   const shift = shiftId ? ctx.repo.getById('shifts', shiftId) : currentShift(ctx);

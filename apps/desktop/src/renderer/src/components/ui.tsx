@@ -13,14 +13,27 @@ const openDialogs: symbol[] = [];
 
 /** True while any dialog is open: screen shortcuts (Delete, F-keys…) must not act behind it. */
 export const isDialogOpen = () => openDialogs.length > 0;
+/** How many are open: 1 = only the screen's own dialog, more = something on top of it (an approval, a question). */
+export const openDialogCount = () => openDialogs.length;
 
-export function Dialog({ title, subtitle, icon, onClose, children, wide, size, footer }: { title: string; subtitle?: ReactNode; icon?: IconName; onClose: () => void; children: ReactNode; wide?: boolean | 'xl'; size?: keyof typeof SIZES; footer?: ReactNode }) {
+/**
+ * A window over the screen. Once something was typed in it, a click beside it no longer closes it
+ * (DECISIONS T82): a stray click threw away a whole new item. With `askBeforeClose` (long forms) Escape and
+ * the ✕ ask first too.
+ */
+export function Dialog({ title, subtitle, icon, onClose, children, wide, size, footer, askBeforeClose }: { title: string; subtitle?: ReactNode; icon?: IconName; onClose: () => void; children: ReactNode; wide?: boolean | 'xl'; size?: keyof typeof SIZES; footer?: ReactNode; askBeforeClose?: boolean }) {
   const { t } = useTranslation();
-  const close = useRef(onClose);
+  const confirm = useConfirm();
+  const touched = useRef(false);
+  const dismiss = () => {
+    if (!askBeforeClose || !touched.current) return onClose();
+    void confirm({ title: t('discard.title'), body: t('discard.body'), confirmLabel: t('discard.confirm'), danger: true }).then((yes) => yes && onClose());
+  };
+  const close = useRef(dismiss);
   // Layout effects run inside the commit, before the browser can deliver another key; plain effects run only
   // after paint, and a key pressed in between would still count a dialog that is gone, or miss one now open (T65).
   useLayoutEffect(() => {
-    close.current = onClose;
+    close.current = dismiss;
   });
   useLayoutEffect(() => {
     const me = Symbol('dialog');
@@ -39,15 +52,15 @@ export function Dialog({ title, subtitle, icon, onClose, children, wide, size, f
   }, []);
   const width = SIZES[size ?? (wide === 'xl' ? 'xl' : wide ? 'lg' : 'sm')];
   return (
-    <div className="fixed inset-0 z-50 flex animate-fade-in items-center justify-center bg-ink-950/45 p-6 backdrop-blur-[2px]" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div role="dialog" aria-label={title} className={`flex max-h-[92vh] w-full animate-pop-in flex-col rounded-2xl bg-white shadow-pop ${width}`}>
+    <div className="fixed inset-0 z-50 flex animate-fade-in items-center justify-center bg-ink-950/45 p-6 backdrop-blur-[2px]" onMouseDown={(e) => e.target === e.currentTarget && !touched.current && onClose()}>
+      <div role="dialog" aria-label={title} onInput={() => { touched.current = true; }} className={`flex max-h-[92vh] w-full animate-pop-in flex-col rounded-2xl bg-white shadow-pop ${width}`}>
         <div className="flex items-start gap-3 px-5 pt-5 pb-4">
           {icon && <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-brand-50 text-brand-700"><Icon name={icon} className="size-[18px]" /></span>}
           <div className="min-w-0 flex-1">
             <h2 className="text-[17px] font-bold leading-tight text-ink-900">{title}</h2>
             {subtitle && <div className="mt-1 text-[13px] text-ink-500">{subtitle}</div>}
           </div>
-          <button className="btn btn-ghost btn-icon -me-2 -mt-1" onClick={onClose} aria-label={t('common.close')}><Icon name="x" /></button>
+          <button className="btn btn-ghost btn-icon -me-2 -mt-1" onClick={dismiss} aria-label={t('common.close')}><Icon name="x" /></button>
         </div>
         <div className="min-h-0 flex-1 overflow-auto px-5 pb-5">{children}</div>
         {footer && <div className="flex items-center justify-end gap-2 rounded-b-2xl border-t border-ink-100 bg-ink-25 px-5 py-3.5">{footer}</div>}
@@ -369,6 +382,12 @@ export function useAction() {
 /* ---------------- Manager approval ---------------- */
 
 type Requester = (permission: string) => Promise<string | null>;
+interface Approver {
+  username: string;
+  displayName: string;
+  roleNameAr: string;
+  roleNameEn: string;
+}
 const ApprovalCtx = createContext<Requester>(async () => null);
 
 export function ApprovalProvider({ children }: { children: ReactNode }) {
@@ -378,12 +397,18 @@ export function ApprovalProvider({ children }: { children: ReactNode }) {
   const [username, setUsername] = useState('');
   const [secret, setSecret] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const [users, setUsers] = useState<{ username: string; displayName: string }[]>([]);
+  /** Only the people who can approve this; null while they load. */
+  const [users, setUsers] = useState<Approver[] | null>(null);
+  const lastApprover = useRef('');
 
   const request: Requester = useCallback((permission) => {
     setSecret('');
     setError(null);
-    void call<{ username: string; displayName: string }[]>('auth.loginUsers').then(setUsers);
+    setUsers(null);
+    void call<Approver[]>('auth.approvers', { permission }).then((list) => {
+      setUsers(list);
+      setUsername((list.find((u) => u.username === lastApprover.current) ?? list[0])?.username ?? '');
+    });
     return new Promise((resolve) => setPending({ permission, resolve }));
   }, []);
 
@@ -393,11 +418,13 @@ export function ApprovalProvider({ children }: { children: ReactNode }) {
   };
 
   const approve = async () => {
-    if (!pending) return;
+    if (!pending || !username || !secret) return;
     try {
       const r = await call<{ token: string }>('auth.approve', { username, secret, permission: pending.permission });
+      lastApprover.current = username;
       close(r.token);
     } catch (e) {
+      setSecret('');
       setError(errText(e));
     }
   };
@@ -413,14 +440,14 @@ export function ApprovalProvider({ children }: { children: ReactNode }) {
           onClose={() => close(null)}
           footer={<><button className="btn" onClick={() => close(null)}>{t('common.cancel')}</button><button className="btn btn-primary" disabled={!username || !secret} onClick={() => void approve()}>{t('approval.approve')}</button></>}
         >
+          {users?.length === 0 && <div className="mb-3"><Callout tone="amber">{t('approval.nobody')}</Callout></div>}
           <Field label={t('approval.manager')}>
-            <select className="input" value={username} onChange={(e) => setUsername(e.target.value)} autoFocus>
-              <option value="" />
-              {users.map((u) => <option key={u.username} value={u.username}>{u.displayName}</option>)}
+            <select className="input" value={username} onChange={(e) => setUsername(e.target.value)}>
+              {(users ?? []).map((u) => <option key={u.username} value={u.username}>{`${u.displayName} — ${i18n.language === 'en' ? u.roleNameEn : u.roleNameAr}`}</option>)}
             </select>
           </Field>
           <Field label={t('approval.secret')} className="mt-3">
-            <input className="input" type="password" value={secret} onChange={(e) => setSecret(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void approve()} />
+            <input className="input" type="password" autoFocus value={secret} onChange={(e) => setSecret(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void approve()} />
           </Field>
           {error && <div className="mt-3"><Callout tone="red">{error}</Callout></div>}
         </Dialog>
@@ -463,6 +490,8 @@ export interface ConfirmOptions {
   confirmLabel?: string;
   /** A red button: the action deletes or throws something away. */
   danger?: boolean;
+  /** Enter goes back instead of confirming: for a question that a second quick Enter must not answer. */
+  focusCancel?: boolean;
 }
 const ConfirmCtx = createContext<(o: ConfirmOptions) => Promise<boolean>>(async () => false);
 
@@ -485,8 +514,8 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
           onClose={() => close(false)}
           footer={
             <>
-              <button className="btn" onClick={() => close(false)}>{t('common.cancel')}</button>
-              <button autoFocus className={`btn min-w-28 ${pending.danger ? 'btn-danger' : 'btn-primary'}`} onClick={() => close(true)}>{pending.confirmLabel ?? t('common.confirm')}</button>
+              <button autoFocus={pending.focusCancel} className="btn" onClick={() => close(false)}>{t('common.cancel')}</button>
+              <button autoFocus={!pending.focusCancel} className={`btn min-w-28 ${pending.danger ? 'btn-danger' : 'btn-primary'}`} onClick={() => close(true)}>{pending.confirmLabel ?? t('common.confirm')}</button>
             </>
           }
         >

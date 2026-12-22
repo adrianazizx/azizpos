@@ -29,6 +29,8 @@ export interface ShopSettings {
   'sales.defaultPriceLevelId': string;
   'sales.allowNegativeStock': boolean;
   'sales.walkInPartyId': string | null;
+  /** Items with a button on the sale screen, in order: bread, bags, anything without a barcode (T89). */
+  'sales.quickItems': readonly string[];
   'books.lockDate': number | null;
   'catalog.showBatchFields': boolean;
   'catalog.showSerialFields': boolean;
@@ -55,6 +57,7 @@ export const SHOP_DEFAULTS: ShopSettings = {
   'sales.defaultPriceLevelId': seedId('price_level:retail'),
   'sales.allowNegativeStock': true,
   'sales.walkInPartyId': null,
+  'sales.quickItems': [],
   'books.lockDate': null,
   'catalog.showBatchFields': false,
   'catalog.showSerialFields': false,
@@ -84,6 +87,8 @@ export interface DeviceSettings {
   lastLabelTemplateId: string | null;
   /** Sale screen sounds: none, only for a code that is not found (scanners beep on a read), or every scan. */
   scanSound: 'off' | 'errors' | 'all';
+  /** Lock the till (back to the user list) after this many minutes without a key or click; 0 = never (T89). */
+  lockAfterMinutes: number;
 }
 
 export const DEVICE_DEFAULTS: DeviceSettings = {
@@ -105,6 +110,7 @@ export const DEVICE_DEFAULTS: DeviceSettings = {
   labelFlip: false,
   lastLabelTemplateId: null,
   scanSound: 'errors',
+  lockAfterMinutes: 0,
 };
 
 /** What `settings.setDevice` accepts (every key optional, unknown keys refused). */
@@ -128,6 +134,7 @@ export const deviceSettingsPatch = z
     labelFlip: z.boolean(),
     lastLabelTemplateId: z.string().max(100).nullable(),
     scanSound: z.enum(['off', 'errors', 'all']),
+    lockAfterMinutes: z.number().int().min(0).max(240),
   })
   .partial()
   .strict();

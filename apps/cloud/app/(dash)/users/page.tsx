@@ -48,7 +48,7 @@ export default async function Users() {
                     {l.id === me.id && <Badge tone="blue">✓</Badge>}
                   </span>
                   <span className="block truncate text-xs text-ink-500">
-                    <span className="num">{l.login}</span> · {d.lastSeen} {ago(l.lastSeenAt, d)}
+                    <span className="num">{l.login}</span> · {d.lastSeen} {ago(l.lastSeenAt, d, Date.now(), lang)}
                   </span>
                   <span className="mt-1 flex flex-wrap gap-1">
                     {l.role === 'owner' ? <span className="text-xs text-ink-500">{d.ownerSeesAll}</span> : l.areas.map((a) => <Badge key={a} tone="green">{area[a]}</Badge>)}

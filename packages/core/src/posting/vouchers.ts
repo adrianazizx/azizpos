@@ -220,3 +220,13 @@ export function postYearEndClosing(balances: readonly { readonly accountId: stri
   }
   return buildEntry(specs, rate, 'retained_earnings');
 }
+
+/**
+ * Undo a posted voucher (DECISIONS T84): the same entry with every sign turned round, line by line, at
+ * the rate and USD value it was posted with. Nothing is converted again, so the two entries cancel to
+ * the cent on every account, party and cash box, whatever the rate is today.
+ */
+export function postReversal(lines: readonly JournalLine[]): JournalLine[] {
+  const turn = (v: number) => (v === 0 ? 0 : -v);
+  return lines.map((l) => ({ ...l, amount: turn(l.amount), usd: turn(l.usd) }));
+}

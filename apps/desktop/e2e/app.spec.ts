@@ -123,7 +123,8 @@ test('first run, login, sell, and stay offline', async () => {
   await page.keyboard.press('F12');
   await expect(page.getByRole('heading', { name: 'الدفع' })).toBeVisible();
   await page.keyboard.press('F3');
-  await page.keyboard.type('0933 777 888');
+  // At a person's speed: keys with no gap between them are a scanner, and a scan never fills a box here (T81).
+  await page.keyboard.type('0933 777 888', { delay: 60 });
   await page.keyboard.press('Enter');
   await page.getByLabel('اسم الزبون الجديد').fill('أبو سمير');
   await page.getByLabel('اسم الزبون الجديد').press('Enter');

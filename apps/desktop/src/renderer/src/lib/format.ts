@@ -28,7 +28,14 @@ export const dayText = (day: string, lang: 'ar' | 'en') => {
 };
 
 /** Parse what the cashier typed (honours old/new pounds and Arabic-Indic digits). */
-export const parseAmount = (text: string, currency: 'USD' | 'SYP', f: Fmt): Money | null => (text.trim() === '' ? { currency, minor: 0 } : parseMoney(text, currency, f.sypUnit));
+export const parseAmount = (text: string, currency: 'USD' | 'SYP', f: Fmt): Money | null => {
+  if (text.trim() === '') return { currency, minor: 0 };
+  try {
+    return parseMoney(text, currency, f.sypUnit);
+  } catch {
+    return null; // more digits than an amount can hold (a code typed into a money box)
+  }
+};
 export const parseQty = (text: string): number | null => {
   const v = parseDecimal(text, 3);
   return v === null || v <= 0n ? null : Number(v);

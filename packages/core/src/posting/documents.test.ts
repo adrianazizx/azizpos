@@ -17,6 +17,7 @@ import {
   postOpeningBalances,
   postPartySettlement,
   postPurchase,
+  postReversal,
   postRevaluation,
   postTransfer,
   postYearEndClosing,
@@ -272,5 +273,23 @@ describe('sale with stock and default rounding stays balanced', () => {
     const totals = computeInvoice({ currency: 'USD', lines: [{ qtyE3: 1_000, unitPrice: { currency: 'USD', e4: 100_300 } }], cashRounding: DEFAULT_CASH_ROUNDING });
     const s = settle({ total: totals.total, rate: R115, tenders: [syp(115_000)], changeCurrency: 'SYP', cashRounding: DEFAULT_CASH_ROUNDING });
     expect(s.roundingUsd).toEqual(usd(-3));
+  });
+});
+
+describe('undoing a voucher', () => {
+  it('cancels every line to the cent at the rate it was posted with, exchange difference included', () => {
+    // A SYP balance carried at 115 and settled at 125: the entry has a realised difference in it.
+    const carried = { balance: syp(1_150_000), carryingUsd: usd(10_000) };
+    const r = postPartySettlement({ kind: 'receipt', partyId: 'c1', role: 'receivable', balanceCurrency: 'SYP', carried, tenders: [syp(1_150_000)], cashBoxes: { USD: 'u', SYP: 's' }, rate: R125 });
+    expect(role(r.journal, 'exchange_differences')).toHaveLength(1);
+    const back = postReversal(r.journal);
+    expect(back).toHaveLength(r.journal.length);
+    expect(isBalanced(back)).toBe(true);
+    r.journal.forEach((l, i) => {
+      expect(back[i]!.amount + l.amount).toBe(0);
+      expect(back[i]!.usd + l.usd).toBe(0);
+      expect(back[i]).toMatchObject({ role: l.role, partyId: l.partyId, cashBoxId: l.cashBoxId, currency: l.currency, rate: l.rate });
+    });
+    expect(postReversal([{ ...r.journal[0]!, amount: 0, usd: 5 }])[0]).toMatchObject({ amount: 0, usd: -5 });
   });
 });

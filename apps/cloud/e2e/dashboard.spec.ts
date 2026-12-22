@@ -37,12 +37,33 @@ test('owner adds a stock-only manager; the manager price-checks a carton and see
   await expect(tabs.getByRole('link')).toHaveText(['اليوم', 'فحص السعر', 'المخزون', 'الذمم', 'المزيد']);
   await shot(page, '02-owner-today-ar');
   await page.goto('/sales');
-  await expect(page.locator('tbody').getByText(/33\.50/).first()).toBeVisible();
+  // A day opens its invoices, an invoice its lines (T90).
+  await page.getByRole('link', { name: /33\.50/ }).first().click();
+  await page.waitForURL(/\/sales\/\d{4}-\d{2}-\d{2}$/);
+  await expect(page.getByText('مرتجع مبيع').first()).toBeVisible();
+  await shot(page, '02b-owner-day-ar');
+  await page.getByRole('link', { name: /9\.00/ }).first().click();
+  await page.waitForURL(/\/invoices\//);
+  await expect(page.getByText('صابونة غار')).toBeVisible();
+  await expect(page.getByText('شاي أخضر')).toBeVisible();
+  await expect(page.getByText(/أُرجع منها في/)).toBeVisible();
+  await shot(page, '02c-owner-invoice-ar');
+  // The drawers and the shifts.
+  await page.goto('/cash');
+  await expect(page.getByTestId('cash-boxes')).toContainText('Till 1');
+  await expect(page.getByText(/نقص/)).toContainText('1.00'); // the shift that closed a dollar short
+  await expect(page.getByText('عُدّ النقد مرتين قبل الإغلاق.')).toBeVisible();
+  await shot(page, '02d-owner-cash-ar');
+  // Nothing on a phone pushes the page sideways, also with a month of bars.
+  for (const p of ['/', '/sales', '/cash', '/debts', '/stock', '/devices']) {
+    await page.goto(p);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), p).toBe(0);
+  }
 
   // Stock search folds Arabic (ة/ه), the item shows costs to the owner.
   await page.goto('/stock?q=صابونه');
   await page.getByRole('link', { name: /صابونة غار/ }).click();
-  await expect(page.getByText('آخر كلفة')).toBeVisible();
+  await expect(page.getByText('آخر كلفة', { exact: true })).toBeVisible();
   await expect(page.getByText('المخزون حسب المستودع')).toBeVisible();
   await shot(page, '03-owner-item-ar');
 
@@ -110,7 +131,7 @@ test('owner adds a stock-only manager; the manager price-checks a carton and see
   await expect(m.getByRole('status')).toContainText('0000000000000');
 
   // Pages outside the manager's areas send them back to Today.
-  for (const path of ['/debts', '/sales', '/users', '/devices', '/conflicts', `/parties/x`]) {
+  for (const path of ['/debts', '/sales', '/sales/2026-01-01', '/cash', '/invoices/x', '/users', '/devices', '/conflicts', `/parties/x`]) {
     await m.goto(path);
     await expect(m).toHaveURL(/\/$/);
   }
@@ -125,7 +146,7 @@ test('owner adds a stock-only manager; the manager price-checks a carton and see
   await expect(w.locator('aside').getByRole('link', { name: 'Users' })).toBeVisible();
   await shot(w, '08-owner-today-en-wide');
   await w.goto(`/items/${itemId}`);
-  await expect(w.getByText('Last cost')).toBeVisible();
+  await expect(w.getByText('Last cost', { exact: true })).toBeVisible();
   await shot(w, '09-owner-item-en-wide');
   await wide.close();
 });

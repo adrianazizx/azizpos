@@ -32,9 +32,48 @@ const readCollapsed = () => {
   }
 };
 
+/** Back to the names at the login screen. The open sale, delivery and count are kept for this user (T53). */
+function useSwitchUser() {
+  const { setSession } = useApp();
+  return useCallback(() => call('auth.logout').then(() => setSession(null)), [setSession]);
+}
+
+/** Ctrl+L switches the user from anywhere; and after the till's idle minutes (a setting, off at first) it locks itself. */
+function useLock() {
+  const { settings } = useApp();
+  const lock = useSwitchUser();
+  const minutes = Number(settings?.device.lockAfterMinutes ?? 0);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.code === 'KeyL' && !e.shiftKey && !e.altKey && !isDialogOpen()) {
+        e.preventDefault();
+        void lock();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [lock]);
+  useEffect(() => {
+    if (!minutes) return;
+    let last = Date.now();
+    const seen = () => {
+      last = Date.now();
+    };
+    const events = ['pointerdown', 'pointermove', 'keydown', 'wheel'] as const;
+    for (const e of events) window.addEventListener(e, seen, { capture: true, passive: true });
+    const h = setInterval(() => {
+      if (Date.now() - last >= minutes * 60_000) void lock();
+    }, 5_000);
+    return () => {
+      clearInterval(h);
+      for (const e of events) window.removeEventListener(e, seen, { capture: true });
+    };
+  }, [minutes, lock]);
+}
+
 function Sidebar({ screen, setScreen, collapsed, setCollapsed }: { screen: Screen; setScreen: (s: Screen) => void; collapsed: boolean; setCollapsed: (v: boolean) => void }) {
   const { t } = useTranslation();
-  const { can, session, settings, setSession, info, fmt } = useApp();
+  const { can, session, settings, info, fmt } = useApp();
   const groups: { title: string; items: [Screen, boolean][] }[] = [
     // Home sits above the groups, without a heading of its own (keeps the menu within 768 px).
     { title: '', items: [['home', can('reports.view')]] },
@@ -45,6 +84,7 @@ function Sidebar({ screen, setScreen, collapsed, setCollapsed }: { screen: Scree
     { title: t('nav.groupManage'), items: [['reports', can('reports.view')], ['settings', true]] },
   ];
   const shopName = String(settings?.shop['shop.nameAr'] ?? t('app.name'));
+  const switchUser = useSwitchUser();
   return (
     <aside className={`flex shrink-0 flex-col bg-ink-950 text-ink-300 transition-[width] duration-150 ${collapsed ? 'w-[68px]' : 'w-[236px]'}`}>
       <div className={`flex h-14 items-center gap-2.5 ${collapsed ? 'justify-center' : 'px-4'}`}>
@@ -85,7 +125,7 @@ function Sidebar({ screen, setScreen, collapsed, setCollapsed }: { screen: Scree
           );
         })}
       </nav>
-      <div className="border-t border-white/[0.07] p-3">
+      <div className="border-t border-white/[0.07] px-3 py-2.5">
         <div className={`flex items-center gap-2.5 ${collapsed ? 'flex-col' : ''}`}>
           <span className="grid size-9 shrink-0 place-items-center rounded-full bg-white/10 text-[13px] font-bold text-white">{initials(session?.displayName ?? '')}</span>
           {!collapsed && (
@@ -94,20 +134,30 @@ function Sidebar({ screen, setScreen, collapsed, setCollapsed }: { screen: Scree
               <div className="truncate text-[11px] text-ink-400">{fmt.lang === 'en' ? session?.roleNameEn : session?.roleNameAr}</div>
             </div>
           )}
-          <button className="grid size-8 place-items-center rounded-lg text-ink-400 hover:bg-white/10 hover:text-white" title={t('nav.logout')} aria-label={t('nav.logout')} onClick={() => void call('auth.logout').then(() => setSession(null))}>
-            <Icon name="logout" />
+          {collapsed && (
+            <button className="grid size-8 place-items-center rounded-lg text-ink-400 hover:bg-white/10 hover:text-white" title={t('nav.switchUser')} aria-label={t('nav.switchUser')} onClick={() => void switchUser()}>
+              <Icon name="logout" />
+            </button>
+          )}
+        </div>
+        {/* One row for both, so the whole menu still fits a 768 px screen. */}
+        <div className="mt-1.5 flex items-center gap-1.5">
+          {!collapsed && (
+            <button className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg bg-white/[0.06] px-2.5 text-[12.5px] font-semibold text-ink-200 hover:bg-white/[0.12] hover:text-white" title="Ctrl+L" onClick={() => void switchUser()}>
+              <Icon name="logout" />
+              <span className="truncate">{t('nav.switchUser')}</span>
+            </button>
+          )}
+          <button className={`grid h-8 place-items-center rounded-lg text-ink-500 hover:bg-white/[0.05] hover:text-ink-200 ${collapsed ? 'w-full' : 'w-9 shrink-0'}`} onClick={() => setCollapsed(!collapsed)} title={collapsed ? t('nav.expand') : t('nav.collapse')} aria-label={collapsed ? t('nav.expand') : t('nav.collapse')}>
+            <Icon name="panel" />
           </button>
         </div>
-        <button className={`mt-2 flex h-8 w-full items-center gap-2 rounded-lg text-[12px] text-ink-500 hover:bg-white/[0.05] hover:text-ink-200 ${collapsed ? 'justify-center' : 'px-2.5'}`} onClick={() => setCollapsed(!collapsed)} title={collapsed ? t('nav.expand') : t('nav.collapse')}>
-          <Icon name="panel" />
-          {!collapsed && t('nav.collapse')}
-        </button>
       </div>
     </aside>
   );
 }
 
-function TopBar({ screen, setScreen, partyOpen }: { screen: Screen; setScreen: (s: Screen) => void; partyOpen: boolean }) {
+function TopBar({ screen, setScreen, partyOpen }: { screen: Screen; setScreen: (s: Screen, p?: NavParams) => void; partyOpen: boolean }) {
   const { t } = useTranslation();
   const { rate, shift, sync, fmt, settings, info } = useApp();
   const staleHours = Number(settings?.shop['currency.rateStaleHours'] ?? 24);
@@ -133,7 +183,7 @@ function TopBar({ screen, setScreen, partyOpen }: { screen: Screen; setScreen: (
         </button>
         {/* A till that is not enrolled has nothing to sync: no chip (Settings → Sync still shows it). */}
         {sync?.enrolled && (
-        <div data-testid="sync-chip" className={`flex h-9 items-center gap-1.5 rounded-lg px-2 text-[12px] font-medium ${syncTone}`} title={syncTitle}>
+        <div data-testid="sync-chip" className={`flex h-9 items-center gap-1.5 rounded-lg px-2 text-[12px] font-medium ${syncTone} ${s === 'unauthorised' ? 'cursor-pointer bg-red-50' : ''}`} title={s === 'unauthorised' ? t('settings.disconnectedHint') : syncTitle} onClick={s === 'unauthorised' ? () => setScreen('settings', { section: 'sync' }) : undefined}>
           <Icon name={!sync?.enrolled || s === 'offline' ? 'cloudOff' : 'cloud'} className={`size-[18px] ${s === 'syncing' ? 'animate-pulse' : ''}`} />
           <span className="hidden xl:inline">{syncLabel}</span>
           {sync?.enrolled && (sync.pending ?? 0) > 0 && <span className="num rounded-full bg-ink-100 px-1.5 text-[11px] text-ink-600">{sync.pending}</span>}
@@ -152,6 +202,7 @@ function TopBar({ screen, setScreen, partyOpen }: { screen: Screen; setScreen: (
 export function Shell() {
   const { t } = useTranslation();
   const { can } = useApp();
+  useLock();
   // Cashiers and the owner at the till land on Sale; back-office users on Home (or Catalog).
   const [{ screen, params }, setNav] = useState<{ screen: Screen; params: NavParams }>(() => ({ screen: can('sale.create') ? 'sale' : can('reports.view') ? 'home' : 'catalog', params: {} }));
   // A customer's page over the current screen; the screen stays mounted underneath (DECISIONS T65).

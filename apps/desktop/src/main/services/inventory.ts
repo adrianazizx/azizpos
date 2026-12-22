@@ -274,7 +274,8 @@ export function stocktakeSheet(ctx: AppContext, input: { warehouseId?: string | 
 
 export const stocktakeInput = z.object({
   warehouseId: z.string().nullable().optional(),
-  counts: z.array(z.object({ itemId: z.string(), countedQtyE3: z.number().int().nonnegative() })).min(1).max(100_000),
+  /** `systemQtyE3`: the stock when the item was counted (T85); without it, the stock now. */
+  counts: z.array(z.object({ itemId: z.string(), countedQtyE3: z.number().int().nonnegative(), systemQtyE3: z.number().int().optional() })).min(1).max(100_000),
   notes: z.string().max(1000).nullable().optional(),
 });
 
@@ -287,13 +288,14 @@ export function previewStocktake(ctx: AppContext, raw: unknown) {
     warehouseId,
     input.counts.map((c) => c.itemId),
   );
-  const variance = stocktakeVariance(input.counts.map((c) => ({ itemId: c.itemId, systemQtyE3: qty.get(c.itemId) ?? 0, countedQtyE3: c.countedQtyE3 })));
+  const systemOf = (c: (typeof input.counts)[number]) => c.systemQtyE3 ?? qty.get(c.itemId) ?? 0;
+  const variance = stocktakeVariance(input.counts.map((c) => ({ itemId: c.itemId, systemQtyE3: systemOf(c), countedQtyE3: c.countedQtyE3 })));
   return {
     warehouseId,
     lines: variance.map((v, i) => {
       const s = getCostState(ctx, v.itemId);
       const valueUsd = Number((BigInt(v.deltaQtyE3) * BigInt(s.lastUnitCostE4)) / 100_000n);
-      return { itemId: v.itemId, systemQtyE3: qty.get(v.itemId) ?? 0, countedQtyE3: input.counts[i]!.countedQtyE3, deltaQtyE3: v.deltaQtyE3, valueUsd };
+      return { itemId: v.itemId, systemQtyE3: systemOf(input.counts[i]!), countedQtyE3: input.counts[i]!.countedQtyE3, deltaQtyE3: v.deltaQtyE3, valueUsd };
     }),
   };
 }

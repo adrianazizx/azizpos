@@ -206,6 +206,11 @@ function PrintingTab() {
           <Segmented value={String(d.scanSound ?? 'errors') as 'off' | 'errors' | 'all'} onChange={(v) => { void set({ scanSound: v }); if (v !== 'off') scanSound('error'); }} options={[['off', t('settings.scanSoundOff')], ['errors', t('settings.scanSoundErrors')], ['all', t('settings.scanSoundAll')]]} />
           <span className="hint">{t('settings.scanSoundHint')}</span>
         </div>
+        <div className="col-span-2">
+          <span className="label">{t('settings.lockAfter')}</span>
+          <Segmented value={String(d.lockAfterMinutes ?? 0)} onChange={(v) => void set({ lockAfterMinutes: Number(v) })} options={[['0', t('settings.lockNever')], ...(['2', '5', '10', '30'] as const).map((n): [string, string] => [n, t('settings.lockMinutes', { n })])]} />
+          <span className="hint">{t('settings.lockHint')}</span>
+        </div>
       </div>
     </Section>
     <LabelPrinterSection printers={printers} />
@@ -327,17 +332,19 @@ function SyncTab() {
         <div className="flex flex-wrap items-center gap-3 text-[13px]">
           <Badge tone={tone} dot>{stateLabel}</Badge>
           <span className="text-ink-500">{t('header.pending', { n: sync?.pending ?? 0 })}</span>
-          <span className="text-ink-500">{t('settings.lastSync')}: <span className="num">{dateTime(sync?.status?.lastSuccessAt ?? null, fmt.lang) || '—'}</span></span>
+          <span className="text-ink-500">{t('settings.lastSync')}: <bdi>{dateTime(sync?.status?.lastSuccessAt ?? null, fmt.lang) || '—'}</bdi></span>
         </div>
-        {sync?.status?.lastError && <div className="mt-3"><Callout tone="red">{sync.status.lastError}</Callout></div>}
+        {st === 'unauthorised' ? <div className="mt-3"><Callout tone="red" icon="cloudOff">{t('settings.disconnected')}</Callout></div> : sync?.status?.lastError && <div className="mt-3"><Callout tone="red">{st === 'offline' ? t('settings.offlineHint') : sync.status.lastError}</Callout></div>}
       </Section>
-      <Section title={t('settings.enrol')} icon="key">
+      {(!sync?.enrolled || st === 'unauthorised') && (
+      <Section title={t(st === 'unauthorised' ? 'settings.reconnect' : 'settings.enrol')} icon="key">
         <div className="grid grid-cols-[1.4fr_1fr_auto] items-end gap-3">
           <Field label={t('settings.apiUrl')}><input className="input num" value={apiUrl} onChange={(e) => setApiUrl(e.target.value)} /></Field>
           <Field label={t('settings.enrolCode')}><input className="input num" value={code} onChange={(e) => setCode(e.target.value)} /></Field>
-          <button className="btn btn-primary" onClick={() => void act(async () => { await call('sync.enrol', { apiUrl, code }); await refresh(); }, t('common.done'))}>{t('settings.enrol')}</button>
+          <button className="btn btn-primary" onClick={() => void act(async () => { await call('sync.enrol', { apiUrl, code }); setCode(''); await refresh(); }, t('settings.enrolled'))}>{t(st === 'unauthorised' ? 'settings.reconnect' : 'settings.enrol')}</button>
         </div>
       </Section>
+      )}
       <Section flush title={t('settings.conflicts')} icon="alert">
         {conflicts.length === 0 ? <Empty icon="checkCircle" text={t('common.none')} /> : (
           <table className="tbl">

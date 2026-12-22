@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toArabicDigits } from '@azizpos/core';
 import type { Dashboard } from '../../../shared/dashboard';
+import type { SetupProgress, SetupStep } from '../../../shared/setupProgress';
 import { call } from '../api';
 import { useApp } from '../state';
 import { useNav, type NavParams, type Screen } from '../nav';
@@ -11,6 +12,46 @@ import { Icon, type IconName } from '../components/icons';
 import { BarChart } from '../components/BarChart';
 
 const BACKUP_OLD_MS = 2 * 86_400_000;
+
+const STEP: Record<SetupStep, { icon: IconName; go: [Screen, NavParams?] }> = {
+  items: { icon: 'box', go: ['catalog'] },
+  users: { icon: 'users', go: ['settings', { section: 'users' }] },
+  printer: { icon: 'printer', go: ['settings', { section: 'printing' }] },
+  backup: { icon: 'database', go: ['settings', { section: 'backup' }] },
+  cloud: { icon: 'cloud', go: ['settings', { section: 'sync' }] },
+  shift: { icon: 'clock', go: ['shift'] },
+};
+
+/** What a new shop still has to do, for the owner, until it is done or hidden (DECISIONS T89). */
+function SetupChecklist() {
+  const { t } = useTranslation();
+  const nav = useNav();
+  const [p, setP] = useState<SetupProgress | null>(null);
+  useEffect(() => void call<SetupProgress>('setup.progress').then(setP).catch(() => undefined), []);
+  if (!p?.show) return null;
+  const done = p.steps.filter((s) => s.done).length;
+  return (
+    <Section
+      flush
+      icon="checkCircle"
+      title={t('checklist.title', { done, of: p.steps.length })}
+      sub={t('checklist.hint')}
+      actions={<button className="btn btn-sm btn-ghost" onClick={() => void call('setup.dismissProgress').then(() => setP(null))}>{t('checklist.hide')}</button>}
+    >
+      <div className="grid gap-px bg-ink-100 sm:grid-cols-2 lg:grid-cols-3" data-testid="setup-checklist">
+        {p.steps.map((s) => (
+          <button key={s.key} disabled={s.done} className="group flex items-center gap-3 bg-white px-5 py-3 text-start enabled:hover:bg-ink-25" onClick={() => nav(STEP[s.key].go[0], STEP[s.key].go[1])}>
+            <span className={`grid size-8 shrink-0 place-items-center rounded-lg ${s.done ? 'bg-emerald-50 text-emerald-600' : 'bg-ink-100 text-ink-500'}`}><Icon name={s.done ? 'check' : STEP[s.key].icon} /></span>
+            <span className="min-w-0 flex-1">
+              <span className={`block text-[13.5px] font-semibold ${s.done ? 'text-ink-400 line-through' : 'text-ink-900'}`}>{t(`checklist.${s.key}`)}</span>
+              {!s.done && <span className="block text-xs text-ink-500">{t(`checklist.${s.key}Hint`)}</span>}
+            </span>
+          </button>
+        ))}
+      </div>
+    </Section>
+  );
+}
 
 interface Attention {
   key: string;
@@ -94,6 +135,7 @@ export function Home() {
         <button className="btn" onClick={load} disabled={busy}><Icon name="refresh" className={busy ? 'animate-spin' : ''} />{t('common.refresh')}</button>
       </div>
       {error && <Callout tone="red">{error}</Callout>}
+      <SetupChecklist />
 
       <div className={`grid grid-cols-2 gap-3 ${tiles.length === 5 ? 'lg:grid-cols-5' : 'lg:grid-cols-4'}`}>{tiles}</div>
 

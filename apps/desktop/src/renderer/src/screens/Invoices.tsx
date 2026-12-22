@@ -41,6 +41,8 @@ export function Invoices() {
   const [res, setRes] = useState<DocumentListResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [openDoc, setOpenDoc] = useState<string | null>(null);
+  /** Bumped when a return was posted from an open invoice: the list reads again. */
+  const [version, setVersion] = useState(0);
 
   useEffect(() => {
     let live = true;
@@ -58,7 +60,7 @@ export function Invoices() {
       live = false;
       clearTimeout(h);
     };
-  }, [q, from, to, kind, pay, errorText]);
+  }, [q, from, to, kind, pay, errorText, version]);
 
   const preset = (Object.keys(PRESETS) as Preset[]).find((k) => {
     const [a, b] = PRESETS[k]();
@@ -121,6 +123,7 @@ export function Invoices() {
         <DocumentDialog
           documentId={openDoc}
           onClose={() => setOpenDoc(null)}
+          onChanged={() => setVersion((v) => v + 1)}
           onOpenParty={(id) => {
             setOpenDoc(null);
             openParty(id);

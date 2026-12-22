@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { parseDecimal, parseRate } from '@azizpos/core';
 import { call } from '../api';
@@ -15,7 +15,7 @@ interface Preview {
 
 export function Rates() {
   const { t } = useTranslation();
-  const { rate, fmt, refresh } = useApp();
+  const { rate, fmt, refresh, can } = useApp();
   const act = useAction();
   const withApproval = useWithApproval();
   const [value, setValue] = useState('');
@@ -24,6 +24,9 @@ export function Rates() {
   const [history, setHistory] = useState<{ id: string; rateE4: number; effectiveAt: number; note: string | null }[]>([]);
   const load = () => void call<typeof history>('rates.history').then(setHistory);
   useEffect(load, []);
+  /** After a change: how many items are priced in pounds, and by how much their prices would follow the dollar. */
+  const [offer, setOffer] = useState<{ n: number; bps: number } | null>(null);
+  const repriceRef = useRef<HTMLDivElement>(null);
 
   // The rate is typed in the unit the shop uses (old pounds: 11500, new pounds: 115).
   // Old pounds per USD read with 2 decimals is exactly the stored integer (new pounds x 10,000).
@@ -43,6 +46,11 @@ export function Rates() {
     const r = parsed();
     if (!r) return;
     await withApproval((tok) => call('rates.set', { rateE4: r, note: note || null, approvalToken: tok.approvalToken ?? null }));
+    const inPounds = preview?.impact?.rows.length ?? 0;
+    if (inPounds > 0 && preview && preview.change.changeBps !== 0 && can('price.edit')) {
+      setOffer({ n: inPounds, bps: preview.change.changeBps });
+      setTimeout(() => repriceRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 50);
+    } else setOffer(null);
     setPreview(null);
     setValue('');
     setNote('');
@@ -62,7 +70,7 @@ export function Rates() {
             </div>
           </div>
           <div className="mt-6 grid grid-cols-[1fr_1.4fr_auto] items-end gap-3 border-t border-ink-100 pt-5">
-            <Field label={t('rates.newRate')}><input className="input input-lg num text-center text-lg font-semibold" value={value} onChange={(e) => setValue(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void ask()} /></Field>
+            <Field label={t('rates.newRate')}><input className="input input-lg num text-center text-lg font-semibold" autoFocus value={value} onChange={(e) => setValue(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void ask()} /></Field>
             <Field label={t('rates.note')}><input className="input input-lg" placeholder={t('common.optional')} value={note} onChange={(e) => setNote(e.target.value)} /></Field>
             <button className="btn btn-primary btn-lg" disabled={!value} onClick={() => void ask()}><Icon name="refresh" />{t('rates.set')}</button>
           </div>
@@ -94,7 +102,7 @@ export function Rates() {
           </div>
         </Section>
       </div>
-      <Reprice />
+      <div ref={repriceRef}><Reprice key={offer ? `${offer.bps}` : 'none'} offer={offer} onDone={() => setOffer(null)} /></div>
       {preview && (
         <Dialog title={t('rates.confirmTitle')} icon="exchange" onClose={() => setPreview(null)} wide footer={<><button className="btn" onClick={() => setPreview(null)}>{t('common.cancel')}</button><button className="btn btn-primary min-w-32" onClick={() => void confirm()}><Icon name="check" />{t('common.confirm')}</button></>}>
           <div className="grid grid-cols-3 gap-3">
@@ -119,7 +127,7 @@ export function Rates() {
 }
 
 /** Bulk update of SYP-priced items after a rate change, with a preview (spec §5). */
-function Reprice() {
+function Reprice({ offer, onDone }: { offer: { n: number; bps: number } | null; onDone: () => void }) {
   const { t } = useTranslation();
   const { fmt, can, settings } = useApp();
   const act = useAction();
@@ -127,17 +135,23 @@ function Reprice() {
   const [levels, setLevels] = useState<{ id: string; nameAr: string; nameEn: string }[]>([]);
   const [level, setLevel] = useState(String(settings?.shop['sales.defaultPriceLevelId'] ?? ''));
   const [mode, setMode] = useState<'percent' | 'margin'>('percent');
-  const [value, setValue] = useState('');
+  const [value, setValue] = useState(offer ? bps(offer.bps).replace('%', '') : '');
   const [rows, setRows] = useState<{ priceId: string; code: string; nameAr: string; oldE4: number; newE4: number }[] | null>(null);
   useEffect(() => void call<typeof levels>('priceLevels.list').then(setLevels), []);
-  if (!can('price.edit')) return null;
   const input = () => {
     const v = parseDecimal(value, 2);
     if (v === null) throw new Error(t('errors.invalid_input', { detail: value }));
     return { priceLevelId: level, mode, bps: Number(v) };
   };
+  const showPreview = () => act(async () => setRows(await call<NonNullable<typeof rows>>('reprice.preview', input())));
+  // Right after a rate change the new prices are worked out already; nothing changes until Apply.
+  useEffect(() => {
+    if (offer) void showPreview();
+  }, []);
+  if (!can('price.edit')) return null;
   return (
     <Section icon="tag" title={t('rates.reprice')} sub={t('rates.repriceHint')}>
+      {offer && <div className="mb-4" data-testid="reprice-offer"><Callout tone="amber" icon="tag">{t('rates.offer', { n: offer.n, pct: bps(offer.bps) })}</Callout></div>}
       <div className="grid grid-cols-[1fr_1.6fr_0.8fr_auto] items-end gap-3">
         <Field label={t('rates.level')}>
           <select className="input" value={level} onChange={(e) => setLevel(e.target.value)}>{levels.map((l) => <option key={l.id} value={l.id}>{fmt.lang === 'en' ? l.nameEn : l.nameAr}</option>)}</select>
@@ -148,7 +162,7 @@ function Reprice() {
         </div>
         <Field label={t('rates.value')}><input className="input num text-center" value={value} onChange={(e) => setValue(e.target.value)} placeholder={mode === 'percent' ? '8.7' : '25'} /></Field>
         <div className="flex gap-2">
-          <button className="btn" disabled={!value} onClick={() => void act(async () => setRows(await call<NonNullable<typeof rows>>('reprice.preview', input())))}><Icon name="search" />{t('rates.preview')}</button>
+          <button className="btn" disabled={!value} onClick={() => void showPreview()}><Icon name="search" />{t('rates.preview')}</button>
           <button
             className="btn btn-primary"
             disabled={!rows || rows.length === 0}
@@ -156,6 +170,7 @@ function Reprice() {
               void act(async () => {
                 const n = await withApproval((tok) => call<number>('reprice.apply', { input: input(), approvalToken: tok.approvalToken ?? null }));
                 setRows(null);
+                onDone();
                 return n;
               }, t('common.saved'))
             }

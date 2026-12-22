@@ -7,6 +7,7 @@ import { getPool } from '@/lib/db';
 import { shopSettings, stockList, type StockFilter } from '@/lib/queries';
 import { qty, usd } from '@/lib/format';
 import { Badge, Empty, PageTitle } from '@/components/ui';
+import { AsOf } from '@/components/as-of';
 
 /** Items and their stock: search (barcode, code, name) and the low / negative filters. */
 export default async function Stock({ searchParams }: { searchParams: Promise<{ q?: string; filter?: string }> }) {
@@ -23,6 +24,7 @@ export default async function Stock({ searchParams }: { searchParams: Promise<{ 
   const href = (f: StockFilter) => `/stock?${new URLSearchParams({ ...(q ? { q } : {}), ...(f !== 'all' ? { filter: f } : {}) }).toString()}`;
   return (
     <>
+      <AsOf />
       <PageTitle title={d.stock} sub={valueUsd !== null ? `${d.stockValue}: ${usd(valueUsd, s.sypUnit, lang)}` : undefined} actions={<Link href="/scan" className="btn btn-primary"><Icon name="scan" />{d.scan}</Link>} />
       <form className="mb-3 flex gap-2" action="/stock">
         {filter !== 'all' && <input type="hidden" name="filter" value={filter} />}

@@ -5,8 +5,8 @@
  * balances, year-end closing and the lock date.
  */
 import { z } from 'zod';
-import { and, eq, isNull, sql } from 'drizzle-orm';
-import { accounts, cashBoxes } from '@azizpos/db/sqlite';
+import { and, asc, eq, isNull, sql } from 'drizzle-orm';
+import { accounts, cashBoxes, documentLines, documentPayments, documents, journalEntries, journalLines } from '@azizpos/db/sqlite';
 import {
   postCashTransfer,
   postCurrencyExchange,
@@ -15,8 +15,10 @@ import {
   postOpeningBalances,
   postPartySettlement,
   postRevaluation,
+  postReversal,
   postYearEndClosing,
   type AccountRole,
+  type JournalLine,
   type RevaluationTarget,
   usdEquivalent,
 } from '@azizpos/core';
@@ -24,6 +26,8 @@ import type { AppContext, Approval } from './context';
 import { AppError, assert } from './errors';
 import { cashBoxBalance } from './accounts';
 import { balancesFor } from './parties';
+import { documentRows, withPaid } from './documents';
+import { isReversible, REVERSIBLE_TYPES, type RecentVoucher } from '../../shared/documents';
 import { persistPosted } from './posting';
 import { requireRate } from './rates';
 import { setShopSetting } from './settings';
@@ -238,6 +242,86 @@ export function postOpeningBalancesDocument(ctx: AppContext, raw: unknown) {
     const posted = persistPosted(ctx, { type: 'opening_balances', header: { currency: 'USD', rateE4: rate, notes: input.notes ?? null }, journal });
     ctx.audit('voucher.opening_balances', { entity: 'documents', entityId: posted.id, details: { lines: input.lines.length } });
     return posted;
+  });
+}
+
+/* ---------------- Reversal ---------------- */
+
+export const reversalInput = z.object({ id: z.string().min(1), reason: z.string().trim().min(2).max(500) });
+
+/**
+ * Undo a wrong voucher with an opposite one (DECISIONS T84): same type, same accounts, party and cash
+ * boxes, every amount negated at the rate it was posted with. The first voucher stays as it is (posted
+ * history is insert-only); the new one points to it, so a voucher is reversed once and a reversal never.
+ * Whoever may post a manual entry may do this, or a manager approves it.
+ */
+export function reverseVoucher(ctx: AppContext, raw: unknown, approval?: Approval | null) {
+  const input = reversalInput.parse(raw);
+  const doc = ctx.db.select().from(documents).where(eq(documents.id, input.id)).get();
+  assert(doc && doc.status === 'posted', 'errors.not_found');
+  assert(isReversible(doc.type) && !doc.originalDocumentId, 'errors.not_reversible');
+  ctx.require('journal.post', approval);
+  const before = ctx.db.select({ number: documents.number }).from(documents).where(and(eq(documents.originalDocumentId, doc.id), eq(documents.status, 'posted'))).get();
+  if (before) throw new AppError('errors.already_reversed', { number: before.number ?? '' });
+
+  const lines = ctx.db.select().from(documentLines).where(eq(documentLines.documentId, doc.id)).orderBy(asc(documentLines.lineNo)).all();
+  const pays = ctx.db.select().from(documentPayments).where(eq(documentPayments.documentId, doc.id)).all();
+  const entries = ctx.db
+    .select({ l: journalLines, role: accounts.role })
+    .from(journalLines)
+    .innerJoin(journalEntries, eq(journalEntries.id, journalLines.entryId))
+    .innerJoin(accounts, eq(accounts.id, journalLines.accountId))
+    .where(eq(journalEntries.documentId, doc.id))
+    .orderBy(asc(journalLines.lineNo))
+    .all();
+  const journal = postReversal(
+    entries.map(({ l, role }): JournalLine => ({ role: (role as AccountRole | null) ?? 'expense', accountId: l.accountId, cashBoxId: l.cashBoxId, partyId: l.partyId, currency: l.currency, amount: l.amount, rate: l.rateE4, usd: l.usd, memo: null })),
+  );
+  // On a statement the line reads "↩ T1-2026-000003 — the reason".
+  const memo = `↩ ${doc.number ?? ''} — ${input.reason}`;
+  const gain = doc.data?.['exchangeGainUsd'];
+  return ctx.repo.tx(() => {
+    const posted = persistPosted(ctx, {
+      type: doc.type,
+      header: {
+        partyId: doc.partyId,
+        cashBoxId: doc.cashBoxId,
+        toCashBoxId: doc.toCashBoxId,
+        originalDocumentId: doc.id,
+        currency: doc.currency,
+        rateE4: doc.rateE4,
+        total: -doc.total || 0,
+        totalUsd: -doc.totalUsd || 0,
+        notes: input.reason,
+        data: { ...(doc.data ?? {}), ...(typeof gain === 'number' ? { exchangeGainUsd: -gain || 0 } : {}), reversal: true },
+      },
+      lines: lines.map((l) => ({ accountId: l.accountId, partyId: l.partyId, currency: l.currency, amount: -l.amount || 0, notes: l.notes })),
+      payments: pays.map((p) => ({ kind: p.kind, cashBoxId: p.cashBoxId, currency: p.currency, amount: -p.amount || 0, rateE4: p.rateE4, usd: -p.usd || 0 })),
+      journal,
+      memo,
+    });
+    ctx.audit('voucher.reverse', { entity: 'documents', entityId: posted.id, approval: approval ?? null, details: { originalId: doc.id, number: doc.number, type: doc.type, reason: input.reason } });
+    return posted;
+  });
+}
+
+/** The newest vouchers, for the list under the voucher forms: open one to see it or undo it. */
+export function recentVouchers(ctx: AppContext, limit = 30): RecentVoucher[] {
+  ctx.requireSession();
+  if (!ctx.can('voucher.post') && !ctx.can('journal.post')) ctx.require('reports.view');
+  const rows = documentRows(ctx, { types: REVERSIBLE_TYPES, limit });
+  const about = ctx.sqlite.prepare(
+    `SELECT GROUP_CONCAT(label, '، ') AS label FROM (SELECT DISTINCT a.name_ar AS label FROM document_lines dl JOIN accounts a ON a.id = dl.account_id WHERE dl.document_id = ?)`,
+  );
+  const boxes = ctx.sqlite.prepare(`SELECT f.name_ar AS f, t.name_ar AS t FROM documents d LEFT JOIN cash_boxes f ON f.id = d.cash_box_id LEFT JOIN cash_boxes t ON t.id = d.to_cash_box_id WHERE d.id = ?`);
+  const notes = ctx.sqlite.prepare(`SELECT COALESCE(d.notes, (SELECT dl.notes FROM document_lines dl WHERE dl.document_id = d.id AND dl.notes IS NOT NULL ORDER BY dl.line_no LIMIT 1)) AS n FROM documents d WHERE d.id = ?`);
+  return withPaid(ctx, rows).map((r) => {
+    const b = r.type === 'cash_transfer' || r.type === 'currency_exchange' ? (boxes.get(r.id) as { f: string | null; t: string | null }) : null;
+    return {
+      ...r,
+      about: r.party?.nameAr ?? (b ? [b.f, b.t].filter(Boolean).join(' ← ') : ((about.get(r.id) as { label: string | null }).label ?? '')),
+      notes: (notes.get(r.id) as { n: string | null }).n,
+    };
   });
 }
 

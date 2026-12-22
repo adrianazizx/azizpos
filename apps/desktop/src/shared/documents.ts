@@ -96,11 +96,17 @@ export interface DocumentDetail {
   readonly notes: string | null;
   /** A purchase: the number on the supplier's own invoice, as typed when it was entered. */
   readonly supplierInvoiceNo: string | null;
-  /** For a return: the invoice it returns. */
+  /** For a return: the invoice it returns. For the reversal of a voucher: the voucher it undoes. */
   readonly original: DocumentRef | null;
-  /** For an invoice: the returns posted against it. */
+  /** For an invoice: the returns posted against it. For a voucher: the one that reversed it. */
   readonly returns: DocumentRef[];
+  /** A voucher that can still be undone with an opposite one (DECISIONS T84). */
+  readonly reversible: boolean;
 }
+
+/** Vouchers a mistake can be undone on. Sales and purchases have returns instead. */
+export const REVERSIBLE_TYPES = ['receipt_voucher', 'payment_voucher', 'expense_voucher', 'cash_transfer', 'currency_exchange', 'journal_voucher', 'opening_balances'] as const;
+export const isReversible = (type: string): boolean => (REVERSIBLE_TYPES as readonly string[]).includes(type);
 
 /**
  * How a document was settled when it was posted: all in cash ('paid'), part cash and part on the
@@ -161,4 +167,10 @@ export interface DocumentListResult {
   readonly truncated: boolean;
   /** Over every matching document, not only the rows returned. */
   readonly totals: DocumentListTotals;
+}
+
+/** One row of the recent vouchers list: who or what it was for, and what was written on it. */
+export interface RecentVoucher extends DocumentListRow {
+  readonly about: string;
+  readonly notes: string | null;
 }
