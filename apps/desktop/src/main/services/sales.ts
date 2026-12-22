@@ -6,14 +6,15 @@
  * Prices are always computed HERE from the catalog and the current rate; the screen sends
  * only items, units, quantities and discounts.
  */
-import { and, desc, eq, inArray } from 'drizzle-orm';
-import { documentLines, documentPayments, documents, drafts, itemUnits, items } from '@azizpos/db/sqlite';
+import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
+import { documentLines, documentPayments, documents, drafts, itemUnits, items, parties } from '@azizpos/db/sqlite';
 import {
   BPS,
   cashRound,
   computeInvoice,
   convert,
   issueForSale,
+  normalizeArabic,
   postSale,
   receiveForReturn,
   sellingUnitPrice,
@@ -26,9 +27,11 @@ import {
   type Currency,
 } from '@azizpos/core';
 import { cartSchema, paymentSchema, returnSchema, type Cart, type Payment } from '../../shared/sales';
+import type { DocumentListRow } from '../../shared/documents';
 import type { AppContext, Approval } from './context';
 import { AppError, assert } from './errors';
-import { findPrice, stockOnHand } from './catalog';
+import { findPrice, searchItems, stockOnHand } from './catalog';
+import { documentRows, withPaid } from './documents';
 import { customerDebtUsd } from './parties';
 import { checkLinePrices } from './costs';
 import { persistPosted, getCostState } from './posting';
@@ -355,7 +358,7 @@ export function parkCart(ctx: AppContext, rawCart: unknown, label?: string | nul
     ctx.db
       .insert(drafts)
       .values({ id, type: 'sales_invoice', userId: session.userId, label: label ?? null, data, createdAt: now, updatedAt: now })
-      .onConflictDoUpdate({ target: drafts.id, set: { data, label: label ?? null, updatedAt: now } })
+      .onConflictDoUpdate({ target: drafts.id, set: { data, ...(label ? { label } : {}), updatedAt: now } })
       .run();
     clearCurrent(ctx, 'sale');
   });
@@ -384,6 +387,7 @@ export function currentCart(ctx: AppContext): { cart: Cart; savedRateE4: number 
 }
 
 export function listParked(ctx: AppContext) {
+  const partyName = (id: string | null | undefined) => (id ? (ctx.repo.getById('parties', id)?.nameAr ?? null) : null);
   return ctx.db
     .select()
     .from(drafts)
@@ -392,7 +396,7 @@ export function listParked(ctx: AppContext) {
     .all()
     .map((d) => {
       const data = d.data as { cart: Cart; rateE4: number };
-      return { id: d.id, label: d.label, userId: d.userId, updatedAt: d.updatedAt, lineCount: data.cart.lines.length, currency: data.cart.currency };
+      return { id: d.id, label: d.label, userId: d.userId, updatedAt: d.updatedAt, lineCount: data.cart.lines.length, currency: data.cart.currency, partyName: partyName(data.cart.partyId) };
     });
 }
 
@@ -460,6 +464,44 @@ export function findInvoice(ctx: AppContext, idOrNumber: string) {
       };
     }),
   };
+}
+
+const RETURNABLE_SHOWN = 30;
+
+/**
+ * Invoices to return from (DECISIONS T89): the newest ones, or those matching what the customer remembers —
+ * the end of the number ("3" finds …000003), their name or phone, or an item that is on it (scanned or typed).
+ */
+export function searchInvoices(ctx: AppContext, query: string): DocumentListRow[] {
+  ctx.requireSession();
+  if (!ctx.can('sale.create') && !ctx.can('sale.return')) ctx.require('reports.view');
+  const q = normalizeArabic(query).trim();
+  const rows = (where: { ids?: readonly string[] }) => withPaid(ctx, documentRows(ctx, { types: ['sales_invoice'], limit: RETURNABLE_SHOWN, ...where }));
+  if (!q) return rows({});
+  const ids = new Set<string>();
+  const add = (sqlText: string, args: readonly string[]) => {
+    const r = ctx.sqlite.prepare(`SELECT d.id AS id FROM documents d ${sqlText} ORDER BY d.doc_date DESC LIMIT ${RETURNABLE_SHOWN}`).all(...args) as { id: string }[];
+    for (const x of r) ids.add(x.id);
+  };
+  const posted = `d.type = 'sales_invoice' AND d.status = 'posted'`;
+  const marks = (n: number) => Array.from({ length: n }, () => '?').join(', ');
+  const digits = q.replace(/\D/g, '');
+  if (/^\d{1,6}$/.test(q)) add(`WHERE ${posted} AND d.number LIKE ?`, [`%-${q.padStart(6, '0')}`]);
+  else if (q.includes('-')) add(`WHERE ${posted} AND d.number LIKE ?`, [`%${q.toUpperCase().replace(/[%_]/g, '')}%`]);
+  const people = ctx.db
+    .select()
+    .from(parties)
+    .where(isNull(parties.deletedAt))
+    .all()
+    .filter((p) => normalizeArabic(`${p.code} ${p.nameAr} ${p.nameEn ?? ''}`).includes(q) || (digits.length >= 3 && normalizeArabic(p.phone ?? '').replace(/\D/g, '').includes(digits)))
+    .slice(0, 50)
+    .map((p) => p.id);
+  if (people.length) add(`WHERE ${posted} AND d.party_id IN (${marks(people.length)})`, people);
+  if (q.length >= 2) {
+    const itemIds = searchItems(ctx, { query, limit: 20, includeInactive: true }).map((i) => i.id);
+    if (itemIds.length) add(`WHERE ${posted} AND EXISTS (SELECT 1 FROM document_lines dl WHERE dl.document_id = d.id AND dl.item_id IN (${marks(itemIds.length)}))`, itemIds);
+  }
+  return rows({ ids: [...ids] });
 }
 
 /** An amount in another currency, valued at the given rate (sign kept). */

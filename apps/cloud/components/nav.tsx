@@ -23,6 +23,7 @@ const isActive = (path: string, href: string) => (href === '/' ? path === '/' : 
 function section(path: string): string {
   if (path.startsWith('/items/')) return '/stock';
   if (path.startsWith('/parties/')) return '/debts';
+  if (path.startsWith('/invoices/')) return '/sales';
   return path;
 }
 

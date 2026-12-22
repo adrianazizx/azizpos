@@ -25,6 +25,9 @@ export const pct = (bps: number) => `${formatScaled(BigInt(bps) / 10n, 1)}%`;
 const locale = (lang: Lang) => (lang === 'ar' ? 'ar-SY-u-nu-latn' : 'en-GB');
 
 export const dateTime = (t: number, lang: Lang) => new Date(t).toLocaleString(locale(lang), { timeZone: SHOP_TZ, dateStyle: 'short', timeStyle: 'short' });
+export const time = (t: number, lang: Lang) => new Date(t).toLocaleTimeString(locale(lang), { timeZone: SHOP_TZ, timeStyle: 'short' });
+/** The shop's calendar day of a moment, "YYYY-MM-DD". */
+export const dayKey = (t: number) => new Intl.DateTimeFormat('en-CA', { timeZone: SHOP_TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(t));
 export const date = (t: number, lang: Lang) => new Date(t).toLocaleDateString(locale(lang), { timeZone: SHOP_TZ, day: 'numeric', month: 'short', year: 'numeric' });
 
 /** "YYYY-MM-DD" from the database as a short and a long label. */

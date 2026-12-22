@@ -182,7 +182,7 @@ export interface ShiftReportData {
   readonly creditSalesUsd: number;
   readonly discountsUsd: number;
   readonly documents: readonly { readonly label: string; readonly count: number; readonly totalUsd: number }[];
-  readonly cash: readonly { readonly currency: 'USD' | 'SYP'; readonly opening: number; readonly movement: number; readonly expected: number; readonly counted: number | null; readonly variance: number | null }[];
+  readonly cash: readonly { readonly currency: 'USD' | 'SYP'; readonly opening: number; /** Null: hidden from a cashier who has not counted yet (T83). */ readonly movement: number | null; readonly expected: number | null; readonly counted: number | null; readonly variance: number | null }[];
   readonly labels: Readonly<Record<string, string>>;
 }
 

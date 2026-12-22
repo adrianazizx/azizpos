@@ -10,9 +10,10 @@ import {
   rate as fmtRate,
   unitPrice,
 } from '../lib/format';
-import { Badge, Callout, Dialog, useAction, useErrorText } from '../components/ui';
+import { Badge, Callout, Dialog, Field, useAction, useErrorText, useWithApproval } from '../components/ui';
 import { Icon } from '../components/icons';
-import type { DocumentDetail, DocumentRef } from '../../../shared/documents';
+import { ReturnDialog } from './ReturnDialog';
+import { isReversible, type DocumentDetail, type DocumentRef } from '../../../shared/documents';
 
 /** Documents the receipt printer can reprint. */
 const PRINTABLE = new Set(['sales_invoice', 'sales_return']);
@@ -23,21 +24,30 @@ const PRINTABLE = new Set(['sales_invoice', 'sales_return']);
  * With `onOpenParty`, the customer's name opens their page (the host closes this dialog first).
  * A purchase also shows the supplier's invoice number and, with `cost.view`, what each line cost
  * in dollars (T68); `highlightItemId` marks the lines of the item it was opened from.
+ * From here a sales invoice can be returned (T89) and a voucher undone with an opposite one (T84);
+ * `onChanged` tells the list underneath that something was posted.
  */
 export function DocumentDialog({
   documentId,
   onClose,
   onOpenParty,
   highlightItemId,
+  onChanged,
 }: {
   documentId: string;
   onClose: () => void;
   onOpenParty?: (partyId: string) => void;
   highlightItemId?: string | null;
+  onChanged?: () => void;
 }) {
   const { t } = useTranslation();
-  const { fmt } = useApp();
+  const { fmt, can, shift } = useApp();
   const act = useAction();
+  const withApproval = useWithApproval();
+  const [returning, setReturning] = useState(false);
+  const [reason, setReason] = useState<string | null>(null);
+  /** Bumped after posting, to read the document again. */
+  const [version, setVersion] = useState(0);
   const errorText = useErrorText();
   const [trail, setTrail] = useState<string[]>([documentId]);
   const id = trail[trail.length - 1] as string;
@@ -55,7 +65,7 @@ export function DocumentDialog({
     return () => {
       live = false;
     };
-  }, [id, errorText]);
+  }, [id, errorText, version]);
   const current = loaded?.id === id ? loaded : null;
   const doc = current?.doc ?? null;
   const hasDiscount = !!doc?.itemLines.some((l) => l.lineDiscount !== 0);
@@ -73,6 +83,21 @@ export function DocumentDialog({
   const m = (minor: number, currency = doc?.currency ?? 'USD') => money({ currency, minor }, fmt);
   const typeName = (type: string) => t(`documents.types.${type}`, { defaultValue: type });
   const open = (r: DocumentRef) => setTrail([...trail, r.id]);
+  const changed = () => {
+    setVersion((v) => v + 1);
+    onChanged?.();
+  };
+  const voucher = !!doc && isReversible(doc.type);
+  const canReturn = doc?.type === 'sales_invoice' && (can('sale.create') || can('sale.return')) && doc.itemLines.some((l) => l.returnedQtyE3 < l.qtyE3);
+  const canReverse = !!doc?.reversible && (can('voucher.post') || can('journal.post'));
+  const reverse = () =>
+    act(async () => {
+      if (!doc || !reason || reason.trim().length < 2) return;
+      const r = await withApproval((tok) => call<{ id: string }>('vouchers.reverse', { input: { id: doc.id, reason: reason.trim() }, approvalToken: tok.approvalToken ?? null }));
+      setReason(null);
+      changed();
+      setTrail([...trail, r.id]);
+    }, t('documents.view.reversed'));
   const linkTo = (r: DocumentRef) => (
     <button
       key={r.id}
@@ -143,6 +168,18 @@ export function DocumentDialog({
               {t('common.back')}
             </button>
           )}
+          {canReverse && (
+            <button className="btn text-red-700 hover:!bg-red-50" onClick={() => setReason('')}>
+              <Icon name="undo" />
+              {t('documents.view.reverse')}
+            </button>
+          )}
+          {canReturn && (
+            <button className="btn" disabled={!shift} title={shift ? undefined : t('errors.no_open_shift')} onClick={() => setReturning(true)}>
+              <Icon name="undo" />
+              {t('documents.view.makeReturn')}
+            </button>
+          )}
           <button className="btn" onClick={onClose}>
             {t('common.close')}
           </button>
@@ -173,13 +210,13 @@ export function DocumentDialog({
             <Callout tone="blue" icon="undo">
               {doc.original && (
                 <span>
-                  {t('documents.view.returnOf')} {typeName(doc.original.type)}{' '}
+                  {t(voucher ? 'documents.view.reversalOf' : 'documents.view.returnOf')} {typeName(doc.original.type)}{' '}
                   {linkTo(doc.original)}
                 </span>
               )}
               {doc.returns.length > 0 && (
                 <span className="flex flex-wrap items-center gap-x-3">
-                  {t('documents.view.returns')}: {doc.returns.map(linkTo)}
+                  {t(voucher ? 'documents.view.reversedBy' : 'documents.view.returns')}: {doc.returns.map(linkTo)}
                 </span>
               )}
             </Callout>
@@ -363,6 +400,25 @@ export function DocumentDialog({
             </div>
           </div>
         </div>
+      )}
+      {returning && doc && <ReturnDialog invoiceId={doc.id} onClose={() => setReturning(false)} onPosted={changed} />}
+      {reason !== null && doc && (
+        <Dialog
+          title={t('documents.view.reverseTitle', { type: typeName(doc.type), number: doc.number ?? '' })}
+          icon="undo"
+          onClose={() => setReason(null)}
+          footer={
+            <>
+              <button className="btn" onClick={() => setReason(null)}>{t('common.cancel')}</button>
+              <button className="btn btn-danger" disabled={reason.trim().length < 2} onClick={() => void reverse()}>{t('documents.view.reverse')}</button>
+            </>
+          }
+        >
+          <p className="mb-3 text-[13.5px] leading-relaxed text-ink-700">{t('documents.view.reverseBody')}</p>
+          <Field label={t('common.reason')}>
+            <input className="input" autoFocus maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void reverse()} />
+          </Field>
+        </Dialog>
       )}
     </Dialog>
   );

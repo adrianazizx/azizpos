@@ -65,6 +65,28 @@ _A new session resumes from this file. Keep it current._
   at that point (two branches both picked T44 once).
 
 ## Done since the last status
+- **The mistakes of an ordinary day (2026-12-22)**, DECISIONS T81–T90, branch `daily-use-fixes`. A hands-on review of
+  the till and the cloud (every role, a cut connection, a second till) ranked eleven ways an ordinary slip recorded
+  wrong money or lost work; the automated tests all passed and covered none of them. All eleven are fixed, with the
+  improvements the review listed per role: scans always reach the invoice (never a money box), "on account" pays
+  nothing by default, 1.5 stays 1.5, a parked invoice no longer costs the open one, costs cannot be forgotten, a
+  shift closes only after count and comparison, vouchers can be undone, a stocktake is kept and counted by scanner,
+  a disconnected till can reconnect, the cloud dates its numbers, and the owner's phone shows invoices, cash and
+  shift differences. No migration and no new permission.
+  Tests: `scan-burst.test.ts` (scanner or person), `daily-use.test.ts` (undoing each kind of voucher brings the books
+  back exactly across rate changes; stocktake through a power cut with a sale in between; blind count; invoice search;
+  approvers; checklist), `cloud-rejoin.test.ts` (Postgres: disconnect, sell, reconnect, upload once),
+  `cloud-dashboard.test.ts` (day, invoice, cash and shifts equal the till's; stale prices), `freshness.test.ts`, core
+  tests for `postReversal` and WhatsApp numbers, new `e2e/daily-use.spec.ts` (each mistake through the UI, scanner
+  imitated at 3 ms per key) and the dashboard's browser test (day → invoice → cash; no page wider than a phone).
+  Also found and fixed on the way: a window opened right after another closed could lose its cursor to the search box.
+  Verified on the developer Mac 2026-12-22: `pnpm check` green (176 package tests, 150 desktop tests with Postgres),
+  `http-sync` against a running cloud build, 18 till and 2 dashboard browser tests, the speed gate on 500,000 lines, and
+  the changed flows by hand in the built till and on a phone-sized dashboard.
+  Not verified: a real scanner's key timing (see PILOT_CHECKLIST), a real drawer, WhatsApp on the shop PC, the pages on
+  the production domain (after merge).
+  Left out on purpose: receipts, expenses and invoices still each start at 000001 (the spec's numbering per type; the
+  type is always printed beside the number), and the rate is still set on a till only, not from the phone.
 - **Below cost at the listed price is flagged too (2026-12-22)**, DECISIONS T80, branch `below-cost-warning`. The owner
   sold «خلاط كهربائي» (A002) at its listed $75 (11,625 SYP at 155) with no warning. Cause: the Sale screen checked
   only lines with a price or discount set by hand (T62); the amber price on the other line meant "typed by hand", not
@@ -276,7 +298,8 @@ _A new session resumes from this file. Keep it current._
   `test/drafts.test.ts`, `e2e/sharp-edges.spec.ts` (screenshots in `test-results/edges/`). Verified after merging
   `main` (item cost, PR #5): `pnpm check` green (141 package tests, 89 desktop tests + 3 env-gated skips), all 5
   Playwright specs green.
-  Next rounds proposed to the owner: B faster till (quick-item tiles, parked count, touch-friendly line actions,
+  (Mostly done by T81–T90, 2026-12-22; still open: touch-friendly line actions, F1 cheat sheet, Ctrl+K palette, display size,
+  cash count by note.) Next rounds proposed to the owner: B faster till (quick-item tiles, parked count, touch-friendly line actions,
   credit visible in Payment, F1 cheat sheet), C simpler back office (receive/pay from the customer list, short new-item
   form, clearer purchase payment, one sub-navigation pattern, catalog filters), D owner surfaces ("Today" home, Ctrl+K
   palette, lock/switch user, display size, cash count by note).

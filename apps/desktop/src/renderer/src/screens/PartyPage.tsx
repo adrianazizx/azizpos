@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { normalizeArabic } from '@azizpos/core';
+import { normalizeArabic, whatsappLink, whatsappNumber } from '@azizpos/core';
 import { call } from '../api';
 import { useApp } from '../state';
 import { date, money, qty as fmtQty } from '../lib/format';
-import { Badge, Callout, Empty, SearchInput, SortTh, Stat, Tabs, initials, sortRows, useErrorText, useToast, type SortState } from '../components/ui';
+import { Badge, Callout, Empty, SearchInput, SortTh, Stat, Tabs, initials, sortRows, useAction, useErrorText, useToast, type SortState } from '../components/ui';
 import { Icon } from '../components/icons';
 import { partyBalance } from '../components/pickers';
 import { SettlementDialog } from '../components/settlement';
@@ -21,7 +21,8 @@ type Tab = 'invoices' | 'items' | 'payments' | 'statement';
  */
 export function PartyPage({ partyId, backTo, onBack }: { partyId: string; backTo: string; onBack: () => void }) {
   const { t } = useTranslation();
-  const { fmt, can } = useApp();
+  const { fmt, can, settings } = useApp();
+  const act = useAction();
   const toast = useToast();
   const errorText = useErrorText();
   const [data, setData] = useState<PartyOverview | null>(null);
@@ -70,6 +71,25 @@ export function PartyPage({ partyId, backTo, onBack }: { partyId: string; backTo
       /* copying is a convenience */
     }
   };
+
+  /**
+   * The balance and the last movements as a WhatsApp message (T88). It opens WhatsApp in the browser with the
+   * text written; the person reads it there and presses send.
+   */
+  const sendWhatsapp = () =>
+    act(async () => {
+      const owed = (['USD', 'SYP'] as const).map((c) => ({ c, v: partyBalance(p, c) })).filter((x) => x.v !== 0);
+      const parts = [t('partyPage.waHello', { name: p.nameAr })];
+      const shop = String(settings?.shop['shop.nameAr'] ?? '');
+      if (owed.length === 0) parts.push(t('partyPage.waSettled', { shop }));
+      else parts.push(t(owed.every((x) => x.v < 0) ? 'partyPage.waWeOwe' : 'partyPage.waOwes', { shop, balance: owed.map((x) => money({ currency: x.c, minor: Math.abs(x.v) }, fmt)).join(' + ') }));
+      const main = owed[0]?.c ?? 'USD';
+      const st = await call<{ lines: { date: number; number: string | null; type: string | null; debit: number; credit: number }[] }>('parties.statement', { partyId: p.id, currency: main });
+      const last = st.lines.slice(-5);
+      if (last.length > 0) parts.push('', t('partyPage.waLast'), ...last.map((l) => `• ${date(l.date, fmt.lang)} ${l.type ? t(`documents.types.${l.type}`) : ''} ${l.number ?? ''}: ${l.debit ? '+' : '−'}${money({ currency: main, minor: l.debit || l.credit }, fmt)}`));
+      const link = whatsappLink(p.phone, parts.join('\n'));
+      if (link) window.open(link, '_blank', 'noopener');
+    });
 
   const balanceTile = (c: 'USD' | 'SYP') => {
     const v = partyBalance(p, c);
@@ -131,6 +151,7 @@ export function PartyPage({ partyId, backTo, onBack }: { partyId: string; backTo
           <div className="flex flex-wrap items-center gap-2">
             {canSettle && customer && <button className="btn btn-soft" onClick={() => setSettle('receipt')}><Icon name="arrowIn" />{t('settle.receive')}</button>}
             {canSettle && supplier && <button className="btn btn-soft" onClick={() => setSettle('payment')}><Icon name="arrowOut" />{t('settle.pay')}</button>}
+            {customer && <button className="btn" disabled={!whatsappNumber(p.phone)} title={whatsappNumber(p.phone) ? undefined : t('partyPage.waNoPhone')} onClick={() => void sendWhatsapp()}><Icon name="phone" />{t('partyPage.whatsapp')}</button>}
             {can('party.edit') && <button className="btn" onClick={() => setEditing(true)}><Icon name="edit" />{t('common.edit')}</button>}
           </div>
         </div>
@@ -176,7 +197,7 @@ export function PartyPage({ partyId, backTo, onBack }: { partyId: string; backTo
         {tab === 'statement' && <StatementPanel partyId={p.id} stamp={stamp} />}
       </div>
 
-      {openDoc && <DocumentDialog documentId={openDoc} onClose={() => setOpenDoc(null)} />}
+      {openDoc && <DocumentDialog documentId={openDoc} onClose={() => setOpenDoc(null)} onChanged={() => setStamp((n) => n + 1)} />}
       {editing && <PartyEditor party={p} defaultKind={customer ? 'customer' : 'supplier'} onClose={() => setEditing(false)} onSaved={() => { setEditing(false); setStamp((n) => n + 1); }} />}
       {settle && <SettlementDialog kind={settle} party={p} onClose={() => setSettle(null)} onPosted={() => { setSettle(null); setStamp((n) => n + 1); }} />}
     </div>

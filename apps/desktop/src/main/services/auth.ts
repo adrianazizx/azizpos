@@ -157,6 +157,20 @@ export function listLoginUsers(ctx: AppContext) {
     .map((u) => ({ username: u.username, displayName: u.displayName, hasPin: !!u.hasPin }));
 }
 
+/** Who can approve an action the current user may not do: other active users whose role has the permission. */
+export function listApprovers(ctx: AppContext, permission: Permission) {
+  const me = ctx.requireSession().userId;
+  return ctx.db
+    .select({ id: users.id, username: users.username, displayName: users.displayName, roleNameAr: roles.nameAr, roleNameEn: roles.nameEn, permissions: roles.permissions })
+    .from(users)
+    .innerJoin(roles, eq(roles.id, users.roleId))
+    .where(and(isNull(users.deletedAt), eq(users.active, true), isNull(roles.deletedAt)))
+    .orderBy(asc(users.displayName))
+    .all()
+    .filter((u) => u.id !== me && u.permissions.includes(permission))
+    .map(({ username, displayName, roleNameAr, roleNameEn }) => ({ username, displayName, roleNameAr, roleNameEn }));
+}
+
 export async function saveUser(ctx: AppContext, raw: unknown): Promise<string> {
   ctx.require('users.manage');
   const input = userInput.parse(raw);

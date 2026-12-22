@@ -17,7 +17,7 @@ import {
   users,
 } from '@azizpos/db/sqlite';
 import { cashRound, convert, costPerBaseUnit, normalizeArabic, type Currency, type Money } from '@azizpos/core';
-import type { DocumentDetail, DocumentListResult, DocumentListRow, DocumentPayStatus, DocumentRef } from '../../shared/documents';
+import { isReversible, type DocumentDetail, type DocumentListResult, type DocumentListRow, type DocumentPayStatus, type DocumentRef } from '../../shared/documents';
 import type { AppContext } from './context';
 import { AppError } from './errors';
 import { getShopSettings } from './settings';
@@ -106,12 +106,40 @@ export function documentDetail(ctx: AppContext, id: string): DocumentDetail {
     ? ctx.db.select().from(documents).where(eq(documents.id, doc.originalDocumentId)).get()
     : undefined;
 
+  // A manual entry, a transfer or an exchange has no document lines: its journal entry is what it did.
+  const entryLines =
+    lines.length === 0
+      ? (ctx.sqlite
+          .prepare(
+            `SELECT jl.id AS id, a.name_ar AS nameAr, a.name_en AS nameEn, cb.name_ar AS boxAr, cb.name_en AS boxEn, p.name_ar AS party, jl.currency AS currency, jl.amount AS amount, jl.memo AS memo
+               FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id JOIN accounts a ON a.id = jl.account_id
+               LEFT JOIN cash_boxes cb ON cb.id = jl.cash_box_id LEFT JOIN parties p ON p.id = jl.party_id
+              WHERE je.document_id = ? AND jl.amount <> 0 ORDER BY jl.line_no`,
+          )
+          .all(doc.id) as { id: string; nameAr: string; nameEn: string | null; boxAr: string | null; boxEn: string | null; party: string | null; currency: Currency; amount: number; memo: string | null }[])
+      : [];
+
   const other: 'USD' | 'SYP' = doc.currency === 'USD' ? 'SYP' : 'USD';
   const otherExact = convert({ currency: doc.currency, minor: doc.total }, other, doc.rateE4);
   const otherTotal =
     other === 'SYP'
       ? cashRound(otherExact, getShopSettings(ctx)['currency.cashRounding'], 'in')
       : otherExact;
+  const accountRowsOut = lines
+    .filter((l) => !l.itemId && (l.accountId || l.partyId) && l.amount !== 0)
+    .map((l) => {
+      const a = accountRows.find((x) => x.id === l.accountId);
+      const p = partyRows.find((x) => x.id === l.partyId);
+      return {
+        id: l.id,
+        accountNameAr: a?.nameAr ?? null,
+        accountNameEn: a?.nameEn ?? null,
+        partyName: p?.nameAr ?? null,
+        currency: l.currency,
+        amount: l.amount,
+        memo: l.notes,
+      };
+    });
 
   return {
     id: doc.id,
@@ -147,21 +175,9 @@ export function documentDetail(ctx: AppContext, id: string): DocumentDetail {
           cost: showCost ? { usd: l.costUsd, unitE4: costPerBaseUnit(l.costUsd, l.qtyE3)?.e4 ?? 0 } : null,
         };
       }),
-    accountLines: lines
-      .filter((l) => !l.itemId && (l.accountId || l.partyId) && l.amount !== 0)
-      .map((l) => {
-        const a = accountRows.find((x) => x.id === l.accountId);
-        const p = partyRows.find((x) => x.id === l.partyId);
-        return {
-          id: l.id,
-          accountNameAr: a?.nameAr ?? null,
-          accountNameEn: a?.nameEn ?? null,
-          partyName: p?.nameAr ?? null,
-          currency: l.currency,
-          amount: l.amount,
-          memo: l.notes,
-        };
-      }),
+    accountLines: accountRowsOut.length
+      ? accountRowsOut
+      : entryLines.map((l) => ({ id: l.id, accountNameAr: l.boxAr ?? l.nameAr, accountNameEn: l.boxEn ?? l.nameEn, partyName: l.party, currency: l.currency, amount: l.amount, memo: l.memo })),
     gross: doc.gross,
     discounts: doc.lineDiscounts + doc.invoiceDiscount,
     tax: doc.tax,
@@ -185,6 +201,7 @@ export function documentDetail(ctx: AppContext, id: string): DocumentDetail {
     supplierInvoiceNo: supplierNo === undefined || supplierNo === null || supplierNo === '' ? null : String(supplierNo),
     original: original ? ref(original) : null,
     returns: returnDocs.map(ref),
+    reversible: isReversible(doc.type) && !doc.originalDocumentId && returnDocs.length === 0,
   };
 }
 
@@ -242,7 +259,7 @@ interface RawRow {
 export type ListedDocument = Omit<DocumentListRow, 'paid'> & { readonly ledger: string | null };
 
 /** Posted documents of some types, newest first, with what was paid and left on account. */
-export function documentRows(ctx: AppContext, where: { types: readonly string[]; from?: number | null; to?: number | null; partyId?: string | null; onAccount?: boolean }): ListedDocument[] {
+export function documentRows(ctx: AppContext, where: { types: readonly string[]; from?: number | null; to?: number | null; partyId?: string | null; onAccount?: boolean; ids?: readonly string[]; limit?: number }): ListedDocument[] {
   const args: (string | number)[] = [...where.types];
   let filter = `d.status = 'posted' AND d.type IN (${where.types.map(() => '?').join(', ')})`;
   if (where.from !== null && where.from !== undefined) {
@@ -258,6 +275,12 @@ export function documentRows(ctx: AppContext, where: { types: readonly string[];
     args.push(where.partyId);
   }
   if (where.onAccount) filter += ' AND d.debt_amount <> 0';
+  if (where.ids) {
+    if (where.ids.length === 0) return [];
+    filter += ` AND d.id IN (${where.ids.map(() => '?').join(', ')})`;
+    args.push(...where.ids);
+  }
+  if (where.limit) args.push(where.limit);
   const rows = ctx.sqlite
     .prepare(
       `SELECT d.id AS id, d.type AS type, d.number AS number, d.doc_date AS date, d.currency AS currency, d.total AS total, d.total_usd AS totalUsd,
@@ -275,7 +298,7 @@ export function documentRows(ctx: AppContext, where: { types: readonly string[];
          LEFT JOIN (SELECT original_document_id AS oid, COUNT(*) AS n FROM documents
                      WHERE original_document_id IS NOT NULL AND status = 'posted' GROUP BY original_document_id) rc ON rc.oid = d.id
         WHERE ${filter}
-        ORDER BY d.doc_date DESC, d.rowid DESC`,
+        ORDER BY d.doc_date DESC, d.rowid DESC${where.limit ? ' LIMIT ?' : ''}`,
     )
     .all(...args) as RawRow[];
   return rows.map((r) => {

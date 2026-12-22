@@ -2,6 +2,7 @@
  * The sale screen (spec §8). Keyboard first:
  *   F2 search · F3 customer · F4 new customer · F5 park · F6 parked · F7 return · F8 invoice discount
  *   F9 quantity · F10 currency · F11 change price · F12 pay · ↑/↓ select line · + / − quantity · Del remove line
+ * Scans reach the invoice whatever has the focus, also while the payment window is open (useScanner, T81).
  * Prices and totals always come from the main process (sales.price), never from here.
  * Every priced line, at the listed price or a changed one, is checked against cost (sales.checkPrices, T62, T80).
  */
@@ -13,10 +14,13 @@ import { priceCheckKey as checkKey, priceCheckLines, type LinePriceCheck } from 
 import { call, ApiError } from '../api';
 import { useApp } from '../state';
 import { bps as fmtBps, money, qty as fmtQty, unitPrice, parseQty, parseUnitPrice, parseAmount, rate as fmtRate, dateTime, expiryText } from '../lib/format';
-import { Badge, Callout, Dialog, Empty, Field, Kbd, Segmented, currencyMark, initials, isDialogOpen, useAction, useConfirm, useErrorText, useToast, useWithApproval } from '../components/ui';
+import { Badge, Callout, Dialog, Empty, Field, Kbd, Segmented, currencyMark, initials, isDialogOpen, openDialogCount, useAction, useConfirm, useErrorText, useToast, useWithApproval } from '../components/ui';
 import { Icon, type IconName } from '../components/icons';
 import { ItemSearch, PartyPicker, cachedItem, itemDetail, useBalanceText, type ItemDetail, type PartyRow } from '../components/pickers';
+import { QtyInput } from '../components/qtyInput';
+import { QuickItemsBar, QuickItemsDialog, useQuickItems } from '../components/quickItems';
 import { scanFeedback } from '../lib/sound';
+import { useScanner } from '../lib/scanner';
 import { ExpiryBadge, SerialDialog, trackingStock, type BatchStock } from '../components/tracking';
 import { PaymentDialog } from './PaymentDialog';
 import { PriceDialog } from './PriceDialog';
@@ -105,11 +109,13 @@ export function Sale() {
   const [pricingError, setPricingError] = useState<string | null>(null);
   const [sel, setSel] = useState(0);
   const [party, setParty] = useState<PartyRow | null>(null);
-  const [dialog, setDialog] = useState<null | 'pay' | 'party' | 'newCustomer' | 'parked' | 'return' | 'qty' | 'discount' | 'lineDiscount' | 'price' | 'park' | 'recent' | 'serials'>(null);
+  const [dialog, setDialog] = useState<null | 'pay' | 'party' | 'newCustomer' | 'parked' | 'return' | 'qty' | 'discount' | 'lineDiscount' | 'price' | 'park' | 'recent' | 'serials' | 'quick'>(null);
   const [serialStock, setSerialStock] = useState<string[]>([]);
   const [levels, setLevels] = useState<{ id: string; nameAr: string; nameEn: string }[]>([]);
   const [units, setUnits] = useState<Record<string, ItemDetail['units']>>({});
   const searchRef = useRef<HTMLInputElement>(null);
+  const searchScan = useRef<((code: string) => void) | null>(null);
+  const quick = useQuickItems();
   const confirm = useConfirm();
   const [lastSale, setLastSale] = useState<LastSale | null>(null);
   const [openDoc, setOpenDoc] = useState<string | null>(null);
@@ -172,6 +178,11 @@ export function Sale() {
     [],
   );
 
+  // How many other invoices are waiting (the badge on Parked).
+  const [parkedCount, setParkedCount] = useState(0);
+  const countParked = useCallback(() => void call<{ id: string }[]>('sales.parked').then((l) => setParkedCount(l.filter((x) => x.id !== latestCart.current.draftId).length)).catch(() => undefined), []);
+  useEffect(countParked, [countParked, cart.draftId]);
+
   // Serial numbers in stock at this till, offered in the serial dialog.
   const serialItemId = dialog === 'serials' ? cart.lines[sel]?.itemId : undefined;
   useEffect(() => {
@@ -223,7 +234,8 @@ export function Sale() {
   }, [checkedKey]);
   const switchCurrency = (to: 'USD' | 'SYP') => setCart((c) => inCurrency(c, to, priced?.rateE4 ?? rate?.rateE4 ?? null));
 
-  const focusSearch = () => setTimeout(() => searchRef.current?.focus(), 0);
+  /** Back to the search box, unless another window opened in the meantime: it keeps its own cursor. */
+  const focusSearch = () => setTimeout(() => !isDialogOpen() && searchRef.current?.focus(), 0);
 
   // A scanned item: its line scrolls into view and flashes once; a sound if the till wants one.
   const rowRefs = useRef<(HTMLTableRowElement | null)[]>([]);
@@ -276,6 +288,36 @@ export function Sale() {
     });
   }, []);
 
+  // A scan while the payment window is open goes on the invoice, never into a money box (T81).
+  const payScans = useRef<Promise<void>>(Promise.resolve());
+  const scanWhilePaying = (code: string) => {
+    payScans.current = payScans.current.then(async () => {
+      const exact = await call<{ itemId: string; unitId: string }[]>('catalog.barcode', { code });
+      if (exact.length !== 1 || !exact[0]) {
+        scanFeedback('error', scanSetting);
+        return toast(t('scan.notFound', { code }), 'error');
+      }
+      await addItem(exact[0]);
+      toast(t('scan.added', { name: cachedItem(exact[0].itemId)?.nameAr ?? '' }), 'info');
+    }).catch((e: unknown) => toast(errText(e), 'error'));
+  };
+  useScanner({
+    mode: () => {
+      if (!shift) return 'native';
+      const open = openDialogCount();
+      if (document.querySelector('main.hidden')) return 'native'; // a customer's page lies over this screen
+      if (dialog === null) return open === 0 ? 'take' : 'block';
+      if (open > 1) return 'block'; // an approval or a question is on top
+      if (dialog === 'pay') return 'take';
+      return dialog === 'serials' || dialog === 'return' || dialog === 'quick' ? 'native' : 'block';
+    },
+    onScan: (code) => (dialog === 'pay' ? scanWhilePaying(code) : searchScan.current?.(code)),
+    onBlocked: () => {
+      scanFeedback('error', scanSetting);
+      toast(t('scan.finishFirst'), 'error');
+    },
+  });
+
   const updateLine = (i: number, patch: Partial<CartLine>) => setCart((c) => ({ ...c, lines: c.lines.map((l, j) => (j === i ? { ...l, ...patch } : l)) }));
   const removeLine = (i: number) => {
     setCart((c) => ({ ...c, lines: c.lines.filter((_, j) => j !== i) }));
@@ -303,6 +345,11 @@ export function Sale() {
   const missingSerials = priced?.lines.find((p) => p.trackSerials && p.serials.length * 1000 !== p.baseQtyE3) ?? null;
   const unpriced = priced?.lines.find((p) => p.noPrice) ?? null;
   const canPay = cart.lines.length > 0 && !!priced && !pricingError && !missingSerials && !unpriced;
+  // A scan during payment can add an item that cannot be paid yet: back to the invoice, which says why.
+  const cannotPay = !!pricingError || !!missingSerials || !!unpriced;
+  useEffect(() => {
+    if (dialog === 'pay' && cannotPay) setDialog(null);
+  }, [dialog, cannotPay]);
   const canAddCustomer = can('party.create') || can('party.edit');
   const setCustomer = (p: PartyRow | null) => {
     setParty(p);
@@ -383,6 +430,10 @@ export function Sale() {
   // Below cost is a warning, never a block (T62): the note names the items, the owner also sees by how much.
   const belowNames = [...new Set(L.filter(below).map(name))];
   const firstBelow = L.find(below);
+  // More on the invoice than the shop has: said on the line, never a block (selling below zero is a setting).
+  const needOf = new Map<string, number>();
+  for (const p of L) needOf.set(p.itemId, (needOf.get(p.itemId) ?? 0) + p.baseQtyE3);
+  const beyondStock = (p: PricedLine) => (needOf.get(p.itemId) ?? 0) > p.stockQtyE3;
   const discounts = priced ? priced.totals.lineDiscounts.minor + priced.totals.invoiceDiscount.minor : 0;
 
   return (
@@ -391,7 +442,7 @@ export function Sale() {
       <section className="flex min-w-0 flex-1 flex-col gap-3">
         <div className="flex items-center gap-2">
           <div className="min-w-0 flex-1">
-            <ItemSearch inputRef={searchRef} autoFocus size="lg" shortcut="F2" placeholder={t('sale.scan')} onPick={(h) => void act(() => addItem(h))} onNotFound={() => scanFeedback('error', scanSetting)} priceLevelId={cart.priceLevelId ?? null} />
+            <ItemSearch inputRef={searchRef} scanRef={searchScan} autoFocus size="lg" shortcut="F2" placeholder={t('sale.scan')} onPick={(h) => void act(() => addItem(h))} onNotFound={() => scanFeedback('error', scanSetting)} priceLevelId={cart.priceLevelId ?? null} />
           </div>
           <Segmented
             size="lg"
@@ -401,6 +452,8 @@ export function Sale() {
             options={[['USD', <><span className="num">$</span><span className="text-xs font-medium text-ink-400">{t('common.usd')}</span></>], ['SYP', <><span>{currencyMark('SYP')}</span>{fmt.lang !== 'en' && <span className="text-xs font-medium text-ink-400">{t('common.syp')}</span>}</>]]}
           />
         </div>
+
+        <QuickItemsBar items={quick.items} onEdit={() => setDialog('quick')} onPick={(itemId) => { void act(() => addItem({ itemId })); focusSearch(); }} />
 
         <div className="card-flush flex min-h-0 flex-1 flex-col">
           {cart.lines.length === 0 ? (
@@ -412,6 +465,7 @@ export function Sale() {
                 action={
                   <div className="flex flex-wrap justify-center gap-x-4 gap-y-2 text-xs text-ink-500">
                     {[['F3', t('sale.customer')], ...(canAddCustomer ? [['F4', t('sale.newCustomer')]] : []), ['F6', t('sale.parked')], ['F7', t('sale.returns')], ['F10', t('sale.currency')]].map(([k, l]) => <span key={k} className="flex items-center gap-1.5"><Kbd>{k}</Kbd>{l}</span>)}
+                    {quick.items.length === 0 && can('catalog.edit') && <button className="basis-full font-semibold text-brand-700 hover:underline" onClick={() => setDialog('quick')}>{t('quick.addFirst')}</button>}
                   </div>
                 }
               />
@@ -447,7 +501,7 @@ export function Sale() {
                           <div className="flex min-w-0 items-center gap-2">
                             <bdi className="truncate text-[14px] font-semibold text-ink-900">{known ? name(known) : '…'}</bdi>
                             {!active && us.length > 1 && <span className="shrink-0 text-xs text-ink-500">{unitName(us.find((u) => u.id === cl.unitId) ?? us[0]!)}</span>}
-                            {!active && p && p.stockQtyE3 < 0 && <span className="num shrink-0 rounded bg-red-50 px-1 text-[11px] font-semibold text-red-600">{fmtQty(p.stockQtyE3, fmt)}</span>}
+                            {p && beyondStock(p) && <span className="shrink-0 rounded bg-amber-50 px-1.5 text-[11px] font-semibold text-amber-800" title={t('sale.beyondStockHint')}>{t('sale.beyondStock', { qty: fmtQty(p.stockQtyE3, fmt) })}</span>}
                             {!active && p?.trackBatches && <span className="shrink-0"><ExpiryBadge expiryDate={p.expiryDate} compact /></span>}
                             {!active && p?.trackSerials && p.serials.length * 1000 !== p.baseQtyE3 && <span className="num shrink-0 rounded bg-amber-50 px-1.5 text-[11px] font-semibold text-amber-800"><Icon name="hash" className="inline size-3" /> {t('track.count', { got: p.serials.length, need: fmtQty(p.baseQtyE3) })}</span>}
                           </div>
@@ -490,7 +544,7 @@ export function Sale() {
                         <td>
                           <div className="mx-auto flex w-28 items-center rounded-lg border border-ink-200 bg-white" onClick={(e) => e.stopPropagation()}>
                             <button className="grid h-7 w-8 place-items-center text-ink-500 hover:text-ink-900 disabled:opacity-30" disabled={cl.qtyE3 <= 1000} onClick={() => stepQty(i, -1000)} aria-label="−"><Icon name="minus" /></button>
-                            <input className="num h-7 w-0 flex-1 border-x border-ink-100 bg-transparent text-center text-[14px] font-semibold outline-none focus:bg-brand-50" value={fmtQty(cl.qtyE3)} onFocus={(e) => { setSel(i); e.target.select(); }} onChange={(e) => { const q = parseQty(e.target.value); if (q) updateLine(i, { qtyE3: q }); }} />
+                            <QtyInput label={t('common.qty')} className="num h-7 w-0 flex-1 border-x border-ink-100 bg-transparent text-center text-[14px] font-semibold outline-none focus:bg-brand-50" value={cl.qtyE3} onFocus={() => setSel(i)} onEnter={focusSearch} onChange={(q) => updateLine(i, { qtyE3: q })} />
                             <button className="grid h-7 w-8 place-items-center text-ink-500 hover:text-ink-900" onClick={() => stepQty(i, 1000)} aria-label="+"><Icon name="plus" /></button>
                           </div>
                         </td>
@@ -620,7 +674,7 @@ export function Sale() {
         <div className="grid grid-cols-3 gap-2">
           <Action icon="percent" label={t('sale.invoiceDiscount')} k="F8" disabled={!cart.lines.length} onClick={() => setDialog('discount')} />
           <Action icon="pause" label={t('sale.park')} k="F5" disabled={!cart.lines.length} onClick={() => setDialog('park')} />
-          <Action icon="inbox" label={t('sale.parked')} k="F6" onClick={() => setDialog('parked')} />
+          <Action icon="inbox" label={t('sale.parked')} k="F6" badge={parkedCount} onClick={() => setDialog('parked')} />
           <Action icon="undo" label={t('sale.returns')} k="F7" onClick={() => setDialog('return')} />
           <Action icon="receipt" label={t('sale.recent')} onClick={() => setDialog('recent')} />
           <Action icon="eraser" label={t('sale.clear')} disabled={!cart.lines.length && !party} onClick={() => void askClear()} danger />
@@ -637,7 +691,7 @@ export function Sale() {
           onClose={() => { setDialog(null); focusSearch(); }}
           onPosted={(r) => {
             toast(t('sale.posted', { number: r.number }) + (r.change ? ` — ${t('sale.change')}: ${money(r.change, fmt)}` : ''));
-            if (r.printError) toast(t('sale.printFailed', { error: r.printError }), 'error');
+            if (r.printError) toast(t('sale.printFailed', { error: t(r.printError, { defaultValue: r.printError }) }), 'error');
             setDialog(null);
             clear();
             setLastSale({ id: r.id, number: r.number, change: r.change, debt: r.debt });
@@ -648,23 +702,32 @@ export function Sale() {
       {(dialog === 'party' || dialog === 'newCustomer') && <PartyPicker kind="customer" allowCreate startInCreate={dialog === 'newCustomer'} onClose={() => { setDialog(null); focusSearch(); }} onPick={pickParty} />}
       {dialog === 'parked' && (
         <ParkedDialog
-          onClose={() => setDialog(null)}
+          openId={cart.draftId ?? null}
+          onClose={() => { setDialog(null); countParked(); focusSearch(); }}
           onResume={async (id) => {
+            // The invoice being worked on waits with the others; it used to be thrown away (T82).
+            const swapped = cart.lines.length > 0;
+            if (swapped) await call('sales.park', { cart, label: null });
             const r = await call<{ cart: Cart; parkedRateE4: number; currentRateE4: number; rateChanged: boolean }>('sales.resume', { id });
             for (const l of r.cart.lines) { const d = await itemDetail(l.itemId); setUnits((u) => ({ ...u, [l.itemId]: d.units })); }
+            const p = r.cart.partyId ? await call<PartyRow>('parties.get', { id: r.cart.partyId }).catch(() => null) : null;
             setCart(r.cart);
-            setParty(null);
+            setParty(p);
+            setSel(0);
             setLastSale(null);
+            if (swapped) toast(t('parkedDlg.swapped'), 'info');
             if (r.rateChanged) toast(t('sale.rateChanged', { old: fmtRate(r.parkedRateE4, fmt), new: fmtRate(r.currentRateE4, fmt) }), 'info');
             setDialog(null);
+            countParked();
+            focusSearch();
           }}
         />
       )}
       {dialog === 'park' && (
-        <PromptDialog title={t('sale.park')} icon="pause" label={t('parkedDlg.label')} numeric={false} onClose={() => setDialog(null)} onOk={(label) => void act(async () => { await call('sales.park', { cart, label: label || null }); clear(); setDialog(null); }, t('common.saved'))} />
+        <PromptDialog title={t('sale.park')} icon="pause" label={t('parkedDlg.label')} initial={party?.nameAr ?? ''} numeric={false} onClose={() => { setDialog(null); focusSearch(); }} onOk={(label) => void act(async () => { await call('sales.park', { cart, label: label || null }); clear(); setDialog(null); countParked(); }, t('common.saved'))} />
       )}
       {dialog === 'qty' && selLine && (
-        <PromptDialog title={t('sale.qty')} label={t('common.qty')} initial={fmtQty(selLine.qtyE3)} onClose={() => setDialog(null)} onOk={(v) => { const q = parseQty(v); if (q) updateLine(sel, { qtyE3: q }); setDialog(null); focusSearch(); }} />
+        <PromptDialog title={t('sale.qty')} label={t('common.qty')} initial={fmtQty(selLine.qtyE3)} onClose={() => { setDialog(null); focusSearch(); }} onOk={(v) => { const q = parseQty(v); if (q) updateLine(sel, { qtyE3: q }); setDialog(null); focusSearch(); }} />
       )}
       {dialog === 'price' && selLine && (
         <PriceDialog
@@ -680,7 +743,7 @@ export function Sale() {
         <DiscountDialog
           title={dialog === 'discount' ? t('sale.invoiceDiscount') : t('sale.lineDiscount')}
           currency={cart.currency}
-          onClose={() => setDialog(null)}
+          onClose={() => { setDialog(null); focusSearch(); }}
           onOk={(d) => {
             if (dialog === 'discount') setCart({ ...cart, discount: d });
             else updateLine(sel, { discount: d });
@@ -709,16 +772,18 @@ export function Sale() {
         );
       })()}
       {dialog === 'return' && <ReturnDialog onClose={() => { setDialog(null); focusSearch(); }} />}
-      {dialog === 'recent' && <RecentDialog onClose={() => setDialog(null)} />}
+      {dialog === 'recent' && <RecentDialog onClose={() => { setDialog(null); focusSearch(); }} />}
+      {dialog === 'quick' && <QuickItemsDialog items={quick.items} onSaved={quick.load} onClose={() => { setDialog(null); focusSearch(); }} />}
       {openDoc && <DocumentDialog documentId={openDoc} onClose={() => { setOpenDoc(null); focusSearch(); }} />}
     </div>
   );
 }
 
-function Action({ icon, label, k, onClick, disabled, danger }: { icon: IconName; label: string; k?: string; onClick: () => void; disabled?: boolean; danger?: boolean }) {
+function Action({ icon, label, k, onClick, disabled, danger, badge }: { icon: IconName; label: string; k?: string; onClick: () => void; disabled?: boolean; danger?: boolean; badge?: number }) {
   return (
-    <button className={`btn h-[68px] flex-col gap-1 rounded-xl px-1 text-[12px] ${danger ? 'hover:!border-red-200 hover:!bg-red-50 hover:!text-red-700' : ''}`} disabled={disabled} onClick={onClick}>
+    <button className={`btn relative h-[68px] flex-col gap-1 rounded-xl px-1 text-[12px] ${danger ? 'hover:!border-red-200 hover:!bg-red-50 hover:!text-red-700' : ''}`} disabled={disabled} onClick={onClick}>
       <Icon name={icon} className="!size-[18px] text-ink-500" />
+      {!!badge && <span className="num absolute top-1.5 end-2 grid h-5 min-w-5 place-items-center rounded-full bg-amber-500 px-1 text-[11px] font-bold text-white" data-testid="action-badge">{badge}</span>}
       <span className="max-w-full truncate">{label}</span>
       {k && <span className="text-[10px] font-semibold text-ink-400">{k}</span>}
     </button>
@@ -772,15 +837,16 @@ function DiscountDialog({ title, currency, onOk, onClose }: { title: string; cur
   );
 }
 
-function ParkedDialog({ onResume, onClose }: { onResume: (id: string) => Promise<void>; onClose: () => void }) {
+function ParkedDialog({ openId, onResume, onClose }: { /** The parked invoice that is on the screen now, if one is. */ openId: string | null; onResume: (id: string) => Promise<void>; onClose: () => void }) {
   const { t } = useTranslation();
   const { fmt } = useApp();
   const act = useAction();
   const withApproval = useWithApproval();
   const confirm = useConfirm();
-  const [rows, setRows] = useState<{ id: string; label: string | null; updatedAt: number; lineCount: number; currency: string }[]>([]);
+  const [rows, setRows] = useState<{ id: string; label: string | null; partyName: string | null; updatedAt: number; lineCount: number; currency: string }[]>([]);
   const load = useCallback(() => void call<typeof rows>('sales.parked').then(setRows), []);
   useEffect(load, [load]);
+  const nameOf = (r: (typeof rows)[number]) => r.label ?? r.partyName ?? t('parkedDlg.unnamed');
   return (
     <Dialog title={t('parkedDlg.title')} icon="inbox" onClose={onClose} size="md">
       {rows.length === 0 && <Empty icon="inbox" text={t('parkedDlg.empty')} />}
@@ -789,11 +855,11 @@ function ParkedDialog({ onResume, onClose }: { onResume: (id: string) => Promise
           <div key={r.id} className="flex items-center gap-3 rounded-xl border border-ink-150 px-4 py-3">
             <span className="grid size-10 place-items-center rounded-xl bg-amber-50 text-amber-700"><Icon name="pause" /></span>
             <div className="min-w-0 flex-1">
-              <div className="truncate text-[14px] font-semibold">{r.label ?? t('parkedDlg.unnamed')}</div>
+              <div className="truncate text-[14px] font-semibold">{nameOf(r)}{r.partyName && r.partyName !== nameOf(r) && <span className="font-normal text-ink-500"> · {r.partyName}</span>}</div>
               <div className="flex gap-1.5 text-xs text-ink-500"><span>{t('parkedDlg.lines', { n: r.lineCount })}</span>·<span className="num">{r.currency}</span>·<span>{dateTime(r.updatedAt, fmt.lang)}</span></div>
             </div>
-            <button className="btn btn-ghost btn-sm" onClick={() => void act(async () => { if (!(await confirm({ title: t('parkedDlg.voidTitle'), body: t('parkedDlg.voidBody', { name: r.label ?? t('parkedDlg.unnamed'), n: r.lineCount }), confirmLabel: t('parkedDlg.void'), danger: true }))) return; await withApproval((tok) => call('sales.voidDraft', { id: r.id, approvalToken: tok.approvalToken ?? null })); load(); })}>{t('parkedDlg.void')}</button>
-            <button className="btn btn-primary btn-sm" onClick={() => void act(() => onResume(r.id))}>{t('parkedDlg.resume')}</button>
+            <button className="btn btn-ghost btn-sm" disabled={r.id === openId} onClick={() => void act(async () => { if (!(await confirm({ title: t('parkedDlg.voidTitle'), body: t('parkedDlg.voidBody', { name: nameOf(r), n: r.lineCount }), confirmLabel: t('parkedDlg.void'), danger: true }))) return; await withApproval((tok) => call('sales.voidDraft', { id: r.id, approvalToken: tok.approvalToken ?? null })); load(); })}>{t('parkedDlg.void')}</button>
+            {r.id === openId ? <Badge tone="green">{t('parkedDlg.openNow')}</Badge> : <button className="btn btn-primary btn-sm" onClick={() => void act(() => onResume(r.id))}>{t('parkedDlg.resume')}</button>}
           </div>
         ))}
       </div>

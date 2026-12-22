@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { parseDecimal } from '@azizpos/core';
 import { call } from '../api';
@@ -171,12 +171,16 @@ interface UnitDraft {
   barcodes: string;
 }
 
+/** The category the last new item went into: a delivery is often one kind of goods, item after item. */
+let lastCategory = '';
+
 /**
- * The item window. A new item chooses its category first; its code then fills in from the
+ * The item window. A new item opens as a short form (category, name, barcode, price, and with `askCost` what it
+ * cost; T89) that Enter walks through; "All details" shows everything. It chooses its category first; its code then fills in from the
  * category ("3-0001") and can still be typed over. Barcodes another item already has are shown
  * with that item, and `useExisting` offers it instead (on Purchases: put it on the invoice) (T69).
  */
-export function ItemEditor({ id, onClose, onSaved, initial, useExisting }: { id: string | null; onClose: () => void; onSaved: (id: string, print?: 'label' | 'qr') => void; initial?: { barcode?: string; nameAr?: string }; useExisting?: { label: string; onUse: (itemId: string, unitId: string) => void } }) {
+export function ItemEditor({ id, onClose, onSaved, initial, useExisting, askCost }: { id: string | null; onClose: () => void; /** `cost`: what was typed in the short form's cost box, for the invoice line. */ onSaved: (id: string, print?: 'label' | 'qr', cost?: string) => void; /** Purchases: also ask what it cost, in this currency (its mark). */ askCost?: string; initial?: { barcode?: string; nameAr?: string }; useExisting?: { label: string; onUse: (itemId: string, unitId: string) => void } }) {
   const { t } = useTranslation();
   const { fmt, can, settings } = useApp();
   const act = useAction();
@@ -193,6 +197,9 @@ export function ItemEditor({ id, onClose, onSaved, initial, useExisting }: { id:
   const [tab, setTab] = useState<'item' | 'cost' | 'sales'>('item');
   // A purchase or sale opened from the cost tabs, over this window (T68).
   const [openDoc, setOpenDoc] = useState<string | null>(null);
+  const [full, setFull] = useState(!!id);
+  const [buyCost, setBuyCost] = useState('');
+  const formRef = useRef<HTMLDivElement>(null);
   const showBatch = !!settings?.shop['catalog.showBatchFields'];
   const showSerial = !!settings?.shop['catalog.showSerialFields'];
 
@@ -240,7 +247,8 @@ export function ItemEditor({ id, onClose, onSaved, initial, useExisting }: { id:
       };
       const savedId = await withApproval((tok) => call<string>('catalog.save', { item, approvalToken: tok.approvalToken ?? null }));
       if (id) forgetItem(id);
-      onSaved(savedId, print);
+      else lastCategory = f.categoryId;
+      onSaved(savedId, print, buyCost.trim() || undefined);
     }, t('common.saved'));
 
   const generate = (i: number) =>
@@ -270,7 +278,7 @@ export function ItemEditor({ id, onClose, onSaved, initial, useExisting }: { id:
   const costE4 = pricingCostE4(cost?.summary);
   const isNew = !id;
   const check = useBarcodeCheck(units.map((u) => u.barcodes), id);
-  const blocked = (isNew && !f.categoryId) || check.clash;
+  const blocked = (isNew && !f.categoryId) || !f.nameAr.trim() || check.clash;
   const chooseCategory = (categoryId: string) => {
     setF((x) => ({ ...x, categoryId, ...(x.codeAuto ? { code: '' } : {}) }));
     if (!isNew || !categoryId) return;
@@ -278,6 +286,25 @@ export function ItemEditor({ id, onClose, onSaved, initial, useExisting }: { id:
       .then((code) => setF((x) => (x.codeAuto && x.categoryId === categoryId ? { ...x, code } : x)))
       .catch(() => undefined);
   };
+  // Start in the category of the item before it, when that one still exists.
+  useEffect(() => {
+    if (isNew && !f.categoryId && lastCategory && cats.some((c) => c.id === lastCategory)) {
+      chooseCategory(lastCategory);
+      formRef.current?.querySelector<HTMLInputElement>('[data-step]')?.focus();
+    }
+  }, [cats]);
+  /** Enter in the short form goes to the next box; after the last one it saves. */
+  const walk = (e: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    const boxes = [...(formRef.current?.querySelectorAll<HTMLInputElement>('[data-step]') ?? [])];
+    const to = boxes[boxes.indexOf(e.currentTarget) + 1];
+    if (to) to.focus();
+    else if (!blocked && f.nameAr.trim()) void save();
+  };
+  const retailId = String(settings?.shop['sales.defaultPriceLevelId'] ?? '');
+  const retail = levels.find((l) => l.id === retailId) ?? levels[0];
+  const retailPrice = (retail && prices[0]?.[retail.id]) ?? { currency: 'USD' as const, text: '' };
   // A category added from here (a new shop has none, and Purchases has no Categories button).
   const [newCat, setNewCat] = useState<string | null>(null);
   const addCategory = () =>
@@ -289,20 +316,47 @@ export function ItemEditor({ id, onClose, onSaved, initial, useExisting }: { id:
       setNewCat(null);
       chooseCategory(categoryId);
     });
+  // Category first: a new item's code comes from it (T69).
+  const categoryField = (
+    <Field label={isNew ? `${t('catalog.category')} *` : t('catalog.category')} className="col-span-3">
+      {newCat === null ? (
+        <div className="flex gap-1.5">
+          <select className="input min-w-0 flex-1" aria-label={t('catalog.category')} value={f.categoryId} onChange={(e) => chooseCategory(e.target.value)} autoFocus={isNew}>
+            {isNew ? <option value="" disabled>{t('catalog.categoryFirst')}</option> : <option value="">{t('common.none')}</option>}
+            {cats.map((c) => <option key={c.id} value={c.id}>{categoryLabel(c)}</option>)}
+          </select>
+          {editable && <button type="button" className="btn shrink-0" onClick={() => setNewCat('')}><Icon name="plus" />{t('catalog.newCategory')}</button>}
+        </div>
+      ) : (
+        <div className="flex gap-1.5">
+          <input className="input min-w-0 flex-1" autoFocus aria-label={t('catalog.newCategory')} placeholder={t('catalog.newCategory')} value={newCat} onChange={(e) => setNewCat(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void addCategory(); } }} />
+          <button type="button" className="btn btn-primary shrink-0" disabled={!newCat.trim()} onClick={() => void addCategory()}><Icon name="check" />{t('common.add')}</button>
+          <button type="button" className="btn btn-ghost btn-icon shrink-0" aria-label={t('common.cancel')} onClick={() => setNewCat(null)}><Icon name="x" /></button>
+        </div>
+      )}
+    </Field>
+  );
+  const codeField = (
+    <Field label={t('common.code')} className="col-span-3" hint={isNew && f.categoryId ? t('catalog.codeAuto') : undefined}>
+      <input className="input num" aria-label={t('common.code')} placeholder={isNew && !f.categoryId ? t('catalog.categoryFirst') : undefined} value={f.code} onChange={(e) => setF({ ...f, code: e.target.value, codeAuto: isNew && e.target.value.trim() === '' })} autoFocus={!isNew} />
+    </Field>
+  );
   return (
     <Dialog
       title={id ? f.nameAr || '…' : t('catalog.newItem')}
       subtitle={id && stock !== null ? <>{t('catalog.stock')}: <b className="num text-ink-800">{fmtQty(stock, fmt)}</b></> : undefined}
       icon="box"
       onClose={onClose}
-      size="xl"
+      askBeforeClose
+      size={full ? 'xl' : 'lg'}
       footer={
         editable && (
           <>
             {id && <button className="btn btn-ghost me-auto !text-red-600 hover:!bg-red-50" onClick={() => void remove()}><Icon name="trash" />{t('common.delete')}</button>}
-            {isNew && !f.categoryId && <span className="me-auto text-xs text-ink-500">{t('catalog.categoryFirst')}</span>}
+            {!full && <button className="btn btn-ghost me-auto" onClick={() => setFull(true)}><Icon name="sliders" />{t('catalog.allDetails')}</button>}
+            {isNew && !f.categoryId && <span className={`text-xs text-ink-500 ${full ? 'me-auto' : ''}`}>{t('catalog.categoryFirst')}</span>}
             <button className="btn" onClick={onClose}>{t('common.cancel')}</button>
-            <button className="btn" disabled={blocked} onClick={() => void save('qr')}><Icon name="grid" />{t('labels.saveAndPrintQr')}</button>
+            {full && <button className="btn" disabled={blocked} onClick={() => void save('qr')}><Icon name="grid" />{t('labels.saveAndPrintQr')}</button>}
             <button className="btn" disabled={blocked} onClick={() => void save('label')}><Icon name="printer" />{t('labels.saveAndPrint')}</button>
             <button className="btn btn-primary min-w-28" disabled={blocked} onClick={() => void save()}><Icon name="check" />{t('common.save')}</button>
           </>
@@ -325,31 +379,42 @@ export function ItemEditor({ id, onClose, onSaved, initial, useExisting }: { id:
       {cost && tab === 'sales' && <SalesTab d={cost} baseUnit={baseUnit} onOpen={setOpenDoc} />}
       {/* No supplier link from here: the party page would hide this window, still open, under Escape (T68). */}
       {openDoc && <DocumentDialog documentId={openDoc} highlightItemId={id} onClose={() => setOpenDoc(null)} />}
+      {!full && (
+        <div ref={formRef} className="grid grid-cols-6 gap-3" data-testid="short-item-form">
+          {categoryField}
+          {codeField}
+          <Field label={t('common.nameAr')} className="col-span-6"><input data-step className="input input-lg" value={f.nameAr} onChange={(e) => setF({ ...f, nameAr: e.target.value })} onKeyDown={walk} /></Field>
+          <div className="col-span-6">
+            <span className="label">{t('catalog.barcode')}</span>
+            <div className="flex gap-1.5">
+              <div className="relative min-w-0 flex-1" data-scan-native>
+                <Icon name="scan" className="pointer-events-none absolute inset-y-0 start-3 my-auto size-4 text-ink-400" />
+                <input data-step className="input num ps-9" aria-label={t('catalog.barcode')} placeholder={t('catalog.barcodeOptional')} value={units[0]?.barcodes ?? ''} onChange={(e) => setUnit(0, { barcodes: e.target.value })} onKeyDown={walk} />
+              </div>
+              <button type="button" className="btn shrink-0 text-brand-700" title={t('labels.generateHint')} onClick={() => void generate(0)}><Icon name="hash" />{t('labels.generate')}</button>
+            </div>
+            <BarcodeTaken owners={check.owners} repeated={check.repeated} action={useExisting} />
+          </div>
+          <Field label={retail ? levelName(retail) : t('common.price')} className={askCost ? 'col-span-2' : 'col-span-4'}>
+            <div className="flex">
+              <input data-step className="input num min-w-0 flex-1 rounded-e-none" aria-label={retail ? `${levelName(retail)} — ${units[0]?.nameAr ?? ''}` : t('common.price')} value={retailPrice.text} onChange={(e) => retail && setPrice(0, retail.id, { text: e.target.value })} onKeyDown={walk} />
+              <select className="rounded-e-lg border border-s-0 border-ink-200 bg-ink-50 px-2 text-[13px] font-semibold text-ink-600" aria-label={t('common.currency')} value={retailPrice.currency} onChange={(e) => retail && setPrice(0, retail.id, { currency: e.target.value as 'USD' | 'SYP' })}>
+                <option value="USD">{currencyMark('USD')}</option>
+                <option value="SYP">{currencyMark('SYP')}</option>
+              </select>
+            </div>
+          </Field>
+          {askCost && <Field label={`${t('purchases.unitCost')} (${askCost})`} className="col-span-2"><input data-step className="input num" value={buyCost} onChange={(e) => setBuyCost(e.target.value)} onKeyDown={walk} /></Field>}
+          <Field label={t('common.unit')} className="col-span-2"><input className="input" aria-label={t('catalog.unitName')} value={units[0]?.nameAr ?? ''} onChange={(e) => setUnit(0, { nameAr: e.target.value })} /></Field>
+        </div>
+      )}
+      {full && (
       <div className={`space-y-6 ${cost && tab !== 'item' ? 'hidden' : ''}`}>
         <section>
           <h3 className="mb-3 text-[13px] font-bold text-ink-700">{t('catalog.basics')}</h3>
           <div className="grid grid-cols-6 gap-3">
-            {/* Category first: a new item's code comes from it (T69). */}
-            <Field label={isNew ? `${t('catalog.category')} *` : t('catalog.category')} className="col-span-3">
-              {newCat === null ? (
-                <div className="flex gap-1.5">
-                  <select className="input min-w-0 flex-1" aria-label={t('catalog.category')} value={f.categoryId} onChange={(e) => chooseCategory(e.target.value)} autoFocus={isNew}>
-                    {isNew ? <option value="" disabled>{t('catalog.categoryFirst')}</option> : <option value="">{t('common.none')}</option>}
-                    {cats.map((c) => <option key={c.id} value={c.id}>{categoryLabel(c)}</option>)}
-                  </select>
-                  {editable && <button type="button" className="btn shrink-0" onClick={() => setNewCat('')}><Icon name="plus" />{t('catalog.newCategory')}</button>}
-                </div>
-              ) : (
-                <div className="flex gap-1.5">
-                  <input className="input min-w-0 flex-1" autoFocus aria-label={t('catalog.newCategory')} placeholder={t('catalog.newCategory')} value={newCat} onChange={(e) => setNewCat(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void addCategory(); } }} />
-                  <button type="button" className="btn btn-primary shrink-0" disabled={!newCat.trim()} onClick={() => void addCategory()}><Icon name="check" />{t('common.add')}</button>
-                  <button type="button" className="btn btn-ghost btn-icon shrink-0" aria-label={t('common.cancel')} onClick={() => setNewCat(null)}><Icon name="x" /></button>
-                </div>
-              )}
-            </Field>
-            <Field label={t('common.code')} className="col-span-3" hint={isNew && f.categoryId ? t('catalog.codeAuto') : undefined}>
-              <input className="input num" aria-label={t('common.code')} placeholder={isNew && !f.categoryId ? t('catalog.categoryFirst') : undefined} value={f.code} onChange={(e) => setF({ ...f, code: e.target.value, codeAuto: isNew && e.target.value.trim() === '' })} autoFocus={!isNew} />
-            </Field>
+            {categoryField}
+            {codeField}
             <Field label={t('common.nameAr')} className="col-span-3"><input className="input" value={f.nameAr} onChange={(e) => setF({ ...f, nameAr: e.target.value })} /></Field>
             <Field label={t('common.nameEn')} className="col-span-3"><input className="input" dir="ltr" value={f.nameEn} onChange={(e) => setF({ ...f, nameEn: e.target.value })} /></Field>
             <div className="col-span-6 flex items-end gap-6">
@@ -379,7 +444,7 @@ export function ItemEditor({ id, onClose, onSaved, initial, useExisting }: { id:
                     <td><input className="input input-sm num text-center" aria-label={t('catalog.factor')} disabled={u.isBase} value={u.factor} onChange={(e) => setUnit(i, { factor: e.target.value })} /></td>
                     <td>
                       <div className="flex gap-1.5">
-                        <div className="relative min-w-0 flex-1">
+                        <div className="relative min-w-0 flex-1" data-scan-native>
                           <Icon name="scan" className="pointer-events-none absolute inset-y-0 start-2.5 my-auto size-4 text-ink-400" />
                           <input className="input input-sm num ps-8" aria-label={t('catalog.barcode')} value={u.barcodes} onChange={(e) => setUnit(i, { barcodes: e.target.value })} />
                         </div>
@@ -442,6 +507,7 @@ export function ItemEditor({ id, onClose, onSaved, initial, useExisting }: { id:
           </div>
         </details>
       </div>
+      )}
     </Dialog>
   );
 }

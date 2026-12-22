@@ -14,7 +14,7 @@ import { getDeviceSettings, getShopSettings, setDeviceSettings } from './setting
 import { balancesFor, partyStatement } from './parties';
 import { PRINT_LABELS } from '../printing/labels';
 import { invoiceHtml, receiptHtml, shiftReportHtml, statementHtml, type PrintFormat, type ReceiptData, type ShopHeader } from '../printing/templates';
-import { shiftReport } from './shifts';
+import { visibleShiftReport } from './shifts';
 import { trackingDetails } from './tracking';
 import type { LabelPrinter, PrinterDriver } from '../printing/drivers';
 import { labelDocumentHtml, sampleLabelData, type LabelItemData, type LabelTemplate } from '../../shared/labels';
@@ -108,7 +108,7 @@ export async function printDocument(ctx: AppContext, driver: PrinterDriver, docu
 export function shiftReportDocHtml(ctx: AppContext, shiftId?: string | null, lang?: 'ar' | 'en'): string {
   const f = printFormat(ctx, lang);
   const L = PRINT_LABELS[f.lang];
-  const r = shiftReport(ctx, shiftId ?? undefined);
+  const r = visibleShiftReport(ctx, shiftId ?? undefined);
   const userName = (id: string | null) => (id ? (ctx.db.select({ n: users.displayName }).from(users).where(eq(users.id, id)).get()?.n ?? '') : '');
   const device = ctx.repo.getById('devices', r.shift.deviceId);
   return shiftReportHtml(
@@ -142,17 +142,22 @@ export async function printShiftReport(ctx: AppContext, driver: PrinterDriver, s
   await driver.print({ html: shiftReportDocHtml(ctx, shiftId), printerName: dev.printerName, page: 'roll', widthMm: dev.paperWidthMm, copies: 1 });
 }
 
-/** Open the drawer after a cash sale (no audit: the sale itself is the record). */
+/**
+ * Open the drawer after a cash sale (no audit: the sale itself is the record). The drawer opens through the
+ * receipt printer, so a till with no printer chosen has no drawer to open: nothing to do and nothing to report.
+ */
 export async function kickDrawerForSale(ctx: AppContext, driver: PrinterDriver): Promise<void> {
   const dev = getDeviceSettings(ctx);
-  if (dev.openDrawerOnCash) await driver.openDrawer(dev.printerName);
+  if (dev.openDrawerOnCash && dev.printerName) await driver.openDrawer(dev.printerName);
 }
 
 /** Open the drawer without a sale: needs permission, always audited (spec §2.7). */
 export async function openDrawerNoSale(ctx: AppContext, driver: PrinterDriver, reason: string | null, approval?: Approval | null): Promise<void> {
   ctx.require('drawer.open_no_sale', approval);
+  const { printerName } = getDeviceSettings(ctx);
+  if (!printerName) throw new AppError('errors.no_drawer_printer');
   ctx.audit('drawer.open_no_sale', { approval: approval ?? null, details: { reason } });
-  await driver.openDrawer(getDeviceSettings(ctx).printerName);
+  await driver.openDrawer(printerName);
 }
 
 export function statementDocHtml(ctx: AppContext, input: { partyId: string; currency: 'USD' | 'SYP'; from?: number | null; to?: number | null; lang?: 'ar' | 'en' }): string {

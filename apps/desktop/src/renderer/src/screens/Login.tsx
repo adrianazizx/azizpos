@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { call } from '../api';
 import { useApp, type SessionInfo } from '../state';
@@ -16,6 +16,7 @@ export function Login() {
   const [kind, setKind] = useState<'pin' | 'password'>('pin');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const secretRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     void call<typeof users>('auth.loginUsers').then((u) => {
@@ -38,6 +39,7 @@ export function Login() {
     } catch (e) {
       setSecret('');
       setError(errText(e));
+      secretRef.current?.focus();
     } finally {
       setBusy(false);
     }
@@ -60,7 +62,7 @@ export function Login() {
                 <button
                   key={u.username}
                   className={`flex items-center gap-3 rounded-xl border p-3 text-start transition ${on ? 'border-brand-500 bg-brand-50 ring-3 ring-brand-500/15' : 'border-ink-200 bg-white hover:border-ink-300'}`}
-                  onClick={() => { setUsername(u.username); setKind(u.hasPin ? 'pin' : 'password'); setSecret(''); setError(null); }}
+                  onClick={() => { setUsername(u.username); setKind(u.hasPin ? 'pin' : 'password'); setSecret(''); setError(null); secretRef.current?.focus(); }}
                 >
                   <span className={`grid size-10 shrink-0 place-items-center rounded-full text-[14px] font-bold ${on ? 'bg-brand-600 text-white' : 'bg-ink-100 text-ink-600'}`}>{initials(u.displayName)}</span>
                   <span className="min-w-0 truncate text-[14px] font-semibold text-ink-900">{u.displayName}</span>
@@ -73,6 +75,7 @@ export function Login() {
             <Icon name={kind === 'pin' ? 'key' : 'lock'} className="pointer-events-none absolute inset-y-0 start-4 my-auto size-5 text-ink-400" />
             <input
               className="input input-lg h-14 ps-12 text-center text-[20px] tracking-[0.4em] placeholder:tracking-normal placeholder:text-[15px]"
+              ref={secretRef}
               type="password"
               autoFocus
               inputMode={kind === 'pin' ? 'numeric' : 'text'}

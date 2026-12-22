@@ -1,13 +1,13 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { convertUnit, costChangeBps, parseRate, unitCost } from '@azizpos/core';
+import { convertUnit, costChangeBps, lineTotal as amountOf, parseRate, unitCost } from '@azizpos/core';
 import { call } from '../api';
 import { useApp } from '../state';
 import { money, parseAmount, parseQty, parseUnitPrice, unitPrice } from '../lib/format';
-import { Check, Field, MoneyInput, PickerButton, Section, Segmented, Toolbar, currencyMark, useAction, useWithApproval } from '../components/ui';
+import { Callout, Check, Field, MoneyInput, PickerButton, Section, Segmented, Toolbar, currencyMark, useAction, useWithApproval } from '../components/ui';
 import { Icon } from '../components/icons';
 import { PartyPicker, latinDigits, looksLikeBarcode, type PartyRow } from '../components/pickers';
-import { ItemLines, lineFor, lineTracking, type ItemLine } from '../components/lines';
+import { ItemLines, addLine, lineFor, lineTracking, type ItemLine } from '../components/lines';
 import { LabelsDialog } from '../components/labels';
 import { useKeptForm } from '../lib/keep';
 import { ChangeBadge, CostChangesDialog, ltr, pricingCostE4 } from '../components/costs';
@@ -45,10 +45,10 @@ export function Purchases() {
   const [labels, setLabels] = useState<string[]>([]);
   const [labelsQr, setLabelsQr] = useState(false);
   const canCreate = kind === 'purchase' && can('catalog.edit');
-  const addItem = (itemId: string, unitId?: string) =>
+  const addItem = (itemId: string, unitId?: string, cost?: string) =>
     act(async () => {
       const line = await lineFor(itemId, unitId);
-      setLines((ls) => [...ls, line]);
+      setLines((ls) => addLine(ls, { ...line, value: cost ?? '' }).lines);
       setCreating(null);
     });
 
@@ -97,7 +97,19 @@ export function Purchases() {
     return () => clearTimeout(h);
   }, [lines, currency, rate, paidUsd, paidSyp, credit, kind, supplier]);
 
+  // A forgotten cost was posted as $0.00 and pulled the item's average cost down (T82). A gift is typed as 0.
+  const used = lines.filter((l) => (parseQty(l.qty) ?? 0) > 0);
+  const badCost = used.filter((l) => l.value.trim() === '' || parseUnitPrice(l.value, currency, fmt) === null);
+  const freeLines = used.filter((l) => l.value.trim() !== '' && parseUnitPrice(l.value, currency, fmt) === 0);
+  const lineTotal = (l: ItemLine) => {
+    const q = parseQty(l.qty);
+    const cost = l.value.trim() === '' ? null : parseUnitPrice(l.value, currency, fmt);
+    if (!q || cost === null) return '—';
+    return cost === 0 ? t('documents.view.free') : money(amountOf(q, { currency, e4: cost }), fmt);
+  };
+
   const post = () => act(async () => {
+    if (badCost.length > 0) return;
     const posted = await withApproval((tok) => call<{ id: string }>('purchases.post', { input: input(), approvalToken: tok.approvalToken ?? null }));
     const ids = [...new Set(lines.map((l) => l.itemId))];
     if (kind === 'purchase' && seeCost && ids.length > 0) {
@@ -118,9 +130,9 @@ export function Purchases() {
       </Toolbar>
       <div className="grid grid-cols-3 items-start gap-5">
         <Section flush title={t('purchases.items')} icon="box" className="col-span-2">
-          <ItemLines lines={lines} onChange={setLines} direction={kind === 'purchase' ? 'in' : 'out'} valueLabel={`${t('purchases.unitCost')} (${currencyMark(currency)})`} emptyText={t('purchases.emptyLines')} hint={seeCost ? lineHint : undefined} onCreate={canCreate ? setCreating : undefined} />
+          <ItemLines lines={lines} onChange={setLines} direction={kind === 'purchase' ? 'in' : 'out'} valueLabel={`${t('purchases.unitCost')} (${currencyMark(currency)})`} emptyText={t('purchases.emptyLines')} hint={seeCost ? lineHint : undefined} onCreate={canCreate ? setCreating : undefined} valueRequired lineTotal={lineTotal} />
         </Section>
-        <div className="space-y-5">
+        <div className="sticky top-0">
           <Section title={t('purchases.details')} icon="file">
             <div className="space-y-3">
               <Field label={t('purchases.supplier')}><PickerButton icon="truck" value={supplier?.nameAr} placeholder={t('purchases.chooseSupplier')} onClick={() => setPick(true)} /></Field>
@@ -133,17 +145,20 @@ export function Purchases() {
                 <Field label={t('purchases.supplierInvoice')}><input className="input num" value={invoiceNo} onChange={(e) => setInvoiceNo(e.target.value)} /></Field>
               </div>
             </div>
-          </Section>
-          <Section title={t('purchases.payment')} icon="banknote">
-            <div className="mb-4 rounded-xl bg-ink-50 px-4 py-3">
+            {/* One panel, not two: Save stays on the screen of a small laptop. */}
+            <div className="mt-4 mb-3 flex items-baseline justify-between gap-3 rounded-xl bg-ink-50 px-4 py-2.5">
               <div className="text-xs font-semibold text-ink-500">{t('common.total')}</div>
-              <div className="num text-start text-[26px] font-bold">{preview ? money(preview.totals.total, fmt) : '—'}</div>
+              <div className="num text-start text-[26px] font-bold">{preview && badCost.length < used.length ? money(preview.totals.total, fmt) : '—'}</div>
             </div>
             <div className="space-y-3">
-              <Field label={`${t('purchases.paid')} — ${t('common.usd')}`}><MoneyInput currency="USD" value={paidUsd} onChange={setPaidUsd} /></Field>
-              <Field label={`${t('purchases.paid')} — ${t('common.syp')}`}><MoneyInput currency="SYP" value={paidSyp} onChange={setPaidSyp} /></Field>
+              <div className="grid grid-cols-2 gap-3">
+                <Field label={`${t('purchases.paid')} — ${t('common.usd')}`}><MoneyInput currency="USD" value={paidUsd} onChange={setPaidUsd} /></Field>
+                <Field label={`${t('purchases.paid')} — ${t('common.syp')}`}><MoneyInput currency="SYP" value={paidSyp} onChange={setPaidSyp} /></Field>
+              </div>
               <Check label={t('purchases.onCredit')} checked={credit} onChange={setCredit} />
-              <button className="btn btn-primary btn-lg w-full" disabled={!preview} onClick={() => void post()}><Icon name="check" />{t('purchases.post')}</button>
+              {badCost.length > 0 && preview && <div data-testid="missing-cost"><Callout tone="red" icon="tag">{t('purchases.missingCost', { names: [...new Set(badCost.map((l) => l.name))].slice(0, 3).join(t('sale.nameSep')) })}</Callout></div>}
+              {freeLines.length > 0 && badCost.length === 0 && <Callout tone="blue" icon="info">{t('purchases.freeLines', { names: [...new Set(freeLines.map((l) => l.name))].slice(0, 3).join(t('sale.nameSep')) })}</Callout>}
+              <button className="btn btn-primary btn-lg w-full" disabled={!preview || badCost.length > 0} onClick={() => void post()}><Icon name="check" />{t('purchases.post')}</button>
               {!preview && <p className="hint text-center">{t('why.addItems')}</p>}
             </div>
           </Section>
@@ -166,8 +181,9 @@ export function Purchases() {
           initial={looksLikeBarcode(creating) ? { barcode: latinDigits(creating.trim()) } : { nameAr: creating.trim() }}
           useExisting={{ label: t('purchases.useThisItem'), onUse: (itemId, unitId) => void addItem(itemId, unitId) }}
           onClose={() => setCreating(null)}
-          onSaved={(savedId, print) => {
-            void addItem(savedId);
+          askCost={currencyMark(currency)}
+          onSaved={(savedId, print, cost) => {
+            void addItem(savedId, undefined, cost);
             if (print) {
               setLabelsQr(print === 'qr');
               setLabels([savedId]);

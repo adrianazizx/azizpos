@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { call } from '../api';
 import { useApp } from '../state';
@@ -8,7 +8,9 @@ import { Icon } from '../components/icons';
 
 interface Report {
   shift: { id: string; openedAt: number; closedAt: number | null; status: string };
-  cash: Record<'USD' | 'SYP', { opening: number; movement: number; expected: number; counted: number | null; variance: number | null }>;
+  /** movement and expected are null while a cashier's shift is open: they count first (T83). */
+  cash: Record<'USD' | 'SYP', { opening: number; movement: number | null; expected: number | null; counted: number | null; variance: number | null }>;
+  blind: boolean;
   documents: { type: string; count: number; totalUsd: number }[];
   salesUsd: number;
   returnsUsd: number;
@@ -16,14 +18,20 @@ interface Report {
   discountsUsd: number;
 }
 
+type Counted = Record<'USD' | 'SYP', { expected: number; counted: number; variance: number }>;
+
 export function ShiftScreen() {
   const { t } = useTranslation();
-  const { shift, rate, fmt, settings, refresh } = useApp();
+  const { shift, rate, fmt, settings, refresh, can } = useApp();
   const act = useAction();
   const toast = useToast();
   const withApproval = useWithApproval();
-  const [usd, setUsd] = useState('0');
-  const [syp, setSyp] = useState('0');
+  // Opening often starts from an empty drawer. Closing starts from empty boxes: a zero must be typed (T83).
+  const [usd, setUsd] = useState(shift ? '' : '0');
+  const [syp, setSyp] = useState(shift ? '' : '0');
+  const usdRef = useRef<HTMLInputElement>(null);
+  const sypRef = useRef<HTMLInputElement>(null);
+  const [counted, setCounted] = useState<Counted | 'unknown' | null>(null);
   const [confirmRate, setConfirmRate] = useState(false);
   const [report, setReport] = useState<Report | null>(null);
   const [history, setHistory] = useState<{ id: string; openedAt: number; closedAt: number | null; status: string }[]>([]);
@@ -34,6 +42,14 @@ export function ShiftScreen() {
     void call<typeof history>('shifts.list').then(setHistory);
     if (shift) void call<Report>('shifts.report', {}).then(setReport);
   }, [shift]);
+  const isOpen = !!shift;
+  const wasOpen = useRef(isOpen);
+  useEffect(() => {
+    if (wasOpen.current === isOpen) return;
+    wasOpen.current = isOpen;
+    setUsd(isOpen ? '' : '0');
+    setSyp(isOpen ? '' : '0');
+  }, [isOpen]);
 
   const counts = () => {
     const u = parseAmount(usd, 'USD', fmt);
@@ -47,11 +63,21 @@ export function ShiftScreen() {
     await refresh();
   }, t('common.done'));
 
+  const bothCounted = usd.trim() !== '' && syp.trim() !== '';
+  /** First the count against what the drawer should hold; closing is the second step, in the window that shows it. */
+  const check = () => act(async () => {
+    if (!bothCounted) return (usd.trim() === '' ? usdRef : sypRef).current?.focus();
+    const c = counts();
+    // Someone who needs an approval to close does not see the difference first; the approval comes on closing.
+    setCounted(can('shift.manage') ? await call<Counted>('shifts.checkCounts', { counts: c }) : 'unknown');
+  });
+
   const close = () => act(async () => {
     const r = await withApproval((tok) => call<{ report: Report; backupError: string | null; printError: string | null }>('shifts.close', { counts: counts(), approvalToken: tok.approvalToken ?? null }));
-    setReport(r.report);
+    setCounted(null);
+    setReport({ ...r.report, blind: false });
     if (r.backupError) toast(t('shift.backupFailed', { error: r.backupError }), 'error');
-    if (r.printError) toast(t('shift.printFailed', { error: r.printError }), 'error');
+    if (r.printError) toast(t('shift.printFailed', { error: t(r.printError, { defaultValue: r.printError }) }), 'error');
     await refresh();
   }, t('common.done'));
 
@@ -63,8 +89,8 @@ export function ShiftScreen() {
 
   const countFields = (
     <div className="grid grid-cols-2 gap-3">
-      <Field label={t('shift.countUsd')}><MoneyInput size="lg" currency="USD" value={usd} onFocus={(e) => e.target.select()} onChange={setUsd} /></Field>
-      <Field label={t('shift.countSyp')}><MoneyInput size="lg" currency="SYP" value={syp} onFocus={(e) => e.target.select()} onChange={setSyp} /></Field>
+      <Field label={t('shift.countUsd')}><MoneyInput key={`u${isOpen}`} ref={usdRef} size="lg" currency="USD" autoFocus value={usd} onFocus={(e) => e.target.select()} onChange={setUsd} onKeyDown={(e) => e.key === 'Enter' && sypRef.current?.focus()} /></Field>
+      <Field label={t('shift.countSyp')}><MoneyInput key={`s${isOpen}`} ref={sypRef} size="lg" currency="SYP" value={syp} onFocus={(e) => e.target.select()} onChange={setSyp} onKeyDown={(e) => e.key === 'Enter' && void (shift ? check() : !(needConfirm && !confirmRate) && open())} /></Field>
     </div>
   );
 
@@ -123,6 +149,7 @@ export function ShiftScreen() {
                 })}
               </tbody>
             </table>
+            {report.blind && <div className="border-t border-ink-100 px-5 py-3 text-[13px] text-ink-500">{t('shift.blindHint')}</div>}
             {report.documents.length > 0 && (
               <>
                 <div className="border-t border-ink-100 px-5 pt-4 pb-2 text-xs font-semibold text-ink-500">{t('shift.documents')}</div>
@@ -142,7 +169,10 @@ export function ShiftScreen() {
             {countFields}
             {!shift && needConfirm && rate && <Check label={t('shift.confirmRate', { rate: fmtRate(rate.rateE4, fmt) })} checked={confirmRate} onChange={setConfirmRate} />}
             {shift ? (
-              <button className="btn btn-danger btn-lg w-full" onClick={() => void close()}><Icon name="lock" />{t('shift.close')}</button>
+              <>
+                <button className="btn btn-danger btn-lg w-full" disabled={!bothCounted} onClick={() => void check()}><Icon name="lock" />{t('shift.close')}</button>
+                {!bothCounted && <p className="hint text-center">{t('shift.countBoth')}</p>}
+              </>
             ) : (
               <button className="btn btn-primary btn-lg w-full" disabled={needConfirm && !confirmRate} onClick={() => void open()}><Icon name="clock" />{t('shift.open')}</button>
             )}
@@ -174,6 +204,41 @@ export function ShiftScreen() {
           </table>
         )}
       </Section>
+
+      {counted && (
+        <Dialog
+          title={t('shift.closeConfirm')}
+          icon="lock"
+          size="md"
+          onClose={() => setCounted(null)}
+          footer={<><button className="btn" autoFocus onClick={() => setCounted(null)}>{t('shift.countAgain')}</button><button className="btn btn-danger min-w-36" onClick={() => void close()}><Icon name="lock" />{t('shift.close')}</button></>}
+        >
+          {counted === 'unknown' ? <p className="text-[14px] text-ink-700">{t('shift.closeNoDiff')}</p> : (
+            <>
+              <div className="card-flush" data-testid="shift-check">
+                <table className="tbl">
+                  <thead><tr><th /><th className="text-end">{t('shift.counted')}</th><th className="text-end">{t('shift.expected')}</th><th className="text-end">{t('shift.variance')}</th></tr></thead>
+                  <tbody>
+                    {(['USD', 'SYP'] as const).map((c) => {
+                      const r = counted[c];
+                      const m = (v: number) => money({ currency: c, minor: v }, fmt);
+                      return (
+                        <tr key={c}>
+                          <td><Badge>{c === 'USD' ? t('common.usd') : t('common.syp')}</Badge></td>
+                          <td className="num text-end font-semibold">{m(r.counted)}</td>
+                          <td className="num text-end text-ink-600">{m(r.expected)}</td>
+                          <td className={`num text-end font-bold ${r.variance === 0 ? 'text-emerald-700' : r.variance < 0 ? 'text-red-700' : 'text-amber-700'}`}>{r.variance > 0 ? '+' : ''}{m(r.variance)}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              <p className="mt-3 text-[13.5px] text-ink-700">{counted.USD.variance === 0 && counted.SYP.variance === 0 ? t('shift.matches') : t('shift.differs')}</p>
+            </>
+          )}
+        </Dialog>
+      )}
 
       {drawer && (
         <Dialog title={t('shift.drawer')} icon="drawer" onClose={() => setDrawer(false)} footer={<><button className="btn" onClick={() => setDrawer(false)}>{t('common.cancel')}</button><button className="btn btn-primary" onClick={() => void act(async () => { await withApproval((tok) => call('drawer.open', { reason, approvalToken: tok.approvalToken ?? null })); setDrawer(false); })}>{t('common.confirm')}</button></>}>

@@ -1,11 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { Money } from '@azizpos/core';
+import { convert, usdEquivalent, type Money } from '@azizpos/core';
 import type { Cart } from '../../../shared/sales';
 import { ApiError, call } from '../api';
 import { useApp } from '../state';
 import { money, moneyInput, parseAmount } from '../lib/format';
-import { Callout, Check, Dialog, Field, Kbd, MoneyInput, Segmented, initials, useErrorText, useWithApproval } from '../components/ui';
+import { Callout, Check, Dialog, Field, Kbd, MoneyInput, Segmented, initials, useConfirm, useErrorText, useWithApproval } from '../components/ui';
 import { Icon } from '../components/icons';
 import { PartyPicker, PhoneMatch, usePhoneLookup, useBalanceText, type PartyRow } from '../components/pickers';
 import type { PricedCart } from './Sale';
@@ -31,6 +31,8 @@ const STEPS: Record<'USD' | 'SYP', number[]> = {
   USD: [500, 1_000, 2_000, 5_000, 10_000],
   SYP: [5_000, 10_000, 50_000, 100_000, 500_000],
 };
+/** Change above this (USD cents) on a payment of more than twice the invoice is asked about: a slip, or a code typed into the box. */
+const ODD_CHANGE_USD = 10_000;
 const roundUp = (m: number, step: number) => (m % step === 0 ? m : m + step - (m % step));
 /** The amount due plus up to three larger, rounder amounts a customer is likely to hand over. */
 function quickAmounts(due: number, c: 'USD' | 'SYP'): number[] {
@@ -52,17 +54,29 @@ export function PaymentDialog({ cart, priced, party, onParty, onClose, onPosted 
   const { fmt } = useApp();
   const errText = useErrorText();
   const withApproval = useWithApproval();
-  // Default: the customer pays the whole amount in the invoice currency.
-  const [usd, setUsd] = useState(priced.currency === 'USD' ? moneyInput(priced.totals.total, fmt) : '');
-  const [syp, setSyp] = useState(priced.currency === 'SYP' ? moneyInput(priced.totals.total, fmt) : '');
-  /** True once the cashier typed or chose an amount: a new total then no longer replaces it. */
-  const [typed, setTyped] = useState(false);
+  const ask = useConfirm();
+  // Default: the customer pays the whole amount in the invoice currency; on account, nothing now (T82).
+  const wholeAmount = { usd: priced.currency === 'USD' ? moneyInput(priced.totals.total, fmt) : '', syp: priced.currency === 'SYP' ? moneyInput(priced.totals.total, fmt) : '' };
+  const [usd, setUsd] = useState(wholeAmount.usd);
+  const [syp, setSyp] = useState(wholeAmount.syp);
+  /** The amounts the window filled in itself. While the boxes still hold them, a new total or "on account" replaces them. */
+  const filled = useRef(wholeAmount);
+  const untouched = () => usd === filled.current.usd && syp === filled.current.syp;
+  const fill = (a: { usd: string; syp: string }) => {
+    filled.current = a;
+    setUsd(a.usd);
+    setSyp(a.syp);
+  };
   const [changeCurrency, setChangeCurrency] = useState<'USD' | 'SYP'>('SYP');
   const [credit, setCredit] = useState(false);
   const [s, setS] = useState<Settlement | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const tenderRef = useRef<HTMLInputElement>(null);
+  const usdRef = useRef<HTMLInputElement>(null);
+  const sypRef = useRef<HTMLInputElement>(null);
+  const boxOf = (c: 'USD' | 'SYP') => (c === 'USD' ? usdRef : sypRef);
+  /** Back to a money box, so that Enter confirms (a button just clicked would take it instead). */
+  const focusBox = (c: 'USD' | 'SYP' = priced.currency) => setTimeout(() => boxOf(c).current?.focus(), 0);
 
   // The customer's price level can change the total: the untouched default amount follows it.
   const total = priced.totals.total.minor;
@@ -72,16 +86,20 @@ export function PaymentDialog({ cart, priced, party, onParty, onClose, onPosted 
     if (total === shownTotal.current) return;
     shownTotal.current = total;
     setRepriced(true);
-    if (typed) return;
-    const text = moneyInput(priced.totals.total, fmt);
-    if (priced.currency === 'USD') setUsd(text);
-    else setSyp(text);
+    if (!credit && untouched()) fill(wholeAmount);
   }, [total]);
+
+  /** On account: the amount filled in goes to zero, unless the cashier typed what was paid. */
+  const chooseCredit = (on: boolean) => {
+    setCredit(on);
+    if (untouched()) fill(on ? { usd: '', syp: '' } : wholeAmount);
+    focusBox();
+  };
 
   const attach = (p: PartyRow | null) => {
     onParty(p);
-    if (!p) setCredit(false);
-    setTimeout(() => tenderRef.current?.focus(), 0);
+    if (!p && credit) chooseCredit(false);
+    else focusBox();
   };
 
   const tenders = () => {
@@ -110,6 +128,13 @@ export function PaymentDialog({ cart, priced, party, onParty, onClose, onPosted 
     if (!tn || busy) return;
     setBusy(true);
     try {
+      const paidUsd = tn.reduce((a, m) => a + usdEquivalent(m, priced.rateE4).minor, 0);
+      const dueUsd = usdEquivalent(priced.totals.total, priced.rateE4).minor;
+      if (paidUsd - dueUsd > ODD_CHANGE_USD && paidUsd > 2 * dueUsd) {
+        const change = { currency: changeCurrency, minor: convert({ currency: 'USD', minor: paidUsd - dueUsd }, changeCurrency, priced.rateE4).minor };
+        const sure = await ask({ title: t('pay.oddTitle'), body: t('pay.oddBody', { paid: tn.map((m) => money(m, fmt)).join(' + '), due: money(priced.totals.total, fmt), change: money(change, fmt) }), confirmLabel: t('pay.oddYes'), danger: true, focusCancel: true });
+        if (!sure) return focusBox();
+      }
       const r = await withApproval(
         (tok) => call<{ id: string; number: string; change: Money | null; debt: Money | null; printError: string | null }>('sales.post', { cart, payment: { tenders: tn, changeCurrency, credit }, approvals: tok }),
         (perm) => APPROVAL_KEYS[perm] ?? 'discount',
@@ -125,7 +150,6 @@ export function PaymentDialog({ cart, priced, party, onParty, onClose, onPosted 
   /** What the whole invoice costs in one currency (the other one is the converted total). */
   const dueIn = (c: 'USD' | 'SYP') => (c === priced.currency ? priced.totals.total : priced.otherTotal);
   const payAll = (c: 'USD' | 'SYP', minor: number) => {
-    setTyped(true);
     const text = moneyInput({ currency: c, minor }, fmt);
     if (c === 'USD') {
       setUsd(text);
@@ -134,7 +158,15 @@ export function PaymentDialog({ cart, priced, party, onParty, onClose, onPosted 
       setSyp(text);
       setUsd('');
     }
+    focusBox(c);
   };
+
+  // What the customer owes now and would owe after this invoice, against their limit.
+  const debtUsd = party ? party.balances.filter((b) => b.ledger === 'receivable').reduce((a, b) => a + b.usd, 0) : 0;
+  const newDebtUsd = s?.debt ? usdEquivalent(s.debt.money, priced.rateE4).minor : 0;
+  const limitUsd = party?.creditLimitUsd ?? null;
+  const overLimit = credit && limitUsd !== null && debtUsd + newDebtUsd > limitUsd;
+  const inUsd = (minor: number) => money({ currency: 'USD', minor }, fmt);
 
   const tender = (c: 'USD' | 'SYP') => (
     <div className="rounded-xl border border-ink-150 p-3.5">
@@ -143,14 +175,15 @@ export function PaymentDialog({ cart, priced, party, onParty, onClose, onPosted 
           size="lg"
           currency={c}
           value={c === 'USD' ? usd : syp}
-          onChange={(v) => {
-            setTyped(true);
-            (c === 'USD' ? setUsd : setSyp)(v);
-          }}
-          ref={priced.currency === c ? tenderRef : undefined}
+          onChange={c === 'USD' ? setUsd : setSyp}
+          ref={boxOf(c)}
           autoFocus={priced.currency === c}
           onFocus={(e) => e.target.select()}
-          onKeyDown={(e) => e.key === 'Enter' && void confirm()}
+          onKeyDown={(e) => {
+            if (e.key !== 'Enter') return;
+            e.preventDefault(); // or this same Enter would answer the question confirm() may open
+            void confirm();
+          }}
         />
       </Field>
       <div className="mt-2.5 flex flex-wrap gap-1.5">
@@ -201,15 +234,15 @@ export function PaymentDialog({ cart, priced, party, onParty, onClose, onPosted 
           <div className={`rounded-xl p-4 ${!s ? 'bg-ink-50' : !s.settled ? 'bg-red-50' : 'bg-emerald-50'}`}>
             <div className="flex items-center justify-between gap-2">
               <span className={`text-xs font-semibold ${!s ? 'text-ink-500' : !s.settled ? 'text-red-700' : 'text-emerald-800'}`}>
-                {!s ? t('pay.due') : !s.settled ? t('pay.remaining') : s.change ? t('pay.change') : t('pay.settled')}
+                {!s ? t('pay.due') : !s.settled ? t('pay.remaining') : s.debt ? t('pay.accountShort') : s.change ? t('pay.change') : t('pay.settled')}
               </span>
               <span className="flex items-center gap-1.5 text-[11px] text-ink-500">
                 {t('pay.changeIn')}
-                <Segmented size="sm" label={t('pay.changeIn')} value={changeCurrency} onChange={setChangeCurrency} options={[['SYP', t('common.syp')], ['USD', t('common.usd')]]} />
+                <Segmented size="sm" label={t('pay.changeIn')} value={changeCurrency} onChange={(c) => { setChangeCurrency(c); focusBox(); }} options={[['SYP', t('common.syp')], ['USD', t('common.usd')]]} />
               </span>
             </div>
             {s && s.settled && s.change && <div data-testid="pay-change" className="num mt-1.5 text-start text-[40px] font-bold leading-tight text-emerald-700">{money(s.change.money, fmt)}</div>}
-            {s && s.settled && !s.change && <div className="mt-2 flex items-center gap-2 text-[17px] font-bold text-emerald-800"><Icon name="checkCircle" className="size-6" />{s.debt ? t('pay.onAccount') : t('pay.noChange')}</div>}
+            {s && s.settled && !s.change && <div className="mt-2 flex items-center gap-2 text-[17px] font-bold text-emerald-800"><Icon name="checkCircle" className="size-6" />{s.debt ? t(s.debt.money.minor > 0 && (tenders() ?? []).length > 0 ? 'pay.onAccount' : 'pay.allOnAccount') : t('pay.noChange')}</div>}
             {s && !s.settled && (
               <>
                 <div className="num mt-1.5 text-start text-[30px] font-bold leading-tight text-red-700">{money(s.due.USD, fmt)}</div>
@@ -226,13 +259,29 @@ export function PaymentDialog({ cart, priced, party, onParty, onClose, onPosted 
           })()}
           {party && party.kind !== 'supplier' && (
             <div className="rounded-xl border border-ink-150 p-3">
-              <Check label={t('pay.credit')} hint={party.nameAr} checked={credit} onChange={setCredit} />
+              <Check label={t('pay.credit')} hint={party.nameAr} checked={credit} onChange={chooseCredit} />
+              <dl className="mt-2.5 space-y-1 border-t border-ink-100 pt-2.5 text-[13px]" data-testid="pay-credit">
+                <CreditRow label={t('pay.owesNow')} value={inUsd(debtUsd)} />
+                {credit && <CreditRow label={t('pay.owesAfter')} value={inUsd(debtUsd + newDebtUsd)} strong bad={overLimit} />}
+                {limitUsd !== null && <CreditRow label={t('pay.limitLeft', { limit: inUsd(limitUsd) })} value={inUsd(limitUsd - debtUsd - (credit ? newDebtUsd : 0))} bad={overLimit} />}
+              </dl>
+              {overLimit && <p className="mt-2 text-xs font-semibold text-red-700">{t('pay.overLimit')}</p>}
+              {credit && s?.settled && newDebtUsd === 0 && <p className="mt-2 text-xs font-semibold text-amber-800">{t('pay.nothingOnAccount')}</p>}
             </div>
           )}
           {error && <Callout tone="red">{error}</Callout>}
         </div>
       </div>
     </Dialog>
+  );
+}
+
+function CreditRow({ label, value, strong, bad }: { label: string; value: string; strong?: boolean; bad?: boolean }) {
+  return (
+    <div className="flex items-baseline justify-between gap-2">
+      <dt className="text-ink-500">{label}</dt>
+      <dd className={`num ${strong ? 'text-[15px] font-bold' : 'font-semibold'} ${bad ? 'text-red-700' : 'text-ink-900'}`}>{value}</dd>
+    </div>
   );
 }
 

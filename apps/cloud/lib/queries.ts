@@ -12,6 +12,7 @@ import {
   type PriceRounding, type PriceVsCost, type UnitAmount,
 } from '@azizpos/core';
 import { RETAIL_PRICE_LEVEL_ID } from '@azizpos/db/constants';
+import { freshnessOf, priceTrust, type Freshness } from './freshness';
 import { dayOf, foldSql, LINE_USD, SHOP_TZ, SIGN } from './sqlparts';
 
 export type Db = Pick<Pool, 'query'>;
@@ -58,6 +59,220 @@ async function dayProfit(db: Db, now: number): Promise<{ sales: number; cost: nu
     [SHOP_TZ, now],
   );
   return { sales: n(r.rows[0]?.sales), cost: n(r.rows[0]?.cost) };
+}
+
+/* ---------------- One day, one invoice ---------------- */
+
+export interface InvoiceRow {
+  readonly id: string;
+  readonly type: 'sales_invoice' | 'sales_return';
+  readonly number: string | null;
+  readonly at: number;
+  readonly currency: Currency;
+  readonly total: number;
+  readonly totalUsd: number;
+  readonly debtUsd: number;
+  readonly customer: string | null;
+  readonly cashier: string | null;
+  readonly items: number;
+}
+
+export interface DayDetail {
+  readonly salesUsd: number;
+  readonly invoices: number;
+  readonly returns: number;
+  readonly creditUsd: number;
+  /** Null without the `costs` area. */
+  readonly profitUsd: number | null;
+  readonly cashiers: readonly { readonly name: string; readonly invoices: number; readonly salesUsd: number }[];
+  /** The newest `limit`; the numbers above count all. */
+  readonly rows: readonly InvoiceRow[];
+}
+
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+export const isDay = (s: string): boolean => DAY_RE.test(s) && !Number.isNaN(Date.parse(`${s}T00:00:00Z`));
+
+/** The invoices and returns of one shop day ("YYYY-MM-DD"), newest first (DECISIONS T90). */
+export async function dayDetail(db: Db, day: string, opts: { costs: boolean; limit?: number }): Promise<DayDetail> {
+  // A wide window by the clock so the index is used, then the shop's own calendar day.
+  const noon = Date.parse(`${day}T12:00:00Z`);
+  const where = `d.type IN ${SALES} AND d.doc_date BETWEEN $2::bigint - 129600000 AND $2::bigint + 129600000 AND ${dayOf('d.doc_date', '$1')} = $3::date`;
+  const [r, c, p] = await Promise.all([
+    db.query(
+      `SELECT d.id, d.type, d.number, d.doc_date, d.currency, d.total, d.total_usd, d.debt_usd, pa.name_ar AS customer, u.display_name AS cashier,
+              (SELECT COUNT(*) FROM document_lines dl WHERE dl.document_id = d.id)::int AS items
+         FROM documents d LEFT JOIN parties pa ON pa.id = d.party_id LEFT JOIN users u ON u.id = d.user_id
+        WHERE ${where} ORDER BY d.doc_date DESC, d.id DESC LIMIT $4`,
+      [SHOP_TZ, noon, day, opts.limit ?? 300],
+    ),
+    db.query(
+      `SELECT COALESCE(u.display_name, '') AS name, COUNT(*) FILTER (WHERE d.type = 'sales_invoice')::int AS invoices, COUNT(*) FILTER (WHERE d.type = 'sales_return')::int AS returns,
+              SUM(${SIGN} * d.total_usd)::bigint AS sales, COALESCE(SUM(CASE d.type WHEN 'sales_invoice' THEN d.debt_usd ELSE 0 END), 0)::bigint AS credit
+         FROM documents d LEFT JOIN users u ON u.id = d.user_id WHERE ${where} GROUP BY 1 ORDER BY 4 DESC`,
+      [SHOP_TZ, noon, day],
+    ),
+    opts.costs
+      ? db.query(`SELECT COALESCE(SUM(${SIGN} * (${LINE_USD} - dl.cost_usd)), 0)::bigint AS profit FROM document_lines dl JOIN documents d ON d.id = dl.document_id WHERE ${where}`, [SHOP_TZ, noon, day])
+      : null,
+  ]);
+  const sum = (k: string) => c.rows.reduce((a, x) => a + n(x[k]), 0);
+  return {
+    salesUsd: sum('sales'),
+    invoices: sum('invoices'),
+    returns: sum('returns'),
+    creditUsd: sum('credit'),
+    profitUsd: p ? n(p.rows[0]?.profit) : null,
+    cashiers: c.rows.map((x) => ({ name: x.name as string, invoices: n(x.invoices), salesUsd: n(x.sales) })),
+    rows: r.rows.map((x) => ({
+      id: x.id as string,
+      type: x.type as InvoiceRow['type'],
+      number: (x.number as string | null) ?? null,
+      at: n(x.doc_date),
+      currency: x.currency as Currency,
+      total: n(x.total),
+      totalUsd: n(x.total_usd),
+      debtUsd: Math.abs(n(x.debt_usd)),
+      customer: (x.customer as string | null) ?? null,
+      cashier: (x.cashier as string | null) ?? null,
+      items: n(x.items),
+    })),
+  };
+}
+
+export interface InvoiceDetail extends InvoiceRow {
+  readonly rateE4: number;
+  readonly discounts: number;
+  readonly partyId: string | null;
+  readonly notes: string | null;
+  readonly original: { readonly id: string; readonly number: string | null } | null;
+  readonly returnedBy: readonly { readonly id: string; readonly number: string | null }[];
+  readonly lines: readonly { readonly name: string; readonly nameEn: string | null; readonly code: string; readonly unit: string | null; readonly qtyE3: number; readonly unitPriceE4: number; readonly net: number; readonly profitUsd: number | null }[];
+  /** Money in (+) and out (-) of the drawer, per payment. */
+  readonly payments: readonly { readonly currency: Currency; readonly minor: number }[];
+  readonly profitUsd: number | null;
+}
+
+/** One sales invoice or return with its lines (DECISIONS T90). Costs only for users who may see them. */
+export async function invoiceDetail(db: Db, id: string, opts: { costs: boolean }): Promise<InvoiceDetail | null> {
+  const r = await db.query(
+    `SELECT d.*, pa.name_ar AS customer, u.display_name AS cashier, o.number AS original_number
+       FROM documents d LEFT JOIN parties pa ON pa.id = d.party_id LEFT JOIN users u ON u.id = d.user_id LEFT JOIN documents o ON o.id = d.original_document_id
+      WHERE d.id = $1 AND d.type IN ${SALES}`,
+    [id],
+  );
+  const d = r.rows[0] as Record<string, unknown> | undefined;
+  if (!d) return null;
+  const [lr, pr, br] = await Promise.all([
+    db.query(
+      `SELECT dl.qty_e3, dl.unit_price_e4, dl.net, dl.cost_usd, ${LINE_USD} AS usd, i.name_ar, i.name_en, i.code, iu.name_ar AS unit
+         FROM document_lines dl JOIN documents d ON d.id = dl.document_id LEFT JOIN items i ON i.id = dl.item_id LEFT JOIN item_units iu ON iu.id = dl.unit_id
+        WHERE dl.document_id = $1 ORDER BY dl.line_no`,
+      [id],
+    ),
+    // Sales rows are stored "tender in, change out"; a return's are negated (the till's documents.ts `cashIn`).
+    db.query(`SELECT currency, SUM(CASE kind WHEN 'change' THEN -amount ELSE amount END)::bigint AS amount FROM document_payments WHERE document_id = $1 GROUP BY currency ORDER BY currency DESC`, [id]),
+    db.query(`SELECT id, number FROM documents WHERE original_document_id = $1 ORDER BY doc_date`, [id]),
+  ]);
+  const sign = d.type === 'sales_return' ? -1 : 1;
+  const lines = lr.rows.map((x) => ({
+    name: (x.name_ar as string | null) ?? '',
+    nameEn: (x.name_en as string | null) ?? null,
+    code: (x.code as string | null) ?? '',
+    unit: (x.unit as string | null) ?? null,
+    qtyE3: n(x.qty_e3),
+    unitPriceE4: n(x.unit_price_e4),
+    net: n(x.net),
+    profitUsd: opts.costs ? sign * (n(x.usd) - n(x.cost_usd)) : null,
+  }));
+  return {
+    id,
+    type: d.type as InvoiceRow['type'],
+    number: (d.number as string | null) ?? null,
+    at: n(d.doc_date),
+    currency: d.currency as Currency,
+    total: n(d.total),
+    totalUsd: n(d.total_usd),
+    debtUsd: Math.abs(n(d.debt_usd)),
+    customer: (d.customer as string | null) ?? null,
+    cashier: (d.cashier as string | null) ?? null,
+    items: lines.length,
+    rateE4: n(d.rate_e4),
+    discounts: n(d.line_discounts) + n(d.invoice_discount),
+    partyId: (d.party_id as string | null) ?? null,
+    notes: (d.notes as string | null) ?? null,
+    original: d.original_document_id ? { id: d.original_document_id as string, number: (d.original_number as string | null) ?? null } : null,
+    returnedBy: br.rows.map((x) => ({ id: x.id as string, number: (x.number as string | null) ?? null })),
+    lines,
+    payments: pr.rows.map((x) => ({ currency: x.currency as Currency, minor: n(x.amount) })).filter((x) => x.minor !== 0),
+    profitUsd: opts.costs ? lines.reduce((a, l) => a + (l.profitUsd ?? 0), 0) : null,
+  };
+}
+
+/* ---------------- Cash and shifts (owner) ---------------- */
+
+export interface CashBoxRow {
+  readonly id: string;
+  readonly nameAr: string;
+  readonly nameEn: string;
+  readonly currency: Currency;
+  readonly amount: number;
+}
+
+export interface ShiftRow {
+  readonly id: string;
+  readonly till: string;
+  readonly openedAt: number;
+  readonly closedAt: number | null;
+  readonly openedBy: string | null;
+  readonly closedBy: string | null;
+  readonly salesUsd: number;
+  readonly invoices: number;
+  /** What was counted against what should have been there, once closed. */
+  readonly counts: readonly { readonly currency: Currency; readonly counted: number; readonly expected: number; readonly variance: number }[];
+  /** How many times the count was checked against the drawer before closing (T83): more than once is worth a question. */
+  readonly checks: number;
+}
+
+export interface Cash {
+  readonly boxes: readonly CashBoxRow[];
+  readonly shifts: readonly ShiftRow[];
+}
+
+/** What every cash box holds, and the last shifts with their differences (DECISIONS T90). */
+export async function cashOverview(db: Db, limit = 20): Promise<Cash> {
+  const [b, s] = await Promise.all([
+    db.query(
+      `SELECT cb.id, cb.name_ar, cb.name_en, cb.currency, COALESCE(SUM(jl.amount), 0)::bigint AS amount
+         FROM cash_boxes cb LEFT JOIN journal_lines jl ON jl.cash_box_id = cb.id
+        WHERE cb.deleted_at IS NULL AND cb.active GROUP BY cb.id ORDER BY cb.kind DESC, cb.name_ar, cb.currency DESC`,
+    ),
+    db.query(
+      `SELECT s.id, s.opened_at, s.closed_at, dv.name AS till, uo.display_name AS opened_by, uc.display_name AS closed_by,
+              COALESCE(x.sales, 0)::bigint AS sales, COALESCE(x.invoices, 0)::int AS invoices, COALESCE(k.n, 0)::int AS checks,
+              (SELECT json_agg(json_build_object('currency', c.currency, 'counted', c.counted, 'expected', c.expected, 'variance', c.variance) ORDER BY c.currency DESC) FROM cash_counts c WHERE c.shift_id = s.id AND c.kind = 'close') AS counts
+         FROM (SELECT * FROM shifts WHERE deleted_at IS NULL ORDER BY opened_at DESC LIMIT $1) s
+         LEFT JOIN devices dv ON dv.id = s.device_id LEFT JOIN users uo ON uo.id = s.user_id LEFT JOIN users uc ON uc.id = s.closed_by
+         LEFT JOIN LATERAL (SELECT SUM(${SIGN} * d.total_usd) AS sales, COUNT(*) FILTER (WHERE d.type = 'sales_invoice') AS invoices FROM documents d WHERE d.shift_id = s.id AND d.type IN ${SALES}) x ON true
+         LEFT JOIN (SELECT entity_id, COUNT(*) AS n FROM audit_log WHERE action = 'shift.count_check' GROUP BY entity_id) k ON k.entity_id = s.id
+        ORDER BY s.opened_at DESC`,
+      [limit],
+    ),
+  ]);
+  return {
+    boxes: b.rows.map((x) => ({ id: x.id as string, nameAr: x.name_ar as string, nameEn: x.name_en as string, currency: x.currency as Currency, amount: n(x.amount) })),
+    shifts: s.rows.map((x) => ({
+      id: x.id as string,
+      till: (x.till as string | null) ?? '',
+      openedAt: n(x.opened_at),
+      closedAt: x.closed_at === null ? null : n(x.closed_at),
+      openedBy: (x.opened_by as string | null) ?? null,
+      closedBy: (x.closed_by as string | null) ?? null,
+      salesUsd: n(x.sales),
+      invoices: n(x.invoices),
+      checks: n(x.checks),
+      counts: ((x.counts as Record<string, unknown>[] | null) ?? []).map((c) => ({ currency: c.currency as Currency, counted: n(c.counted), expected: n(c.expected), variance: n(c.variance) })),
+    })),
+  };
 }
 
 /* ---------------- Stock ---------------- */
@@ -478,6 +693,12 @@ export async function devices(db: Db) {
   }));
 }
 
+/** How old the numbers are: from the last contact of every till (DECISIONS T87). */
+export async function freshness(db: Db, now: number): Promise<Freshness> {
+  const r = await db.query(`SELECT name, code, GREATEST(last_seen_at, last_push_at, last_pull_at) AS at, revoked_at FROM device_credentials ORDER BY code`);
+  return freshnessOf(r.rows.map((x) => ({ name: x.name as string, code: x.code as string, at: x.at === null ? null : n(x.at), revoked: x.revoked_at !== null })), now);
+}
+
 export async function conflicts(db: Db) {
   const r = await db.query(`SELECT kind, entity, entity_id, details, created_at, resolved_at FROM sync_conflicts ORDER BY created_at DESC LIMIT 200`);
   return r.rows.map((x) => ({ kind: x.kind as string, entity: x.entity as string, entityId: x.entity_id as string, details: x.details as Record<string, unknown> | null, at: n(x.created_at), resolved: x.resolved_at !== null }));
@@ -534,8 +755,9 @@ export function bothCurrencies(price: UnitAmount, rateE4: number | null, roundin
 /* ---------------- Customer price check (public) ---------------- */
 
 export type PublicPrice =
-  | { readonly status: 'ok'; readonly nameAr: string; readonly unitAr: string; readonly syp: UnitAmount }
-  /** No retail price for the base unit, or no rate yet for a USD price. */
+  /** `doubt`: no till has reached the cloud for a while, so the price may have changed (T87). */
+  | { readonly status: 'ok'; readonly nameAr: string; readonly unitAr: string; readonly syp: UnitAmount; readonly doubt: boolean }
+  /** No retail price for the base unit, no rate yet for a USD price, or the shop has been offline too long to say. */
   | { readonly status: 'noPrice'; readonly nameAr: string; readonly unitAr: string }
   /** No such item, deleted or inactive (the till would not sell it). */
   | { readonly status: 'missing' };
@@ -556,7 +778,9 @@ export async function publicPrice(db: Db, itemId: string, now: number): Promise<
   const it = ir.rows[0];
   if (!it) return { status: 'missing' };
   const named = { nameAr: it.name_ar as string, unitAr: it.unit_ar as string };
-  const [s, rate] = await Promise.all([shopSettings(db), currentRate(db, now)]);
+  const [s, rate, f] = await Promise.all([shopSettings(db), currentRate(db, now), freshness(db, now)]);
+  const trust = priceTrust(f, now);
+  if (trust === 'ask') return { status: 'noPrice', ...named };
   const pr = await db.query(
     `SELECT currency, price_e4 FROM prices WHERE item_id = $1 AND unit_id = $2 AND price_level_id = $3 AND deleted_at IS NULL ORDER BY id LIMIT 1`,
     [itemId, it.unit_id, s.retailLevelId],
@@ -564,5 +788,5 @@ export async function publicPrice(db: Db, itemId: string, now: number): Promise<
   const p = pr.rows[0];
   if (!p) return { status: 'noPrice', ...named };
   const syp = bothCurrencies({ currency: p.currency as Currency, e4: n(p.price_e4) }, rate?.rateE4 ?? null, s.priceRounding).SYP;
-  return syp ? { status: 'ok', ...named, syp } : { status: 'noPrice', ...named };
+  return syp ? { status: 'ok', ...named, syp, doubt: trust === 'doubt' } : { status: 'noPrice', ...named };
 }

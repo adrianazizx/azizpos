@@ -4,6 +4,7 @@ import { getPool } from '@/lib/db';
 import { rates, shopSettings } from '@/lib/queries';
 import { dateTime, rate } from '@/lib/format';
 import { Empty, PageTitle, Section, Stat } from '@/components/ui';
+import { AsOf } from '@/components/as-of';
 
 /** The exchange rate the tills use, and its history (rates are set on a till). */
 export default async function Rates() {
@@ -15,9 +16,10 @@ export default async function Rates() {
   const current = list[0];
   return (
     <>
+      <AsOf />
       <PageTitle title={d.rates} />
       <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Stat icon="exchange" tone="brand" label={d.currentRate} value={current ? rate(current.rateE4, s.sypUnit) : d.noRate} sub={current ? `${d.setAgo} ${ago(current.at, d)}${current.by ? ` · ${current.by}` : ''}` : undefined} />
+        <Stat icon="exchange" tone="brand" label={d.currentRate} value={current ? rate(current.rateE4, s.sypUnit) : d.noRate} sub={current ? `${ago(current.at, d, Date.now(), lang)}${current.by ? ` · ${current.by}` : ''}` : undefined} />
       </div>
       <Section flush icon="clock" title={d.history}>
         {list.length === 0 ? (

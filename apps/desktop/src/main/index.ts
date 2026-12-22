@@ -129,6 +129,8 @@ app.whenReady().then(async () => {
     } catch (err) {
       if (err instanceof AppError) return { ok: false, error: { code: err.code, params: err.params } };
       if (err instanceof ZodError) return { ok: false, error: { code: 'errors.invalid_input', params: { detail: err.issues[0]?.message ?? '' } } };
+      // The money core refuses a number it cannot hold exactly (packages/core/src/money/round.ts).
+      if (err instanceof RangeError && /safe integer/i.test(err.message)) return { ok: false, error: { code: 'errors.number_too_big' } };
       console.error(`[api] ${method}`, err);
       return { ok: false, error: { code: 'errors.unexpected', params: { detail: err instanceof Error ? err.message : String(err) } } };
     }

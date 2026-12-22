@@ -40,6 +40,7 @@ export default async function PriceCheck({ params }: { params: Promise<{ slug: s
                 <div className="mt-6 text-[13px] font-semibold text-ink-500">{d.customerPrice}</div>
                 <div className="num mt-1 text-[38px] font-bold leading-tight text-brand-700" data-testid="price-syp">{unitPrice('SYP', p.syp.e4, shop.sypUnit, lang)}</div>
                 <div className="mt-1 text-[13px] text-ink-500">{fill(d.perUnit, { unit: p.unitAr })}</div>
+                {p.doubt && <p className="mt-4 rounded-lg bg-amber-50 px-3 py-2.5 text-[13.5px] font-semibold text-amber-900" data-testid="price-doubt">{d.priceDoubt}</p>}
               </>
             ) : (
               <p className="mt-6 text-[15px] font-semibold text-ink-700" data-testid="price-none">{d.askCashier}</p>

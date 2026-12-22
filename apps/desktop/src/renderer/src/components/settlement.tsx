@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { convert, type Money } from '@azizpos/core';
 import { call } from '../api';
@@ -97,7 +97,18 @@ export function SettlementFields({ s, fixedParty, onEnter }: { s: SettlementStat
   const [pick, setPick] = useState(false);
   const p = s.party;
   const m = (c: Cur, v: number) => money({ currency: c, minor: v }, fmt);
-  const enter = (e: React.KeyboardEvent) => e.key === 'Enter' && onEnter?.();
+  const enter = (e: React.KeyboardEvent) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault(); // or this same Enter would answer a question posting may open
+    onEnter?.();
+  };
+  // After "full balance" the cursor goes to the amount it filled in: Enter then posts instead of pressing the button again.
+  const usdRef = useRef<HTMLInputElement>(null);
+  const sypRef = useRef<HTMLInputElement>(null);
+  const fill = (c: Cur, minor: number) => {
+    s.fill(c, minor);
+    setTimeout(() => (c === 'USD' ? usdRef : sypRef).current?.focus(), 0);
+  };
   return (
     <div className="grid grid-cols-2 gap-4">
       {!fixedParty && <Field label={t('common.party')} className="col-span-2"><PickerButton icon="users" value={p?.nameAr} placeholder={t('vouchers.chooseParty')} onClick={() => setPick(true)} /></Field>}
@@ -126,13 +137,13 @@ export function SettlementFields({ s, fixedParty, onEnter }: { s: SettlementStat
           <Segmented className="w-full" value={s.ledger} onChange={s.setLedger} options={[['receivable', t('parties.receivable')], ['payable', t('parties.payable')]]} />
         </div>
       )}
-      <Field label={`${t('common.amount')} — ${t('common.usd')}`}><MoneyInput currency="USD" value={s.usd} onChange={s.setUsd} autoFocus={!!fixedParty && s.currency === 'USD'} onFocus={(e) => e.target.select()} onKeyDown={enter} /></Field>
-      <Field label={`${t('common.amount')} — ${t('common.syp')}`}><MoneyInput currency="SYP" value={s.syp} onChange={s.setSyp} autoFocus={!!fixedParty && s.currency === 'SYP'} onFocus={(e) => e.target.select()} onKeyDown={enter} /></Field>
+      <Field label={`${t('common.amount')} — ${t('common.usd')}`}><MoneyInput ref={usdRef} currency="USD" value={s.usd} onChange={s.setUsd} autoFocus={!!fixedParty && s.currency === 'USD'} onFocus={(e) => e.target.select()} onKeyDown={enter} /></Field>
+      <Field label={`${t('common.amount')} — ${t('common.syp')}`}><MoneyInput ref={sypRef} currency="SYP" value={s.syp} onChange={s.setSyp} autoFocus={!!fixedParty && s.currency === 'SYP'} onFocus={(e) => e.target.select()} onKeyDown={enter} /></Field>
       {p && s.owed > 0 && (
         <div className="col-span-2 -mt-1 flex flex-wrap gap-1.5">
-          <button type="button" className="btn btn-sm btn-soft" onClick={() => s.fill(s.currency, s.owed)}><Icon name="check" />{t('settle.full')} <span className="num">{m(s.currency, s.owed)}</span></button>
+          <button type="button" className="btn btn-sm btn-soft" onClick={() => fill(s.currency, s.owed)}><Icon name="check" />{t('settle.full')} <span className="num">{m(s.currency, s.owed)}</span></button>
           {rate && s.currency === 'USD' && (
-            <button type="button" className="btn btn-sm" onClick={() => s.fill('SYP', convert({ currency: 'USD', minor: s.owed }, 'SYP', rate.rateE4).minor)}>{t('settle.fullInSyp')} <span className="num">{m('SYP', convert({ currency: 'USD', minor: s.owed }, 'SYP', rate.rateE4).minor)}</span></button>
+            <button type="button" className="btn btn-sm" onClick={() => fill('SYP', convert({ currency: 'USD', minor: s.owed }, 'SYP', rate.rateE4).minor)}>{t('settle.fullInSyp')} <span className="num">{m('SYP', convert({ currency: 'USD', minor: s.owed }, 'SYP', rate.rateE4).minor)}</span></button>
           )}
         </div>
       )}

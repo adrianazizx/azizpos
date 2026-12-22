@@ -615,3 +615,7 @@ export function countItems(ctx: AppContext): number {
   return ctx.db.select({ n: sql<number>`count(*)` }).from(items).where(isNull(items.deletedAt)).get()?.n ?? 0;
 }
 
+/** Items as the search shows them, in the order asked for (the quick-item buttons, DECISIONS T89). */
+export function itemHits(ctx: AppContext, ids: readonly string[], priceLevelId: string | null): ItemHit[] {
+  return hits(ctx, [...ids], priceLevelId);
+}

@@ -212,13 +212,17 @@ export async function enrol(pool: Pool, req: EnrolRequest, now: number): Promise
     if (!req.device && !(await client.query(`SELECT 1 FROM users WHERE deleted_at IS NULL LIMIT 1`)).rowCount) {
       throw new SyncHttpError(409, 'The cloud has no shop yet: enrol the first till from Settings -> Sync', 'enrol_no_shop');
     }
-    const taken = (await client.query(`SELECT device_id, code FROM device_credentials`)).rows as { device_id: string; code: string }[];
+    const taken = (await client.query(`SELECT device_id, code, revoked_at FROM device_credentials`)).rows as { device_id: string; code: string; revoked_at: string | null }[];
+    // A till the owner disconnected may come back with a new code (DECISIONS T86): same row, new token, so
+    // what it already sent stays known and it carries on from where it stopped. Its old token stays dead.
+    const own = taken.find((t) => t.device_id === req.device?.deviceId);
+    const rejoins = !!own && own.revoked_at !== null;
     let deviceId: string;
     let deviceCode: string;
     let deviceName: string;
     if (req.device) {
-      if (taken.some((t) => t.device_id === req.device?.deviceId)) throw new SyncHttpError(409, 'This till is already enrolled; revoke it first', 'enrol_device_enrolled');
-      if (taken.some((t) => t.code === req.device?.deviceCode)) throw new SyncHttpError(409, `Device code ${req.device.deviceCode} is used by another till`, 'enrol_device_code_taken');
+      if (own && !rejoins) throw new SyncHttpError(409, 'This till is already enrolled; revoke it first', 'enrol_device_enrolled');
+      if (taken.some((t) => t.code === req.device?.deviceCode && t.device_id !== req.device.deviceId)) throw new SyncHttpError(409, `Device code ${req.device.deviceCode} is used by another till`, 'enrol_device_code_taken');
       deviceId = req.device.deviceId;
       deviceCode = req.device.deviceCode;
       deviceName = req.device.deviceName;
@@ -230,10 +234,14 @@ export async function enrol(pool: Pool, req: EnrolRequest, now: number): Promise
       deviceName = codeRow.device_name;
     }
     const token = crypto.randomBytes(32).toString('base64url');
-    await client.query(
-      `INSERT INTO device_credentials (device_id, branch_id, name, code, token_hash, created_at, app_version) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-      [deviceId, codeRow.branch_id, deviceName, deviceCode, sha256(token), now, req.appVersion],
-    );
+    if (rejoins) {
+      await client.query(`UPDATE device_credentials SET token_hash = $2, revoked_at = NULL, app_version = $3 WHERE device_id = $1`, [deviceId, sha256(token), req.appVersion]);
+    } else {
+      await client.query(
+        `INSERT INTO device_credentials (device_id, branch_id, name, code, token_hash, created_at, app_version) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        [deviceId, codeRow.branch_id, deviceName, deviceCode, sha256(token), now, req.appVersion],
+      );
+    }
     await client.query(`UPDATE enrolment_codes SET used_at = $2, device_id = $3 WHERE code_hash = $1`, [sha256(req.code), now, deviceId]);
     await client.query('COMMIT');
     return { deviceId, deviceCode, deviceName, branchId: codeRow.branch_id, token, serverTime: now };

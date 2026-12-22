@@ -1,11 +1,13 @@
-import { Fragment, useEffect, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useApp } from '../state';
 import { expiryMs, expiryText, parseQty, qty as fmtQty, serialList } from '../lib/format';
-import { Callout, Empty } from './ui';
+import { Callout, Empty, isDialogOpen, useToast } from './ui';
 import { Icon } from './icons';
 import { ItemSearch, itemDetail, type ItemDetail } from './pickers';
 import { trackingStock, type TrackingStock } from './tracking';
+import { scanFeedback } from '../lib/sound';
+import { useScanner } from '../lib/scanner';
 
 export interface ItemLine {
   itemId: string;
@@ -39,6 +41,17 @@ export async function lineFor(itemId: string, unitId?: string): Promise<ItemLine
   return { itemId: d.item.id, code: d.item.code, name: d.item.nameAr, units: d.units, unitId: unitId ?? d.units.find((u) => u.isBase)?.id ?? '', qty: '1', value: '', trackBatches: d.item.trackBatches, trackSerials: d.item.trackSerials, batchNo: '', expiry: '', serials: '' };
 }
 
+/**
+ * Put an item on the list. One that is already there in the same unit counts one more, like the sale screen;
+ * a line with a batch or serial numbers is one delivery of its own, so those always start a new line (T82).
+ */
+export function addLine(lines: readonly ItemLine[], line: ItemLine): { lines: ItemLine[]; index: number } {
+  const i = line.trackBatches || line.trackSerials ? -1 : lines.findIndex((l) => l.itemId === line.itemId && l.unitId === line.unitId);
+  const q = i >= 0 ? parseQty(lines[i]!.qty) : null;
+  if (i < 0 || q === null) return { lines: [...lines, line], index: lines.length };
+  return { lines: lines.map((l, j) => (j === i ? { ...l, qty: fmtQty(q + 1000) } : l)), index: i };
+}
+
 /** Pieces on a line (absolute), or null when the quantity is not a whole number of pieces. */
 function piecesOf(l: ItemLine): number | null {
   const q = parseQty(l.qty.trim().replace(/^-/, ''));
@@ -55,10 +68,20 @@ function piecesOf(l: ItemLine): number | null {
  * batch can be left empty for the first to expire), or either ('signed': adjustments).
  * With `onCreate`, an item that is not in the catalog yet can be added from here (purchases, T69).
  */
-export function ItemLines({ lines, onChange, valueLabel, showUnit = true, showValue = true, emptyText, direction = 'in', warehouseId = null, hint, onCreate }: { lines: ItemLine[]; onChange: (l: ItemLine[]) => void; valueLabel: string; showUnit?: boolean; showValue?: boolean; emptyText?: string; direction?: 'in' | 'out' | 'signed'; warehouseId?: string | null; /** Shown under a line's value input (e.g. the last purchase cost). */ hint?: (line: ItemLine, index: number) => ReactNode; /** Open the new-item window, with the text that found nothing (or ''). */ onCreate?: (text: string) => void }) {
+export function ItemLines({ lines, onChange, valueLabel, showUnit = true, showValue = true, emptyText, direction = 'in', warehouseId = null, hint, onCreate, valueRequired, lineTotal }: { /** Mark an empty value in red: a purchase line needs its cost (T82). */ valueRequired?: boolean; /** The line's total, shown in a last column. */ lineTotal?: (line: ItemLine) => string; lines: ItemLine[]; onChange: (l: ItemLine[]) => void; valueLabel: string; showUnit?: boolean; showValue?: boolean; emptyText?: string; direction?: 'in' | 'out' | 'signed'; warehouseId?: string | null; /** Shown under a line's value input (e.g. the last purchase cost). */ hint?: (line: ItemLine, index: number) => ReactNode; /** Open the new-item window, with the text that found nothing (or ''). */ onCreate?: (text: string) => void }) {
   const { t } = useTranslation();
-  const { fmt } = useApp();
+  const { fmt, settings } = useApp();
+  const toast = useToast();
   const [err, setErr] = useState<string | null>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const searchScan = useRef<((code: string) => void) | null>(null);
+  const qtyRefs = useRef<(HTMLInputElement | null)[]>([]);
+  const valueRefs = useRef<(HTMLInputElement | null)[]>([]);
+  const latest = useRef(lines);
+  latest.current = lines;
+  const scanSetting = settings?.device.scanSound;
+  // A scan adds the item whatever has the focus (T81); a window on top (the new item) takes its own.
+  useScanner({ mode: () => (isDialogOpen() ? 'native' : 'take'), onScan: (code) => searchScan.current?.(code) });
   // Batches and serials in stock in the document's warehouse, per tracked item.
   const [stock, setStock] = useState<Record<string, TrackingStock>>({});
   const trackedIds = [...new Set(lines.filter((l) => l.trackBatches || l.trackSerials).map((l) => l.itemId))].sort().join(',');
@@ -75,18 +98,29 @@ export function ItemLines({ lines, onChange, valueLabel, showUnit = true, showVa
 
   const add = async (hit: { itemId: string; unitId?: string }) => {
     try {
-      onChange([...lines, await lineFor(hit.itemId, hit.unitId)]);
+      const line = await lineFor(hit.itemId, hit.unitId);
+      // Read the list again: another scan may have landed while this item loaded.
+      const r = addLine(latest.current, line);
+      latest.current = r.lines;
+      onChange(r.lines);
+      if (r.index < r.lines.length - 1 || r.lines[r.index] !== line) toast(t('stock.addedToLine', { name: line.name, qty: r.lines[r.index]?.qty ?? '' }), 'info');
     } catch (e) {
       setErr(String(e));
     }
   };
   const set = (i: number, patch: Partial<ItemLine>) => onChange(lines.map((l, j) => (j === i ? { ...l, ...patch } : l)));
-  const cols = 3 + (showUnit ? 1 : 0) + (showValue ? 1 : 0);
+  const cols = 3 + (showUnit ? 1 : 0) + (showValue ? 1 : 0) + (lineTotal ? 1 : 0);
+  /** Enter walks quantity → cost → the search box, ready for the next item. */
+  const next = (e: React.KeyboardEvent, to: HTMLInputElement | null | undefined) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    (to ?? searchRef.current)?.focus();
+  };
   return (
     <div>
       <div className="border-b border-ink-100 p-3">
         <div className="flex gap-2">
-          <div className="min-w-0 flex-1"><ItemSearch placeholder={t('sale.scan')} onPick={(h) => void add(h)} onCreate={onCreate} /></div>
+          <div className="min-w-0 flex-1"><ItemSearch inputRef={searchRef} scanRef={searchScan} autoFocus placeholder={t('sale.scan')} onPick={(h) => void add(h)} onNotFound={() => scanFeedback('error', scanSetting)} onCreate={onCreate} /></div>
           {onCreate && <button type="button" className="btn shrink-0" onClick={() => onCreate('')}><Icon name="plus" />{t('purchases.newItem')}</button>}
         </div>
         {err && <div className="mt-2"><Callout tone="red">{err}</Callout></div>}
@@ -95,7 +129,7 @@ export function ItemLines({ lines, onChange, valueLabel, showUnit = true, showVa
         <Empty icon="scan" text={emptyText ?? t('stock.emptyLines')} />
       ) : (
         <table className="tbl">
-          <thead><tr><th className="w-10 text-center">#</th><th>{t('sale.item')}</th>{showUnit && <th className="w-36">{t('common.unit')}</th>}<th className="w-28">{t('common.qty')}</th>{showValue && <th className="w-36">{valueLabel}</th>}<th className="w-12" /></tr></thead>
+          <thead><tr><th className="w-10 text-center">#</th><th>{t('sale.item')}</th>{showUnit && <th className="w-36">{t('common.unit')}</th>}<th className="w-28">{t('common.qty')}</th>{showValue && <th className="w-36">{valueLabel}</th>}{lineTotal && <th className="w-28 text-end">{t('sale.lineTotal')}</th>}<th className="w-12" /></tr></thead>
           <tbody>
             {lines.map((l, i) => {
               const tracked = l.trackBatches || l.trackSerials;
@@ -118,8 +152,9 @@ export function ItemLines({ lines, onChange, valueLabel, showUnit = true, showVa
                         )}
                       </td>
                     )}
-                    <td><input className="input input-sm num text-center" aria-label={t('common.qty')} value={l.qty} onFocus={(e) => e.target.select()} onChange={(e) => set(i, { qty: e.target.value })} /></td>
-                    {showValue && <td><input className="input input-sm num text-center" aria-label={valueLabel} value={l.value} onChange={(e) => set(i, { value: e.target.value })} />{hint?.(l, i)}</td>}
+                    <td><input className="input input-sm num text-center" aria-label={t('common.qty')} ref={(el) => { qtyRefs.current[i] = el; }} value={l.qty} onFocus={(e) => e.target.select()} onChange={(e) => set(i, { qty: e.target.value })} onKeyDown={(e) => next(e, showValue ? valueRefs.current[i] : null)} /></td>
+                    {showValue && <td><input ref={(el) => { valueRefs.current[i] = el; }} className={`input input-sm num text-center ${valueRequired && l.value.trim() === '' ? '!border-red-400 bg-red-50/50' : ''}`} aria-label={valueLabel} aria-invalid={valueRequired && l.value.trim() === ''} value={l.value} onFocus={(e) => e.target.select()} onChange={(e) => set(i, { value: e.target.value })} onKeyDown={(e) => next(e, null)} />{hint?.(l, i)}</td>}
+                    {lineTotal && <td className="num text-end font-semibold">{lineTotal(l)}</td>}
                     <td><button className="btn btn-ghost btn-sm btn-icon opacity-60 group-hover:opacity-100 hover:!text-red-600" aria-label={t('common.delete')} onClick={() => onChange(lines.filter((_, j) => j !== i))}><Icon name="trash" /></button></td>
                   </tr>
                   {tracked && (

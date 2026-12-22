@@ -10,9 +10,9 @@ import { eq } from 'drizzle-orm';
 import { drafts } from '@azizpos/db/sqlite';
 import type { AppContext } from './context';
 
-export type CurrentKind = 'sale' | 'purchase';
+export type CurrentKind = 'sale' | 'purchase' | 'stocktake';
 
-const TYPE: Record<CurrentKind, string> = { sale: 'sales_current', purchase: 'purchase_current' };
+const TYPE: Record<CurrentKind, string> = { sale: 'sales_current', purchase: 'purchase_current', stocktake: 'stocktake_current' };
 
 export const currentDraftId = (kind: CurrentKind, userId: string) => `${TYPE[kind]}:${userId}`;
 
