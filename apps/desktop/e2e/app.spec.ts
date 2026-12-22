@@ -45,9 +45,13 @@ test('first run, login, sell, and stay offline', async () => {
   await page.getByRole('button', { name: 'دخول' }).click();
   await expect(page.getByText('115')).toBeVisible();
 
-  // The bundled Arabic font is in use.
-  const family = await page.evaluate(() => getComputedStyle(document.body).fontFamily);
-  expect(family).toContain('Noto Sans Arabic');
+  // The bundled Arabic font is in use, from the app's own files (not one installed on this computer).
+  const font = await page.evaluate(async () => {
+    await document.fonts.ready;
+    return { family: getComputedStyle(document.body).fontFamily, loaded: [...document.fonts].some((f) => f.family.includes('Cairo') && f.status === 'loaded') };
+  });
+  expect(font.family).toMatch(/^"?Cairo/);
+  expect(font.loaded).toBe(true);
 
   // Create an item: $2.50 with a barcode.
   await page.getByRole('button', { name: 'المواد', exact: true }).click();
