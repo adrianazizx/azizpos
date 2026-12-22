@@ -378,6 +378,8 @@ _A new session resumes from this file. Keep it current._
 - Code signing decision (docs/DEPLOYMENT.md §5).
 
 ## Known limitations
+- Below 1280 pixels wide (old 1024×768 monitors) the sale screen leaves about 45 pixels for the item's name: the
+  sidebar and the payment panel keep their full width. At 1280 and wider names show (`e2e/no-price.spec.ts`).
 - Two-rate (buy/sell) mode deferred (D12).
 - Batches carry no cost of their own (weighted average per item), and stocktakes count per item, not
   per batch or serial (T38, T40). One batch per document line.

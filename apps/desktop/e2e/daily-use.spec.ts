@@ -29,10 +29,25 @@ const inv = <T = unknown>(method: string, args?: unknown) =>
     [method, args] as const,
   ) as Promise<T>;
 const shot = (name: string) => page.screenshot({ path: path.join(SHOTS, `${name}.png`) });
-/** What a scanner does: the whole code a few milliseconds per key, then Enter, wherever the focus is. */
+/**
+ * What a scanner does: the whole code a few milliseconds per key, then Enter, wherever the focus is. The keys are
+ * sent together and carry their own times, as a real keyboard's do: waiting for each one made the gaps depend on
+ * how busy the machine was, and a gap over 40 ms is a person (T81).
+ */
 const scan = async (code: string) => {
-  await page.keyboard.type(code, { delay: 3 });
-  await page.keyboard.press('Enter');
+  const cdp = await page.context().newCDPSession(page);
+  const start = Date.now() / 1000;
+  await Promise.all(
+    [...code, 'Enter'].flatMap((key, i) => {
+      const k = key === 'Enter' ? { key, code: key, windowsVirtualKeyCode: 13 } : { key, code: `Digit${key}`, windowsVirtualKeyCode: key.charCodeAt(0) };
+      const timestamp = start + i * 0.003;
+      return [
+        cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', text: key === 'Enter' ? '\r' : key, timestamp, ...k }),
+        cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', timestamp: timestamp + 0.001, ...k }),
+      ];
+    }),
+  );
+  await cdp.detach();
 };
 const go = (name: string) => page.locator('nav').getByRole('button', { name, exact: true }).click();
 /** Ctrl+L, tap the owner's name, type the PIN. */
@@ -199,12 +214,16 @@ test('a delivery needs its costs, and a stocktake is still there after another s
   await page.getByRole('button', { name: 'اختر المورد' }).or(page.getByText('اختر المورد')).first().click();
   await page.getByRole('dialog').getByRole('button', { name: /شركة النور/ }).click();
   await page.getByRole('button', { name: 'حفظ', exact: true }).click();
-  await expect(page.getByText('تم الحفظ').first()).toBeVisible();
+  // The fan's cost changed, so the prices to look at open a moment after saving.
+  const costs = page.getByRole('dialog', { name: /تغيرت الكلفة/ });
+  await expect(costs).toBeVisible();
   await page.keyboard.press('Escape');
+  await expect(costs).toBeHidden();
 
   await go('المخزون');
   await page.getByRole('button', { name: 'جرد', exact: true }).or(page.getByRole('radio', { name: 'جرد' })).first().click();
   await page.getByRole('button', { name: 'بدء الجرد' }).click();
+  await expect(page.getByTestId('stocktake-progress')).toHaveText('0 / 3');
   await scan(GLASS);
   await expect(page.getByLabel('المعدود — طقم كاسات')).toBeFocused();
   await page.keyboard.type('15', { delay: 60 });

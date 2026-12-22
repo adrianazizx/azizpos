@@ -65,6 +65,15 @@ test('a line with no price keeps the cart readable and blocks payment until pric
     await scan.press('Enter');
   }
   const cart = page.locator('table.tbl tbody');
+  // On a 1280-pixel screen the "only 0 in stock" mark must not squeeze the name away.
+  await app.evaluate(({ BrowserWindow }) => {
+    const w = BrowserWindow.getAllWindows()[0];
+    w?.unmaximize();
+    w?.setContentSize(1280, 720);
+  });
+  await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(1280);
+  await expect(cart.getByText('في المخزون 0 فقط').first()).toBeVisible();
+  for (const w of await cart.getByTestId('line-name').evaluateAll((l) => l.map((e) => e.getBoundingClientRect().width))) expect(w).toBeGreaterThan(50);
   await expect(cart.getByText('مكواة بخار')).toBeVisible();
   await expect(cart.getByText('مكروويف')).toBeVisible();
   await expect(cart.getByText('دفاية كهربائية')).toBeVisible();

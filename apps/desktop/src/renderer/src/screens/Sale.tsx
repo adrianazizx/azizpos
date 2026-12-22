@@ -497,11 +497,12 @@ export function Sale() {
                           <span className="num">{i + 1}</span>
                         </td>
                         <td className="max-w-0">
-                          {/* One line per item so a long basket fits; the selected line shows its details. */}
-                          <div className="flex min-w-0 items-center gap-2">
-                            <bdi className="truncate text-[14px] font-semibold text-ink-900">{known ? name(known) : '…'}</bdi>
+                          {/* One line per item so a long basket fits; the selected line shows its details. On a narrow
+                              screen the marks go under the name: they may never squeeze it away. */}
+                          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+                            <bdi className="min-w-0 max-w-max flex-[1_1_7rem] truncate text-[14px] font-semibold text-ink-900" data-testid="line-name">{known ? name(known) : '…'}</bdi>
                             {!active && us.length > 1 && <span className="shrink-0 text-xs text-ink-500">{unitName(us.find((u) => u.id === cl.unitId) ?? us[0]!)}</span>}
-                            {p && beyondStock(p) && <span className="shrink-0 rounded bg-amber-50 px-1.5 text-[11px] font-semibold text-amber-800" title={t('sale.beyondStockHint')}>{t('sale.beyondStock', { qty: fmtQty(p.stockQtyE3, fmt) })}</span>}
+                            {p && beyondStock(p) && <span className="min-w-0 rounded bg-amber-50 px-1.5 text-[11px] font-semibold text-amber-800" title={t('sale.beyondStockHint')}>{t('sale.beyondStock', { qty: fmtQty(p.stockQtyE3, fmt) })}</span>}
                             {!active && p?.trackBatches && <span className="shrink-0"><ExpiryBadge expiryDate={p.expiryDate} compact /></span>}
                             {!active && p?.trackSerials && p.serials.length * 1000 !== p.baseQtyE3 && <span className="num shrink-0 rounded bg-amber-50 px-1.5 text-[11px] font-semibold text-amber-800"><Icon name="hash" className="inline size-3" /> {t('track.count', { got: p.serials.length, need: fmtQty(p.baseQtyE3) })}</span>}
                           </div>

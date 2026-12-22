@@ -290,7 +290,9 @@ export function ItemEditor({ id, onClose, onSaved, initial, useExisting, askCost
   useEffect(() => {
     if (isNew && !f.categoryId && lastCategory && cats.some((c) => c.id === lastCategory)) {
       chooseCategory(lastCategory);
-      formRef.current?.querySelector<HTMLInputElement>('[data-step]')?.focus();
+      // Not when someone is already typing: on a slow PC the rest of a barcode went into the name.
+      const typing = document.activeElement instanceof HTMLInputElement && !!formRef.current?.contains(document.activeElement);
+      if (!typing) formRef.current?.querySelector<HTMLInputElement>('[data-step]')?.focus();
     }
   }, [cats]);
   /** Enter in the short form goes to the next box; after the last one it saves. */

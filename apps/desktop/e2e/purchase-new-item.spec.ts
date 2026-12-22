@@ -143,6 +143,23 @@ test('add a new item from a purchase invoice, and catch a barcode that is alread
   await expect(page.getByLabel('الرقم — مشروبات')).toHaveValue('1');
   await expect(page.getByLabel('الرقم — منظفات')).toHaveValue('2');
   await shot('09-categories');
+  await page.keyboard.press('Escape');
+
+  // On a slow PC the categories arrive while the barcode is being typed: the cursor stays where it is.
+  await app.evaluate(({ ipcMain }) => {
+    const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, (...a: unknown[]) => unknown> })._invokeHandlers;
+    const api = handlers.get('api')!;
+    handlers.set('api', async (...a) => {
+      if (a[1] === 'categories.list') await new Promise((r) => setTimeout(r, 700));
+      return api(...a);
+    });
+  });
+  await page.getByRole('button', { name: 'مادة جديدة', exact: true }).first().click();
+  await editor.getByLabel('الباركود', { exact: true }).click();
+  await page.keyboard.type('6214444444444', { delay: 90 });
+  await expect(editor.getByLabel('الرمز', { exact: true })).not.toHaveValue(''); // the last category is chosen by now
+  await expect(editor.getByLabel('الباركود', { exact: true })).toHaveValue('6214444444444');
+  await expect(editor.getByLabel('الاسم العربي')).toHaveValue('');
 
   expect(errors).toEqual([]);
 });
