@@ -65,6 +65,12 @@ _A new session resumes from this file. Keep it current._
   at that point (two branches both picked T44 once).
 
 ## Done since the last status
+- **Cairo on the screens (2026-12-22)**, DECISIONS T91, branch `cairo-font`: till and dashboard; paper and the label
+  preview stay in Noto. Tests: `e2e/app.spec.ts` (Cairo is loaded from the app's own files) and `e2e/labels.spec.ts`
+  (a label is drawn in the font it prints in). Verified on the developer Mac: 176 package tests, 150 desktop tests
+  with Postgres, 18 till and 2 dashboard browser tests. Not tried on Windows, where text is drawn differently.
+- **Release 0.1.0 (2026-12-22)**: the first GitHub Release, from `59e0cf8` (PR #28). electron-builder made two drafts
+  and put the `.blockmap` in the other one, so the release has none: the next update downloads in full.
 - **The mistakes of an ordinary day (2026-12-22)**, DECISIONS T81–T90, branch `daily-use-fixes`. A hands-on review of
   the till and the cloud (every role, a cut connection, a second till) ranked eleven ways an ordinary slip recorded
   wrong money or lost work; the automated tests all passed and covered none of them. All eleven are fixed, with the
@@ -379,7 +385,8 @@ _A new session resumes from this file. Keep it current._
 
 ## Known limitations
 - Below 1280 pixels wide (old 1024×768 monitors) the sale screen leaves about 45 pixels for the item's name: the
-  sidebar and the payment panel keep their full width. At 1280 and wider names show (`e2e/no-price.spec.ts`).
+  sidebar and the payment panel keep their full width. At 1280 there are about 110: short names show in full, a
+  name of more than about 14 letters is cut with "…" (6 of 8 ordinary names in a test).
 - Two-rate (buy/sell) mode deferred (D12).
 - Batches carry no cost of their own (weighted average per item), and stocktakes count per item, not
   per batch or serial (T38, T40). One batch per document line.

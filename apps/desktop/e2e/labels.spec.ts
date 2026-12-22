@@ -95,6 +95,13 @@ test('generate a barcode, print dialog, template designer, label settings', asyn
   await dialog.getByRole('button', { name: 'تعديل القالب' }).click();
   const designer = page.getByRole('dialog', { name: 'تصميم الملصق' });
   await expect(designer).toBeVisible();
+  // The screens are in Cairo; a label is drawn in the font it prints in (T91).
+  const labelFont = await designer.locator('.lbl').first().evaluate(async (el) => {
+    await document.fonts.ready;
+    return { family: getComputedStyle(el).fontFamily, loaded: [...document.fonts].some((f) => f.family.includes('Noto Sans Arabic') && f.status === 'loaded') };
+  });
+  expect(labelFont.family).toContain('Noto Sans Arabic');
+  expect(labelFont.loaded).toBe(true);
   await designer.getByRole('button', { name: 'السعر', exact: true }).click();
   const box = await designer.locator('.cursor-move').last().boundingBox();
   if (box) {

@@ -9,7 +9,7 @@
  * and the usual status colours. Screens use these names only, never raw hex values.
  */
 @theme {
-  --font-sans: 'Noto Sans Arabic', 'Segoe UI', Tahoma, sans-serif;
+  --font-sans: 'Cairo', 'Segoe UI', Tahoma, sans-serif;
 
   --color-brand-50: #eefaf5;
   --color-brand-100: #d5f2e6;
