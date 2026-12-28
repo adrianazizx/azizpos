@@ -12,7 +12,7 @@ import { ItemSearch, PartyPicker, itemDetail, type PartyRow } from '../component
 import { DocumentDialog } from './DocumentDialog';
 
 const GROUPS: { key: string; icon: IconName; ids: readonly string[] }[] = [
-  { key: 'groupSales', icon: 'cart', ids: ['sales_by_day', 'sales_by_cashier', 'sales_by_item', 'sales_by_category', 'sales_by_customer', 'profit_by_item'] },
+  { key: 'groupSales', icon: 'cart', ids: ['sales_by_day', 'sales_by_cashier', 'sales_by_item', 'sales_by_category', 'sales_by_customer', 'profit_by_item', 'profit_collected'] },
   { key: 'groupStock', icon: 'layers', ids: ['stock_on_hand', 'item_movement', 'low_stock', 'negative_stock', 'batch_stock', 'serial_history', 'cost_changes'] },
   { key: 'groupParties', icon: 'users', ids: ['party_statement', 'receivables_ageing', 'payables_ageing'] },
   { key: 'groupCash', icon: 'wallet', ids: ['cash_box_movement', 'expenses'] },
@@ -51,6 +51,8 @@ const readRecent = (): string[] => {
 const TILE_COLS: Record<number, string> = { 1: 'grid-cols-2', 2: 'grid-cols-2', 3: 'grid-cols-3', 4: 'grid-cols-4', 5: 'grid-cols-5' };
 /** Text and dates read in the page's direction (an Arabic date carries direction marks); numbers are LTR, at the end. */
 const cellClass = (kind: string) => (kind === 'text' ? '' : kind === 'date' || kind === 'datetime' ? 'whitespace-nowrap' : 'num text-end');
+/** Totals shown green, or red below zero. */
+const PROFIT_KEYS = new Set(['profit', 'earned', 'net']);
 const NUMERIC = new Set(['money', 'qty', 'int', 'bps', 'rate', 'unit_amount', 'datetime']);
 
 const toDate = (s: string, end = false) => (s ? new Date(`${s}T${end ? '23:59:59' : '00:00:00'}`).getTime() : null);
@@ -194,7 +196,7 @@ export function Reports() {
     const cols = res.columns.filter((c) => c.key in (res.totals ?? {}) && c.kind !== 'int').slice(0, 4);
     // Only reports about money get tiles; a lone quantity repeats the totals row.
     if (!cols.some((c) => c.kind === 'money')) return [];
-    const out = cols.map((c) => ({ key: c.key, label: t(c.label), value: cell(c, { [c.key]: res.totals?.[c.key] }), tone: c.key === 'profit' ? ((res.totals?.profit ?? 0) < 0 ? 'bad' : 'good') : undefined }));
+    const out = cols.map((c) => ({ key: c.key, label: t(c.label), value: cell(c, { [c.key]: res.totals?.[c.key] }), tone: PROFIT_KEYS.has(c.key) ? ((res.totals?.[c.key] ?? 0) < 0 ? 'bad' : 'good') : undefined }));
     const sales = res.totals.sales;
     const profit = res.totals.profit;
     if (sales && profit !== undefined && out.length < 5) out.push({ key: 'margin', label: t('reports.col.margin'), value: bps(Number(divRound(BigInt(profit) * 10_000n, BigInt(sales), 'down'))), tone: undefined });
@@ -311,6 +313,7 @@ export function Reports() {
             )}
             <button className="btn btn-primary ms-auto min-w-28" disabled={busy || !ready} onClick={() => void run()}><Icon name="refresh" className={busy ? 'size-4 animate-spin' : 'size-4'} />{t('reports.run')}</button>
           </div>
+          {id === 'profit_collected' && <p className="mt-3 text-[13px] leading-relaxed text-ink-500">{t('reports.collectedHint')}</p>}
         </div>
 
         {res && res.rows.length > 0 && tiles.length > 0 && (

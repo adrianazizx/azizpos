@@ -2,7 +2,7 @@
 
 _A new session resumes from this file. Keep it current._
 
-**Mode:** one-shot build (DECISIONS D13). Last updated 2026-12-22.
+**Mode:** one-shot build (DECISIONS D13). Last updated 2026-12-28.
 
 ## Built and verified on the developer Mac
 - Money and currency core: E1–E8 (with owner adjustments), 100% coverage of `money/**`, property
@@ -13,7 +13,7 @@ _A new session resumes from this file. Keep it current._
   USD, discounts, overrides, park/resume, returns; a return on a credit invoice gives back at most
   the cash paid on it), shifts with variance, purchases, stock (adjust, opening, transfer,
   stocktake), batches/expiry and serial numbers on document lines, read-only document viewer (from
-  statements, reports and recent invoices), vouchers, revaluation, year-end, lock date, 27 reports,
+  statements, reports and recent invoices), vouchers, revaluation, year-end, lock date, 28 reports,
   Excel/PDF export, export-everything, import wizard (xlsx/csv, Windows-1256), printing (HTML +
   ESC/POS raster, drawer pulse, X/Z reports on the receipt printer), barcode labels (generated
   in-store EAN-13, template designer, label printer via Windows driver / TSPL / ZPL),
@@ -65,6 +65,11 @@ _A new session resumes from this file. Keep it current._
   at that point (two branches both picked T44 once).
 
 ## Done since the last status
+- **Profit collected (2026-12-28)**, DECISIONS T92, branch `profit-collected`: a report of the cash customers paid and the
+  profit it earned per day, the cost of each invoice first, then operating expenses and net profit. The Expenses report no
+  longer drops to zero for a closed year. `test/profit-collected.test.ts` checks it on real postings, and against a separate
+  payment-by-payment model over 120 random sales and receipts. Under 1 s for 500,000 lines with 30,000 credit invoices.
+  The Today screen and the owner's phone still show profit on all sales, paid or not.
 - **Cairo on the screens (2026-12-22)**, DECISIONS T91, branch `cairo-font`: till and dashboard; paper and the label
   preview stay in Noto. Tests: `e2e/app.spec.ts` (Cairo is loaded from the app's own files) and `e2e/labels.spec.ts`
   (a label is drawn in the font it prints in). Verified on the developer Mac: 176 package tests, 150 desktop tests
