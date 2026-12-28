@@ -65,6 +65,9 @@ _A new session resumes from this file. Keep it current._
   at that point (two branches both picked T44 once).
 
 ## Done since the last status
+- **Release 0.2.0 (2026-12-28)**: the Profit collected report, the Expenses fix and Cairo on the screens. The version is in
+  `apps/desktop/package.json`; pushing the tag `v0.2.0` runs the Release workflow. Create the draft release for the tag
+  before pushing it: electron-builder reuses a draft that is there, and otherwise makes two and splits the files (0.1.0).
 - **Profit collected (2026-12-28)**, DECISIONS T92, branch `profit-collected`: a report of the cash customers paid and the
   profit it earned per day, the cost of each invoice first, then operating expenses and net profit. The Expenses report no
   longer drops to zero for a closed year. `test/profit-collected.test.ts` checks it on real postings, and against a separate
