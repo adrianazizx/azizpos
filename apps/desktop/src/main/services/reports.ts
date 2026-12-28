@@ -6,14 +6,15 @@
  * 'syp_at' (SYP at one chosen rate). All arithmetic is integer SQL.
  */
 import { z } from 'zod';
-import { ageBalance, convertUnit, priceImpact, unitMargin } from '@azizpos/core';
+import { ageBalance, convert, convertUnit, priceImpact, unitMargin } from '@azizpos/core';
 import type { AppContext } from './context';
 import { AppError } from './errors';
 import { partyStatement } from './parties';
 import { unrealisedDifferences } from './vouchers';
 import { requireRate } from './rates';
 import { getShopSetting } from './settings';
-import { LINE_USD, SIGN } from './sqlparts';
+import { LINE_USD, OPERATING_EXPENSE, SIGN } from './sqlparts';
+import { collectedByDay } from './collectedProfit';
 import { costChanges } from './costs';
 import { batchStockReport, serialHistory } from './tracking';
 
@@ -52,6 +53,7 @@ export const REPORT_IDS = [
   'sales_by_category',
   'sales_by_customer',
   'profit_by_item',
+  'profit_collected',
   'stock_on_hand',
   'item_movement',
   'low_stock',
@@ -161,7 +163,7 @@ export function runReport(ctx: AppContext, raw: unknown): ReportResult {
   const p = reportParams.parse(raw);
   const [from, to] = range(p);
   const canSeeCost = ctx.can('cost.view');
-  const financial = ['trial_balance', 'profit_and_loss', 'balance_sheet', 'exchange_realised', 'exchange_unrealised', 'expenses', 'cash_box_movement'];
+  const financial = ['trial_balance', 'profit_and_loss', 'balance_sheet', 'exchange_realised', 'exchange_unrealised', 'expenses', 'cash_box_movement', 'profit_collected'];
   if (financial.includes(p.id)) ctx.require('reports.financial');
   if (p.id === 'audit_log') ctx.require('audit.view');
 
@@ -194,6 +196,32 @@ export function runReport(ctx: AppContext, raw: unknown): ReportResult {
         marginBps: Number(r.sales) ? Math.trunc((Number(r.profit) * 10000) / Number(r.sales)) : 0,
       }));
       return result(p.id, [...salesColumns(p, 'reports.col.item'), { key: 'marginBps', label: 'reports.col.margin', kind: 'bps' }], rows);
+    }
+    case 'profit_collected': {
+      // Profit when the money arrives, the cost of each invoice first (T92). A payment may settle invoices
+      // of several rates, so there is no SYP view at the documents' rates: that view stays in USD.
+      ctx.require('cost.view');
+      const rate = p.view === 'syp_at' ? p.viewRateE4 : null;
+      if (p.view === 'syp_at' && !rate) throw new AppError('errors.view_rate_required');
+      const cur = rate ? ('SYP' as const) : ('USD' as const);
+      const v = (usd: number) => (rate ? convert({ currency: 'USD', minor: usd }, 'SYP', rate).minor : usd);
+      const rows = collectedByDay(ctx, from, to)
+        .slice(0, p.limit)
+        .map((d) => {
+          const [atSale, debts, earned, expenses] = [v(d.atSaleUsd), v(d.debtsUsd), v(d.earnedUsd), v(d.expensesUsd)];
+          return { label: d.day, cash: atSale + debts, earned, expenses, net: earned - expenses, atSale, debts, salesProfit: v(d.salesProfitUsd) };
+        });
+      const money = (key: string, label: string): Column => ({ key, label: `reports.col.${label}`, kind: 'money', currency: cur, total: true });
+      return result(p.id, [
+        { key: 'label', label: 'reports.col.date', kind: 'date' },
+        money('cash', 'cash_received'),
+        money('earned', 'profit_earned'),
+        money('expenses', 'expenses'),
+        money('net', 'net_profit'),
+        money('atSale', 'paid_at_sale'),
+        money('debts', 'debts_collected'),
+        money('salesProfit', 'sales_profit'),
+      ], rows);
     }
     case 'stock_on_hand': {
       const rows = ctx.sqlite
@@ -322,7 +350,8 @@ export function runReport(ctx: AppContext, raw: unknown): ReportResult {
       const rows = ctx.sqlite
         .prepare(
           `SELECT a.code AS code, a.name_ar AS label, SUM(${v.sql}) AS amount FROM journal_lines jl JOIN accounts a ON a.id = jl.account_id
-            WHERE a.type = 'expense' AND (a.role IS NULL OR a.role = 'expense') AND jl.entry_date BETWEEN ? AND ? GROUP BY a.id ORDER BY a.code`,
+            JOIN journal_entries je ON je.id = jl.entry_id LEFT JOIN documents d ON d.id = je.document_id
+            WHERE ${OPERATING_EXPENSE} AND jl.entry_date BETWEEN ? AND ? GROUP BY a.id ORDER BY a.code`,
         )
         .all(...v.args, from, to) as Record<string, unknown>[];
       return result(p.id, [{ key: 'code', label: 'reports.col.code', kind: 'text' }, { key: 'label', label: 'reports.col.account', kind: 'text' }, { key: 'amount', label: 'reports.col.amount', kind: 'money', currency: v.currency, total: true }], rows);
